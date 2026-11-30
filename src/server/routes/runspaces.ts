@@ -11,6 +11,7 @@
 import express from "express";
 import type { RouteContext } from "../route-context";
 import { getLogger } from "../../utils/logger";
+import { rateLimit, writeLimiter } from "../middleware";
 
 const logger = getLogger("RunspaceRoutes");
 
@@ -128,9 +129,10 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
   });
 
   // POST /:id/switch - switch active
-  router.post("/:id/switch", async (req, res) => {
+  // Switching re-creates the vision files in the new project, so it is a write.
+  router.post("/:id/switch", rateLimit(writeLimiter), async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       await ctx.runspaceManager.switchRunspace(id);
       const runspace = ctx.runspaceManager.getActiveRunspace();
 

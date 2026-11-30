@@ -4,6 +4,7 @@
 
 import express from "express";
 import type { RouteContext } from "../../route-context";
+import type { VisionUpdate } from "../../../types/vision";
 import {
   rateLimit,
   writeLimiter,
@@ -38,7 +39,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     validateRequest(visionUpdateSchema),
     async (req, res) => {
       try {
-        const vision = await ctx.visionSystem.updateVision(req.body);
+        // The parsed body: only the schema's fields, never unknown request keys.
+        const vision = await ctx.visionSystem.updateVision(
+          visionUpdateSchema.parse(req.body) as unknown as VisionUpdate,
+        );
         ctx.broadcast("vision.change", vision);
         res.json({
           success: true,
@@ -61,7 +65,7 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     validateRequest(visionCaptureSchema),
     async (req, res) => {
       try {
-        const { text } = req.body;
+        const { text } = visionCaptureSchema.parse(req.body);
         const vision = await ctx.visionSystem.captureVision(text);
         ctx.broadcast("vision.change", vision);
         res.json({

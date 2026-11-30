@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Project init (`POST /api/forge/init`) and vision saves (`PUT /api/vision`, `POST /api/vision/capture`) now read and write their files only inside the project folder (GHSA-c6cm-5wpm-gx44).
+  - Every write goes through one helper (`src/services/contained-fs.ts`). It refuses a symlinked folder on the way to the file, a symlinked or hard-linked file, and a path outside the project, and it caps each file's size.
+  - This covers `.claude/forge/config.yml`, `.claude/governance.json`, the starter agent files, `CLAUDE.md`, `.claude/VISION.md` and `.claude/vision-events.json`.
+- Every vision field is cleaned before it is saved: control, C1 and bidi characters are removed, fields other than mission and current focus are kept to one line, and lines that would read as a heading or a frontmatter fence are escaped.
+- Vision history stores only the validated update fields, and `vision-events.json` keeps the newest events up to 1 MiB and 1,000 events. A vision that is too large to save no longer replaces the one in memory.
+- Switching runspaces (`POST /api/runspaces/:id/switch`) has the same rate limit as other writes.
+
 ## [3.5.9] - 2026-11-27
 
 forge-ui is a **Public preview**.

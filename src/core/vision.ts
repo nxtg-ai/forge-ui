@@ -3,58 +3,18 @@
  * Manages the strategic vision and alignment checking
  */
 
-import { promises as fs, constants } from "fs";
-import * as path from "path";
-import { z } from "zod";
 import * as crypto from "crypto";
 import { Logger } from "../utils/logger";
+import { ensureDirInside, readInside, writeInside } from "../services/contained-fs";
+import { sanitizeVision } from "./vision/sanitize";
 
 const MAX_VISION_FILE_BYTES = 128 * 1024;
-
-function stripControlChars(text: string, maxLen: number): string {
-  if (typeof text !== "string") {
-    return "";
-  }
-  const safeMax = Math.min(Math.max(0, maxLen), MAX_VISION_FILE_BYTES);
-  const limit = Math.min(text.length, safeMax);
-  let out = "";
-  for (let i = 0; i < limit; i++) {
-    const code = text.charCodeAt(i);
-    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
-      out += text.charAt(i);
-    }
-  }
-  return out;
-}
-
-function sanitizeVisionLine(text: string, maxLen = 10000): string {
-  // Strip NUL and non-printable control bytes (preserving tabs/newlines) and
-  // neutralize bare YAML frontmatter fences so user text cannot corrupt VISION.md.
-  return stripControlChars(text, maxLen).replace(/^---$/gm, "- - -");
-}
-
-function isEnoent(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
-async function assertRegularOrMissing(filePath: string): Promise<void> {
-  try {
-    const stat = await fs.lstat(filePath);
-    if (!stat.isFile()) {
-      throw new Error(`Refusing to write non-regular file: ${path.basename(filePath)}`);
-    }
-  } catch (error) {
-    if (isEnoent(error)) {
-      return;
-    }
-    throw error;
-  }
-}
-
-function noFollowTruncateFlag(): number {
-  const noFollow = constants.O_NOFOLLOW ?? 0;
-  return constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | noFollow;
-}
+// vision-events.json keeps the newest events that fit (GHSA-c6cm-5wpm-gx44).
+const MAX_EVENTS_FILE_BYTES = 1024 * 1024;
+const MAX_EVENTS = 1000;
+const VISION_FILE = ".claude/VISION.md";
+const EVENTS_FILE = ".claude/vision-events.json";
+const UPDATE_FIELDS = ["mission", "principles", "strategicGoals", "currentFocus", "successMetrics"] as const;
 import {
   CanonicalVision,
   VisionEvent,
@@ -82,21 +42,18 @@ import {
 const logger = new Logger("VisionManager");
 
 export class VisionManager {
-  private visionPath: string;
-  private eventsPath: string;
+  private projectRoot: string;
   private currentVision: CanonicalVision | null = null;
   private events: VisionEvent[] = [];
   private subscribers: Set<(vision: CanonicalVision) => void> = new Set();
 
   constructor(projectPath: string) {
-    this.visionPath = path.join(projectPath, ".claude", "VISION.md");
-    this.eventsPath = path.join(projectPath, ".claude", "vision-events.json");
+    this.projectRoot = projectPath;
   }
 
   /** Switch to a different project root (for multi-project support) */
   setProjectRoot(newRoot: string): void {
-    this.visionPath = path.join(newRoot, ".claude", "VISION.md");
-    this.eventsPath = path.join(newRoot, ".claude", "vision-events.json");
+    this.projectRoot = newRoot;
     this.currentVision = null;
     this.events = [];
   }
@@ -105,9 +62,8 @@ export class VisionManager {
    * Initialize the vision system
    */
   async initialize(): Promise<void> {
-    // Ensure vision directory exists
-    const visionDir = path.dirname(this.visionPath);
-    await fs.mkdir(visionDir, { recursive: true });
+    // Ensure .claude is a real folder inside the project
+    await ensureDirInside(this.projectRoot, ".claude");
 
     // Load or create vision
     await this.loadVision();
@@ -122,9 +78,12 @@ export class VisionManager {
    * Load vision from file
    */
   async loadVision(): Promise<CanonicalVision> {
-    try {
-      await assertRegularOrMissing(this.visionPath);
-      const content = await fs.readFile(this.visionPath, "utf-8");
+    const content = await readInside(this.projectRoot, VISION_FILE, { maxBytes: MAX_VISION_FILE_BYTES });
+    if (content === null) {
+      logger.info("No vision file found, creating default");
+      return await this.createDefaultVision();
+    }
+    {
       const visionFile = parseVisionFile(content);
 
       // Extract vision from markdown
@@ -138,13 +97,6 @@ export class VisionManager {
       });
 
       return this.currentVision;
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === "ENOENT") {
-        // Create default vision
-        logger.info("No vision file found, creating default");
-        return await this.createDefaultVision();
-      }
-      throw error;
     }
   }
 
@@ -153,9 +105,7 @@ export class VisionManager {
    * Create default vision
    */
   private async createDefaultVision(): Promise<CanonicalVision> {
-    const vision = createDefaultVisionData();
-
-    await this.saveVision(vision);
+    const vision = await this.saveVision(createDefaultVisionData());
     this.currentVision = vision;
 
     // Record creation event
@@ -172,25 +122,19 @@ export class VisionManager {
   }
 
   /**
-   * Save vision to file (refusing symlinks and enforcing size limit)
+   * Clean every field, check the size cap, and write VISION.md inside the
+   * project. Returns the cleaned vision; nothing in memory changes here, so a
+   * refused save leaves the current vision unchanged.
    */
-  private async saveVision(vision: CanonicalVision): Promise<void> {
-    await assertRegularOrMissing(this.visionPath);
-    const sanitizedVision: CanonicalVision = {
-      ...vision,
-      mission: sanitizeVisionLine(vision.mission, 10000),
-      currentFocus: sanitizeVisionLine(vision.currentFocus, 5000),
-      principles: vision.principles.map((p) => sanitizeVisionLine(p, 1000)),
-    };
+  private async saveVision(vision: CanonicalVision): Promise<CanonicalVision> {
+    const sanitizedVision = sanitizeVision(vision);
     const markdown = visionToMarkdown(sanitizedVision);
     if (Buffer.byteLength(markdown, "utf-8") > MAX_VISION_FILE_BYTES) {
       throw new Error("Vision document exceeds maximum allowed size");
     }
-    await fs.writeFile(this.visionPath, markdown, {
-      encoding: "utf-8",
-      flag: noFollowTruncateFlag(),
-    });
+    await writeInside(this.projectRoot, VISION_FILE, markdown, { maxBytes: MAX_VISION_FILE_BYTES });
     logger.info("Vision saved to file");
+    return sanitizedVision;
   }
 
   /**
@@ -236,19 +180,23 @@ export class VisionManager {
       throw new Error(`Invalid vision data: ${errors}`);
     }
 
-    // Validation passed - apply the update
-    this.currentVision = validationResult.data;
+    // Save first; the in-memory vision changes only once the file is written.
+    this.currentVision = await this.saveVision(validationResult.data);
 
-    // Save to file
-    await this.saveVision(this.currentVision);
-
-    // Record event
+    // The event keeps the cleaned values of the fields this update set, never
+    // the request body (which can carry unknown keys).
+    const data: Partial<CanonicalVision> = {};
+    for (const field of UPDATE_FIELDS) {
+      if (updates[field] !== undefined) {
+        Object.assign(data, { [field]: this.currentVision[field] });
+      }
+    }
     await this.recordEvent({
       id: crypto.randomBytes(8).toString("hex"),
       timestamp: new Date(),
       type: "updated",
       actor: "user",
-      data: updates,
+      data,
       previousVersion,
       newVersion: this.currentVision.version,
     });
@@ -480,41 +428,40 @@ export class VisionManager {
   }
 
   /**
-   * Load event history
+   * Load event history (inside the project, no symlinks, size-capped)
    */
   private async loadEvents(): Promise<void> {
-    try {
-      const content = await fs.readFile(this.eventsPath, "utf-8");
-      const events = JSON.parse(content) as unknown[];
-
-      // Parse dates and validate
-      this.events = events.map((e) => {
-        const event = e as Record<string, unknown>;
-        return {
-          ...event,
-          timestamp: new Date(event.timestamp as string),
-        } as VisionEvent;
-      });
-
-      logger.info(`Loaded ${this.events.length} vision events`);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === "ENOENT") {
-        this.events = [];
-      } else {
-        throw error;
-      }
+    const content = await readInside(this.projectRoot, EVENTS_FILE, { maxBytes: MAX_EVENTS_FILE_BYTES });
+    if (content === null) {
+      this.events = [];
+      return;
     }
+    const parsed: unknown = JSON.parse(content);
+    const events = Array.isArray(parsed) ? parsed : [];
+    this.events = events.map((e) => {
+      const event = e as Record<string, unknown>;
+      return {
+        ...event,
+        timestamp: new Date(event.timestamp as string),
+      } as VisionEvent;
+    });
+    logger.info(`Loaded ${this.events.length} vision events`);
   }
 
   /**
-   * Save event history (refusing symlinks)
+   * Save event history inside the project, keeping the newest events that fit
+   * under MAX_EVENTS and MAX_EVENTS_FILE_BYTES.
    */
   private async saveEvents(): Promise<void> {
-    await assertRegularOrMissing(this.eventsPath);
-    await fs.writeFile(this.eventsPath, JSON.stringify(this.events, null, 2), {
-      encoding: "utf-8",
-      flag: noFollowTruncateFlag(),
-    });
+    if (this.events.length > MAX_EVENTS) {
+      this.events = this.events.slice(-MAX_EVENTS);
+    }
+    let serialized = JSON.stringify(this.events, null, 2);
+    while (Buffer.byteLength(serialized, "utf-8") > MAX_EVENTS_FILE_BYTES && this.events.length > 1) {
+      this.events = this.events.slice(Math.max(1, Math.floor(this.events.length / 10)));
+      serialized = JSON.stringify(this.events, null, 2);
+    }
+    await writeInside(this.projectRoot, EVENTS_FILE, serialized, { maxBytes: MAX_EVENTS_FILE_BYTES });
   }
 
   /**
