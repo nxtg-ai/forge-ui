@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import * as path from "path";
 
 // Mock child_process before imports (CJS needs default + named exports sharing same ref)
 const mockExecSync = vi.hoisted(() => vi.fn());
@@ -172,5 +173,30 @@ describe("NodeWorkerBackend", () => {
     expect(config.mode).toBe("fork");
     expect(config.communicationProtocol).toBe("ipc");
     expect(config.command).toContain("worker-process");
+  });
+
+  it("resolves worker-process under src/server/workers/ in native ESM without __dirname", async () => {
+    const { execFileSync } = await vi.importActual<typeof import("child_process")>("child_process");
+    const tsxBin = path.resolve(
+      process.cwd(),
+      "node_modules",
+      "tsx",
+      "dist",
+      "cli.mjs",
+    );
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        tsxBin,
+        "--input-type=module",
+        "-e",
+        "import { NodeWorkerBackend } from './src/adapters/backend.ts'; console.log(JSON.stringify(new NodeWorkerBackend().getSpawnConfig()));",
+      ],
+      { cwd: process.cwd(), encoding: "utf-8" },
+    );
+    const config = JSON.parse(stdout.trim()) as { command: string };
+    expect(config.command).toBe(
+      path.resolve(process.cwd(), "src", "server", "workers", "worker-process"),
+    );
   });
 });
