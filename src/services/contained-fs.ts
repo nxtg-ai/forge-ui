@@ -75,7 +75,15 @@ function relParts(relPath: string): string[] {
  * absolute folder path, or null when create is false and a folder is missing.
  */
 export async function ensureDirInside(root: string, relDir: string, { create = true } = {}): Promise<string | null> {
-  const rootReal = await fs.realpath(root);
+  // The project root itself is the configured folder, so it is trusted and may be created.
+  if (create) await fs.mkdir(root, { recursive: true });
+  let rootReal: string;
+  try {
+    rootReal = await fs.realpath(root);
+  } catch (error) {
+    if (!create && errnoCode(error) === "ENOENT") return null;
+    throw error;
+  }
   let current = rootReal;
   let walked = "";
   for (const part of relParts(relDir)) {
@@ -182,6 +190,39 @@ export async function writeInside(
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Replace a project file atomically: write "<name>.tmp" next to it, then rename it over the file,
+ * both inside the same checked folder.
+ * - A stale or planted temp entry is unlinked first. unlink removes a symlink or hard link itself,
+ *   never what it points to, and the temp file is then created with O_EXCL.
+ * - The file being replaced must be a regular file with one link, or missing, like writeInside.
+ */
+export async function replaceInside(root: string, relPath: string, data: string, { maxBytes }: { maxBytes: number }): Promise<void> {
+  const parts = relParts(relPath);
+  const name = parts.pop();
+  if (!name) throw new ContainedPathError(relPath, "not-a-regular-file", `${relPath} names no file.`);
+  const relDir = parts.join("/");
+  const dir = await ensureDirInside(root, relDir);
+  if (dir === null) throw new ContainedPathError(relDir, "not-a-folder", `${relDir} is missing.`);
+  const finalPath = path.join(dir, name);
+  const tempName = `${name}.tmp`;
+  const tempPath = path.join(dir, tempName);
+
+  if (await assertRegularOrMissing(finalPath, relPath)) {
+    const stat = await fs.lstat(finalPath);
+    if (stat.nlink > 1) throw hardLinked(relPath);
+  }
+  try {
+    const temp = await fs.lstat(tempPath);
+    if (temp.isDirectory()) throw Object.assign(new Error(`EISDIR: ${tempName} is a folder`), { code: "EISDIR" });
+    await fs.unlink(tempPath);
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT") throw error;
+  }
+  await writeInside(root, relDir ? `${relDir}/${tempName}` : tempName, data, { mode: "create", maxBytes });
+  await fs.rename(tempPath, finalPath);
 }
 
 /** Read a project file, or null when it or a folder on the way to it does not exist. */

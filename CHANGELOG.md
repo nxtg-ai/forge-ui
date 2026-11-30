@@ -14,8 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project init (`POST /api/forge/init`) and vision saves (`PUT /api/vision`, `POST /api/vision/capture`) now read and write their files only inside the project folder (GHSA-c6cm-5wpm-gx44).
   - Every write goes through one helper (`src/services/contained-fs.ts`). It refuses a symlinked folder on the way to the file, a symlinked or hard-linked file, and a path outside the project, and it caps each file's size.
   - This covers `.claude/forge/config.yml`, `.claude/governance.json`, the starter agent files, `CLAUDE.md`, `.claude/VISION.md` and `.claude/vision-events.json`.
+  - It also covers the files the server writes at startup and on governance and state updates: `.claude/governance.json` and `.forge/governance-runtime.json` (with their temp files and `.claude/governance/backups`), `.claude/state/*` and `.forge/checkpoints/*`. Their temp files are replaced inside the checked folder, never written through.
+- The server starts even when the project's `.claude` or `.forge` files cannot be read or written safely. It logs a warning and serves without them.
 - Every vision field is cleaned before it is saved: control, C1 and bidi characters are removed, fields other than mission and current focus are kept to one line, and lines that would read as a heading or a frontmatter fence are escaped.
-- Vision history stores only the validated update fields, and `vision-events.json` keeps the newest events up to 1 MiB and 1,000 events. A vision that is too large to save no longer replaces the one in memory.
+- Vision history stores only the validated update fields, and `vision-events.json` keeps the newest events up to 1 MiB and 1,000 events. An existing larger file loads its newest events, and history is loaded before a default vision is created, so it is kept. A file that cannot be loaded is never overwritten. A vision that is too large to save no longer replaces the one in memory.
+- A goal title containing `]` now survives a save and reload.
 - Switching runspaces (`POST /api/runspaces/:id/switch`) has the same rate limit as other writes.
 
 ## [3.5.9] - 2026-11-27

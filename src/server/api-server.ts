@@ -515,8 +515,19 @@ server.listen(PORT, HOST, async () => {
 
   // Initialize services
   orchestrator.initialize();
-  visionSystem.initialize();
-  stateManager.initialize();
+  // A project whose vision files cannot be read safely must not stop the
+  // server (GHSA-c6cm-5wpm-gx44 R2): log it and serve without them.
+  visionSystem.initialize().catch((err: unknown) => {
+    logger.warn("[Vision] Vision files not loaded (non-fatal):", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+  // Same for the state files under .claude/state and .forge/checkpoints.
+  stateManager.initialize().catch((err: unknown) => {
+    logger.warn("[State] State files not loaded (non-fatal):", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
   coordinationService.initialize();
 
   await runspaceManager.initialize();
@@ -541,9 +552,17 @@ server.listen(PORT, HOST, async () => {
     logger.info("[Governance] No valid state found, seeding initial state...");
     governanceState = governanceStateManager.createInitialState();
   }
-  await governanceStateManager.writeState(governanceState);
+  try {
+    await governanceStateManager.writeState(governanceState);
+    logger.info("[Governance] State persisted (migrated foreign fields / seeded)");
+  } catch (err: unknown) {
+    // A refused write (a symlinked .claude or .forge, say) must not stop the
+    // server (GHSA-c6cm-5wpm-gx44 R1/R2). Governance is served from memory.
+    logger.warn("[Governance] State not written (non-fatal):", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
   broadcast("governance.update", governanceState);
-  logger.info("[Governance] State persisted (migrated foreign fields / seeded) and broadcast");
 
   // Materialize the runtime file BEFORE watchers are attached. On the legacy
   // single-file upgrade path the readState() above succeeds from the versioned

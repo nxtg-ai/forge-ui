@@ -12,6 +12,8 @@ const MAX_VISION_FILE_BYTES = 128 * 1024;
 // vision-events.json keeps the newest events that fit (GHSA-c6cm-5wpm-gx44).
 const MAX_EVENTS_FILE_BYTES = 1024 * 1024;
 const MAX_EVENTS = 1000;
+// An older file may be larger; up to this size it loads and keeps its newest events.
+const MAX_EVENTS_READ_BYTES = 16 * 1024 * 1024;
 const VISION_FILE = ".claude/VISION.md";
 const EVENTS_FILE = ".claude/vision-events.json";
 const UPDATE_FIELDS = ["mission", "principles", "strategicGoals", "currentFocus", "successMetrics"] as const;
@@ -46,6 +48,9 @@ export class VisionManager {
   private currentVision: CanonicalVision | null = null;
   private events: VisionEvent[] = [];
   private subscribers: Set<(vision: CanonicalVision) => void> = new Set();
+  // True when vision-events.json exists but could not be loaded. Saving would
+  // replace that history with what is in memory, so saves are skipped.
+  private eventsLoadFailed = false;
 
   constructor(projectPath: string) {
     this.projectRoot = projectPath;
@@ -56,6 +61,7 @@ export class VisionManager {
     this.projectRoot = newRoot;
     this.currentVision = null;
     this.events = [];
+    this.eventsLoadFailed = false;
   }
 
   /**
@@ -65,11 +71,21 @@ export class VisionManager {
     // Ensure .claude is a real folder inside the project
     await ensureDirInside(this.projectRoot, ".claude");
 
+    // Load event history first: creating a default vision records an event,
+    // and that save must add to the history on disk, not replace it.
+    let eventsError: unknown;
+    try {
+      await this.loadEvents();
+    } catch (error) {
+      eventsError = error;
+    }
+
     // Load or create vision
     await this.loadVision();
 
-    // Load event history
-    await this.loadEvents();
+    if (eventsError !== undefined) {
+      throw eventsError;
+    }
 
     logger.info("Vision system initialized");
   }
@@ -431,12 +447,21 @@ export class VisionManager {
    * Load event history (inside the project, no symlinks, size-capped)
    */
   private async loadEvents(): Promise<void> {
-    const content = await readInside(this.projectRoot, EVENTS_FILE, { maxBytes: MAX_EVENTS_FILE_BYTES });
-    if (content === null) {
+    let parsed: unknown;
+    try {
+      const content = await readInside(this.projectRoot, EVENTS_FILE, { maxBytes: MAX_EVENTS_READ_BYTES });
+      if (content === null) {
+        this.events = [];
+        this.eventsLoadFailed = false;
+        return;
+      }
+      parsed = JSON.parse(content);
+    } catch (error) {
       this.events = [];
-      return;
+      this.eventsLoadFailed = true;
+      throw error;
     }
-    const parsed: unknown = JSON.parse(content);
+    this.eventsLoadFailed = false;
     const events = Array.isArray(parsed) ? parsed : [];
     this.events = events.map((e) => {
       const event = e as Record<string, unknown>;
@@ -445,14 +470,12 @@ export class VisionManager {
         timestamp: new Date(event.timestamp as string),
       } as VisionEvent;
     });
+    this.trimEvents();
     logger.info(`Loaded ${this.events.length} vision events`);
   }
 
-  /**
-   * Save event history inside the project, keeping the newest events that fit
-   * under MAX_EVENTS and MAX_EVENTS_FILE_BYTES.
-   */
-  private async saveEvents(): Promise<void> {
+  /** Keep the newest events that fit under MAX_EVENTS and MAX_EVENTS_FILE_BYTES. Returns the JSON. */
+  private trimEvents(): string {
     if (this.events.length > MAX_EVENTS) {
       this.events = this.events.slice(-MAX_EVENTS);
     }
@@ -461,6 +484,19 @@ export class VisionManager {
       this.events = this.events.slice(Math.max(1, Math.floor(this.events.length / 10)));
       serialized = JSON.stringify(this.events, null, 2);
     }
+    return serialized;
+  }
+
+  /**
+   * Save event history inside the project, keeping the newest events that fit
+   * under MAX_EVENTS and MAX_EVENTS_FILE_BYTES.
+   */
+  private async saveEvents(): Promise<void> {
+    if (this.eventsLoadFailed) {
+      logger.warn("vision-events.json could not be loaded, so it is not overwritten; this event is kept in memory only");
+      return;
+    }
+    const serialized = this.trimEvents();
     await writeInside(this.projectRoot, EVENTS_FILE, serialized, { maxBytes: MAX_EVENTS_FILE_BYTES });
   }
 

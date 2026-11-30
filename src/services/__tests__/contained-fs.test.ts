@@ -20,7 +20,7 @@ vi.mock("fs/promises", async (importOriginal) => {
 const fsp = await import("fs/promises");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
-import { ContainedPathError, ensureDirInside, readInside, writeInside } from "../contained-fs";
+import { ContainedPathError, ensureDirInside, readInside, replaceInside, writeInside } from "../contained-fs";
 
 let root: string;
 let outside: string;
@@ -130,6 +130,30 @@ describe("the file itself", () => {
     await expect(writeInside(root, "a.txt", "x", { mode: "create", maxBytes: 100 })).rejects.toMatchObject({ code: "EEXIST" });
     await writeInside(root, "a.txt", "+more", { mode: "append", maxBytes: 100 });
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf-8")).toBe("second+more");
+  });
+});
+
+describe("replaceInside", () => {
+  it("replaces the file through a temp file and leaves no temp behind", async () => {
+    fs.writeFileSync(path.join(root, "s.json"), "old");
+    await replaceInside(root, "s.json", "new", { maxBytes: 100 });
+    expect(fs.readFileSync(path.join(root, "s.json"), "utf-8")).toBe("new");
+    expect(fs.existsSync(path.join(root, "s.json.tmp"))).toBe(false);
+  });
+
+  it("removes a planted temp symlink instead of writing through it", async () => {
+    fs.symlinkSync(path.join(outside, "target"), path.join(root, "s.json.tmp"));
+    await replaceInside(root, "s.json", "new", { maxBytes: 100 });
+    expect(fs.readFileSync(path.join(outside, "target"), "utf-8")).toBe("outside\n");
+    expect(fs.lstatSync(path.join(root, "s.json")).isFile()).toBe(true);
+  });
+
+  it("refuses to replace a symlinked or hardlinked file, like writeInside", async () => {
+    fs.symlinkSync(path.join(outside, "target"), path.join(root, "s.json"));
+    expect(await reasonOf(replaceInside(root, "s.json", "x", { maxBytes: 100 }))).toBe("not-a-regular-file");
+    fs.rmSync(path.join(root, "s.json"));
+    fs.linkSync(path.join(outside, "target"), path.join(root, "s.json"));
+    expect(await reasonOf(replaceInside(root, "s.json", "x", { maxBytes: 100 }))).toBe("hard-link");
   });
 });
 
