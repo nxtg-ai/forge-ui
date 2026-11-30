@@ -48,7 +48,12 @@ async function boot(projectDir: string): Promise<{ answered: boolean; exitCode: 
     PORT: String(port),
     FORGE_UI_SECRET_FILE: path.join(work, "ui-secret"),
     NODE_ENV: "test",
+    // Force a worker-pool backend so the pool runs on every machine. Each worker creates its folder
+    // before launching the CLI, so this needs no codex install.
+    FORGE_BACKEND: "codex",
   };
+  delete env.CLAUDE_CODE;
+  delete env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS;
   delete env.FORGE_UI_SECRET;
   delete env.FORGE_UI_HOST;
   const child = spawn(TSX, [SERVER_ENTRY], { cwd: projectDir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });

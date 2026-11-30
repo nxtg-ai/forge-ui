@@ -148,6 +148,14 @@ describe("replaceInside", () => {
     expect(fs.lstatSync(path.join(root, "s.json")).isFile()).toBe(true);
   });
 
+  it("runs concurrent replaces of one file one after another, so none fails on the shared temp file", async () => {
+    // Two state saves in the same tick used to collide on <name>.tmp (EEXIST) and stop the server.
+    const writes = Array.from({ length: 8 }, (_, i) => replaceInside(root, "s.json", `v${i}`, { maxBytes: 100 }));
+    await expect(Promise.all(writes)).resolves.toHaveLength(8);
+    expect(fs.readFileSync(path.join(root, "s.json"), "utf-8")).toBe("v7");
+    expect(fs.existsSync(path.join(root, "s.json.tmp"))).toBe(false);
+  });
+
   it("refuses to replace a symlinked or hardlinked file, like writeInside", async () => {
     fs.symlinkSync(path.join(outside, "target"), path.join(root, "s.json"));
     expect(await reasonOf(replaceInside(root, "s.json", "x", { maxBytes: 100 }))).toBe("not-a-regular-file");

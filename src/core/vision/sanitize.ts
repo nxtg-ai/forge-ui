@@ -60,12 +60,15 @@ function cleanGoal(goal: StrategicGoal): StrategicGoal {
 }
 
 export function sanitizeVision(vision: CanonicalVision): CanonicalVision {
-  const successMetrics: Record<string, string | number> = {};
+  // Collected in a Map and turned into own properties with Object.fromEntries, so no key (including
+  // "__proto__" or "constructor") can reach an object's prototype.
+  const metrics = new Map<string, string | number>();
   for (const [key, value] of Object.entries(vision.successMetrics)) {
     const safeKey = cleanLine(key, FIELD_LIMITS.metricKey);
     if (safeKey === "" || safeKey === "__proto__") continue;
-    successMetrics[safeKey] = typeof value === "number" ? value : cleanLine(value, FIELD_LIMITS.metricValue);
+    metrics.set(safeKey, typeof value === "number" ? value : cleanLine(value, FIELD_LIMITS.metricValue));
   }
+  const successMetrics: Record<string, string | number> = Object.fromEntries(metrics);
   return {
     ...vision,
     mission: cleanBlock(vision.mission, FIELD_LIMITS.mission),

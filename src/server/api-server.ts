@@ -185,7 +185,11 @@ wss.on("connection", (ws, req) => {
   ws.on("message", (data) => {
     try {
       const message = JSON.parse(data.toString());
-      handleWSMessage(ws, message);
+      // A failed handler (for example a state save the project refuses) is logged; it must not
+      // become an unhandled rejection that stops the server.
+      handleWSMessage(ws, message).catch((error: unknown) => {
+        logger.error("WebSocket message handler failed:", error);
+      });
     } catch (error) {
       logger.error("Invalid WebSocket message:", error);
     }

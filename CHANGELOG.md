@@ -27,6 +27,10 @@ forge-ui is a **Public preview**. This release keeps the files forge-ui writes, 
 - A goal title containing `]` now survives a save and reload.
 - Switching runspaces (`POST /api/runspaces/:id/switch`) has the same rate limit as other writes.
 
+### Fixed
+
+- A WebSocket message whose handler fails, such as a state update that cannot be saved, is logged instead of stopping the server. Two saves of the same file at once no longer collide.
+
 ## [3.5.9] - 2026-11-27
 
 forge-ui is a **Public preview**.

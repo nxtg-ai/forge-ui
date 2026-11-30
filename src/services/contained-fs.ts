@@ -192,14 +192,31 @@ export async function writeInside(
   }
 }
 
+/** Pending replaces per target file, so two replaces of one file never share its temp file. */
+const replaceQueues = new Map<string, Promise<void>>();
+
 /**
  * Replace a project file atomically: write "<name>.tmp" next to it, then rename it over the file,
  * both inside the same checked folder.
  * - A stale or planted temp entry is unlinked first. unlink removes a symlink or hard link itself,
  *   never what it points to, and the temp file is then created with O_EXCL.
  * - The file being replaced must be a regular file with one link, or missing, like writeInside.
+ * - Replaces of the same file in this process run one after another.
  */
 export async function replaceInside(root: string, relPath: string, data: string, { maxBytes }: { maxBytes: number }): Promise<void> {
+  const key = path.resolve(root, relPath);
+  const previous = replaceQueues.get(key) ?? Promise.resolve();
+  // The earlier replace reports its own failure to its own caller; this one runs either way.
+  const run = previous.catch(() => undefined).then(() => replaceInsideNow(root, relPath, data, maxBytes));
+  replaceQueues.set(key, run);
+  try {
+    await run;
+  } finally {
+    if (replaceQueues.get(key) === run) replaceQueues.delete(key);
+  }
+}
+
+async function replaceInsideNow(root: string, relPath: string, data: string, maxBytes: number): Promise<void> {
   const parts = relParts(relPath);
   const name = parts.pop();
   if (!name) throw new ContainedPathError(relPath, "not-a-regular-file", `${relPath} names no file.`);
