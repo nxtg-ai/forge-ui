@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions and ideas (Discussions)
+    url: https://github.com/nxtg-ai/forge-ui/discussions
+    about: Ask a question, share an idea, or get help with your first PR.
   - name: Security Vulnerability Report
     url: https://github.com/nxtg-ai/forge-ui/blob/main/SECURITY.md
     about: Please report security issues privately via SECURITY.md instead of a public issue.

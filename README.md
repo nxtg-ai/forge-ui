@@ -112,7 +112,7 @@ Each level works independently — adopt only what solves a real bottleneck.
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, the `npm run quality:gates` check, CLA signing ([CLA.md](./CLA.md)), and PR conventions.
+Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, your first PR, the `npm run quality:gates` check, DCO sign-off (`git commit -s`), AI-assisted contributions, and PR conventions. Questions go to [Discussions](https://github.com/nxtg-ai/forge-ui/discussions).
 
 - Browse scoped starter tasks: [`good first issue`](https://github.com/nxtg-ai/forge-ui/labels/good%20first%20issue)
 - Report a bug or request a feature using our [issue templates](https://github.com/nxtg-ai/forge-ui/issues/new/choose)
