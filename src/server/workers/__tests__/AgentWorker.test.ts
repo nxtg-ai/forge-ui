@@ -382,24 +382,36 @@ describe("AgentWorker", () => {
       expect(worker.status).toBe("idle");
     });
 
-    it.skip("waits for ready signal with timeout", async () => {
-      // SKIPPED: This test is flaky with fake timers
-      // The timeout mechanism works correctly in production
+    it("waits for ready signal with timeout", async () => {
+      // Let "ready" messages scheduled by earlier tests fire first, so none reaches this worker.
+      await new Promise((resolve) => setImmediate(resolve));
       vi.useFakeTimers();
+      try {
+        // Disable auto-emit of ready for this test
+        setAutoEmitReady(false);
 
-      // Disable auto-emit of ready for this test
-      setAutoEmitReady(false);
+        const timeoutMs = 500;
+        const timedWorker = new AgentWorker("timeout-worker", {
+          memoryMB: 1024,
+          cpuPercent: 50,
+          maxProcesses: 100,
+          maxOpenFiles: 2048,
+          timeoutMs,
+        });
 
-      const spawnPromise = worker.spawn();
+        const spawnPromise = timedWorker.spawn();
+        const rejection = expect(spawnPromise).rejects.toThrow(
+          "failed to start within timeout",
+        );
 
-      // Don't emit ready - should timeout
-      await vi.advanceTimersByTimeAsync(3600000); // Default timeout
-
-      await expect(spawnPromise).rejects.toThrow("failed to start within timeout");
-
-      // Re-enable for other tests
-      setAutoEmitReady(true);
-      vi.useRealTimers();
+        // Flush pre-fork awaits (ensureDirInside, fs.access) so waitForReady() arms its timer.
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(timeoutMs);
+        await rejection;
+      } finally {
+        setAutoEmitReady(true);
+        vi.useRealTimers();
+      }
     });
 
     it("sets pid after spawn", async () => {
