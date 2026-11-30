@@ -122,6 +122,9 @@ function runServer(
           FORGE_BIN: "/nonexistent/definitely-not-forge",
           // Keep the spawned server off the developer's real ~/.config secret.
           FORGE_UI_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
+          // This test is about the governance watchers, not the agent worker pool. Pin the backend that
+          // disables the pool, so the result does not depend on which agent CLIs the machine has.
+          FORGE_BACKEND: "claude-code",
         },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
