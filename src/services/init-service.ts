@@ -7,6 +7,7 @@ import { BaseService } from "./base-service";
 import { Result, IntegrationError, ValidationError } from "../utils/result";
 import * as fs from "fs/promises";
 import * as path from "path";
+import { ContainedPathError, ensureDirInside, readInside, writeInside } from "./contained-fs";
 import {
   type ProjectType,
   type ExistingSetup,
@@ -27,6 +28,19 @@ import {
   detectProjectType as detectProjectTypeUtil,
   checkExistingSetup as checkExistingSetupUtil,
 } from "./init";
+
+// Byte caps for the files init writes (GHSA-c6cm-5wpm-gx44).
+const MAX_CONFIG_BYTES = 64 * 1024;
+const MAX_AGENT_BYTES = 64 * 1024;
+const MAX_GOVERNANCE_BYTES = 1024 * 1024;
+const MAX_CLAUDE_MD_BYTES = 4 * 1024 * 1024;
+const AGENT_TEMPLATE_FILES: ReadonlyArray<[string, string]> = [
+  ["starter-general.md", AGENT_TEMPLATES.general],
+  ["starter-react.md", AGENT_TEMPLATES.react],
+  ["starter-node.md", AGENT_TEMPLATES.node],
+  ["starter-python.md", AGENT_TEMPLATES.python],
+  ["starter-fullstack.md", AGENT_TEMPLATES.fullstack],
+];
 
 // Re-export types for backward compatibility
 export type {
@@ -102,24 +116,15 @@ export class InitService extends BaseService {
         ".claude/skills",
       ];
 
+      // Every folder and file stays inside the project: no symlinked folder
+      // on the way, no symlinked or hardlinked file (contained-fs.ts).
       for (const dir of directories) {
-        const fullPath = path.join(this.projectRoot, dir);
-        await fs.mkdir(fullPath, { recursive: true });
+        await ensureDirInside(this.projectRoot, dir);
         createdPaths.push(dir);
       }
 
-      // Create config.yml (refuse symlinks)
-      const configPath = path.join(
-        this.projectRoot,
-        ".claude/forge/config.yml",
-      );
-      if (await isSymbolicLinkPath(configPath)) {
-        return Result.err(notARegularFileError(".claude/forge/config.yml", "CONFIG_NOT_A_FILE"));
-      }
-      const config = generateConfig(safeProjectType);
-      await fs.writeFile(configPath, config, {
-        encoding: "utf-8",
-        flag: openFlags().truncate,
+      await writeInside(this.projectRoot, ".claude/forge/config.yml", generateConfig(safeProjectType), {
+        maxBytes: MAX_CONFIG_BYTES,
       });
       createdPaths.push(".claude/forge/config.yml");
 
@@ -129,8 +134,8 @@ export class InitService extends BaseService {
 
       return Result.ok(createdPaths);
     } catch (error) {
-      if (isErrnoCode(error, "ELOOP")) {
-        return Result.err(notARegularFileError(".claude/forge/config.yml", "CONFIG_NOT_A_FILE"));
+      if (error instanceof ContainedPathError && error.isRefusal) {
+        return Result.err(containedPathIntegrationError(error));
       }
       return Result.err(
         new IntegrationError(
@@ -149,16 +154,10 @@ export class InitService extends BaseService {
   ): Promise<Result<string[], IntegrationError>> {
     try {
       const copiedAgents: string[] = [];
-      // Source: template agents in forge harness
-      const sourceAgentsDir = path.join(
-        this.projectRoot,
-        ".claude/forge/agents",
-      );
-      // Target: project's active agents directory (where Claude Code looks)
-      const targetAgentsDir = path.join(this.projectRoot, ".claude/agents");
-
-      // Ensure target directory exists
-      await fs.mkdir(targetAgentsDir, { recursive: true });
+      // Source: template agents in the forge harness (.claude/forge/agents).
+      // Target: the project's active agents folder (.claude/agents), where
+      // Claude Code looks. Both are read and written without following links.
+      await ensureDirInside(this.projectRoot, ".claude/agents");
 
       // Determine which agents to copy based on project type
       const agentsToCopy = ["starter-general.md"];
@@ -180,19 +179,23 @@ export class InitService extends BaseService {
 
       // Copy each agent from forge templates to project agents
       for (const agentFile of agentsToCopy) {
-        const sourcePath = path.join(sourceAgentsDir, agentFile);
-        const targetPath = path.join(targetAgentsDir, agentFile);
-        try {
-          await fs.access(sourcePath);
-          await fs.copyFile(sourcePath, targetPath);
-          copiedAgents.push(agentFile.replace(".md", ""));
-        } catch {
-          // Agent file doesn't exist in source, skip
+        const content = await readInside(this.projectRoot, `.claude/forge/agents/${agentFile}`, {
+          maxBytes: MAX_AGENT_BYTES,
+        });
+        if (content === null) {
+          continue; // no such template in the harness
         }
+        await writeInside(this.projectRoot, `.claude/agents/${agentFile}`, content, {
+          maxBytes: MAX_AGENT_BYTES,
+        });
+        copiedAgents.push(agentFile.replace(".md", ""));
       }
 
       return Result.ok(copiedAgents);
     } catch (error) {
+      if (error instanceof ContainedPathError && error.isRefusal) {
+        return Result.err(containedPathIntegrationError(error));
+      }
       return Result.err(
         new IntegrationError(
           `Failed to copy starter agents: ${error instanceof Error ? error.message : String(error)}`,
@@ -210,14 +213,6 @@ export class InitService extends BaseService {
     goals?: string[],
   ): Promise<Result<void, IntegrationError>> {
     try {
-      const governancePath = path.join(
-        this.projectRoot,
-        ".claude/governance.json",
-      );
-      if (await isSymbolicLinkPath(governancePath)) {
-        return Result.err(notARegularFileError(".claude/governance.json", "GOVERNANCE_NOT_A_FILE"));
-      }
-
       const safeDirective = sanitizeInitText(directive, MAX_DIRECTIVE_LENGTH);
       const safeGoals = (goals || [])
         .slice(0, MAX_GOALS_COUNT)
@@ -262,15 +257,14 @@ export class InitService extends BaseService {
       };
 
       const serialized = JSON.stringify(governance, null, 2);
-      await fs.writeFile(governancePath, serialized, {
-        encoding: "utf-8",
-        flag: openFlags().truncate,
+      await writeInside(this.projectRoot, ".claude/governance.json", serialized, {
+        maxBytes: MAX_GOVERNANCE_BYTES,
       });
 
       return Result.ok(undefined);
     } catch (error) {
-      if (isErrnoCode(error, "ELOOP")) {
-        return Result.err(notARegularFileError(".claude/governance.json", "GOVERNANCE_NOT_A_FILE"));
+      if (error instanceof ContainedPathError && error.isRefusal) {
+        return Result.err(containedPathIntegrationError(error));
       }
       return Result.err(
         new IntegrationError(
@@ -317,33 +311,29 @@ export class InitService extends BaseService {
       }
 
       if (option === "merge" && kind === "file") {
-        const existing = await fs.readFile(claudeMdPath, {
-          encoding: "utf-8",
-          flag: openFlags().read,
-        });
+        const existing =
+          (await readInside(this.projectRoot, "CLAUDE.md", { maxBytes: MAX_CLAUDE_MD_BYTES })) ?? "";
         const separator = existing.endsWith("\n\n") ? "" : "\n\n";
-        await fs.appendFile(
-          claudeMdPath,
+        await writeInside(
+          this.projectRoot,
+          "CLAUDE.md",
           separator + "---\n\n" + generateForgeSection(safeProjectType),
-          {
-            encoding: "utf-8",
-            flag: openFlags().append,
-          },
+          { mode: "append", maxBytes: MAX_CLAUDE_MD_BYTES },
         );
         return Result.ok(undefined);
       }
 
-      await fs.writeFile(claudeMdPath, generateCompleteClaude(safeProjectType), {
-        encoding: "utf-8",
-        flag: forceOverwrite ? openFlags().truncate : openFlags().create,
+      await writeInside(this.projectRoot, "CLAUDE.md", generateCompleteClaude(safeProjectType), {
+        mode: forceOverwrite ? "replace" : "create",
+        maxBytes: MAX_CLAUDE_MD_BYTES,
       });
       return Result.ok(undefined);
     } catch (error) {
       if (isErrnoCode(error, "EEXIST")) {
         return Result.err(claudeMdExistsError());
       }
-      if (isErrnoCode(error, "ELOOP")) {
-        return Result.err(claudeMdNotAFileError());
+      if (error instanceof ContainedPathError && error.isRefusal) {
+        return Result.err(containedPathIntegrationError(error));
       }
       return Result.err(
         new IntegrationError(
@@ -453,54 +443,32 @@ export class InitService extends BaseService {
    * Create starter agent template files
    */
   private async createStarterAgentTemplates(): Promise<void> {
-    const agentsDir = path.join(this.projectRoot, ".claude/forge/agents");
-
-    // Write all agent templates
-    await fs.writeFile(
-      path.join(agentsDir, "starter-general.md"),
-      AGENT_TEMPLATES.general,
-      "utf-8",
-    );
-
-    await fs.writeFile(
-      path.join(agentsDir, "starter-react.md"),
-      AGENT_TEMPLATES.react,
-      "utf-8",
-    );
-
-    await fs.writeFile(
-      path.join(agentsDir, "starter-node.md"),
-      AGENT_TEMPLATES.node,
-      "utf-8",
-    );
-
-    await fs.writeFile(
-      path.join(agentsDir, "starter-python.md"),
-      AGENT_TEMPLATES.python,
-      "utf-8",
-    );
-
-    await fs.writeFile(
-      path.join(agentsDir, "starter-fullstack.md"),
-      AGENT_TEMPLATES.fullstack,
-      "utf-8",
-    );
+    for (const [fileName, template] of AGENT_TEMPLATE_FILES) {
+      await writeInside(this.projectRoot, `.claude/forge/agents/${fileName}`, template, {
+        maxBytes: MAX_AGENT_BYTES,
+      });
+    }
   }
 }
 
 /**
- * open() flags for the CLAUDE.md writes. O_NOFOLLOW is 0 where the platform
- * has none (Windows); the lstat check still runs there.
+ * The error init returns when contained-fs refuses a path. A problem with the
+ * file itself keeps the per-file code callers already know; a folder on the
+ * way that is a symlink, or a path outside the project, is PROJECT_PATH_REFUSED.
  */
-function openFlags(): { read: number; append: number; create: number; truncate: number } {
-  const c = fs.constants;
-  const noFollow = c.O_NOFOLLOW ?? 0;
-  return {
-    read: c.O_RDONLY | noFollow,
-    append: c.O_WRONLY | c.O_APPEND | noFollow,
-    create: c.O_WRONLY | c.O_CREAT | c.O_EXCL | noFollow,
-    truncate: c.O_WRONLY | c.O_CREAT | c.O_TRUNC | noFollow,
-  };
+function containedPathIntegrationError(error: ContainedPathError): IntegrationError {
+  if (!error.isFileProblem) {
+    return new IntegrationError(error.message, "PROJECT_PATH_REFUSED");
+  }
+  const code =
+    error.relPath === "CLAUDE.md"
+      ? "CLAUDE_MD_NOT_A_FILE"
+      : error.relPath.endsWith("governance.json")
+        ? "GOVERNANCE_NOT_A_FILE"
+        : error.relPath.endsWith("config.yml")
+          ? "CONFIG_NOT_A_FILE"
+          : "AGENT_NOT_A_FILE";
+  return new IntegrationError(error.message, code);
 }
 
 function claudeMdExistsError(): IntegrationError {
@@ -533,18 +501,6 @@ function isErrnoCode(error: unknown, code: string): boolean {
  * What is at the path, without following a symlink: nothing, a regular file,
  * or anything else (symlink, folder, device).
  */
-async function isSymbolicLinkPath(filePath: string): Promise<boolean> {
-  try {
-    const stat = await fs.lstat(filePath);
-    return stat.isSymbolicLink();
-  } catch (error) {
-    if (isErrnoCode(error, "ENOENT")) {
-      return false;
-    }
-    throw error;
-  }
-}
-
 async function entryKind(filePath: string): Promise<"none" | "file" | "other"> {
   try {
     const stat = await fs.lstat(filePath);

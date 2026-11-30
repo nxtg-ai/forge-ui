@@ -5,8 +5,9 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-// Mock fs/promises with proper ESM mocking
-vi.mock('fs/promises', () => ({
+// Mock fs/promises with proper ESM mocking. contained-fs reads `constants` at load.
+vi.mock('fs/promises', async () => ({
+  constants: (await vi.importActual<typeof import('fs/promises')>('fs/promises')).constants,
   access: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
@@ -15,7 +16,19 @@ vi.mock('fs/promises', () => ({
   stat: vi.fn(),
 }));
 
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44); its on-disk behaviour is covered with real
+// temp dirs in src/test/security/adapter-write-containment.test.ts. Here relInside and
+// ContainedPathError stay real and the two writers are spies.
+const contained = vi.hoisted(() => ({ writeInside: vi.fn(), ensureDirInside: vi.fn() }));
+vi.mock('../../services/contained-fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/contained-fs')>()),
+  writeInside: contained.writeInside,
+  ensureDirInside: contained.ensureDirInside,
+}));
+
+import * as path from 'path';
 import { ClaudeCodeAdapter } from '../claude-code';
+import { ContainedPathError } from '../../services/contained-fs';
 import {
   CAPABILITIES,
   AdapterTimeoutError,
@@ -379,15 +392,25 @@ describe('ClaudeCodeAdapter', () => {
 
   describe('writeFile', () => {
     it('should write file successfully', async () => {
-      const filePath = '/test/file.txt';
+      const filePath = path.join(process.cwd(), 'test', 'file.txt');
       const content = 'Test content';
-      mockFsMkdir.mockResolvedValue(undefined);
-      mockFsWriteFile.mockResolvedValue(undefined);
 
       await adapter.writeFile(filePath, content);
 
-      expect(mockFsMkdir).toHaveBeenCalled();
-      expect(mockFsWriteFile).toHaveBeenCalledWith(filePath, content, 'utf-8');
+      expect(contained.writeInside).toHaveBeenCalledWith(
+        process.cwd(),
+        'test/file.txt',
+        content,
+        expect.objectContaining({ mode: 'replace' })
+      );
+      expect(mockFsWriteFile).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a path outside the project folder', async () => {
+      await expect(adapter.writeFile('/outside-forge-project/file.txt', 'content')).rejects.toThrow(
+        ContainedPathError
+      );
+      expect(contained.writeInside).not.toHaveBeenCalled();
     });
 
     it('should validate file path', async () => {
@@ -403,19 +426,21 @@ describe('ClaudeCodeAdapter', () => {
     });
 
     it('should create parent directories', async () => {
-      const filePath = '/test/nested/dir/file.txt';
-      mockFsMkdir.mockResolvedValue(undefined);
-      mockFsWriteFile.mockResolvedValue(undefined);
+      // writeInside creates the missing folders one at a time inside the project.
+      await adapter.writeFile('test/nested/dir/file.txt', 'content');
 
-      await adapter.writeFile(filePath, 'content');
-
-      expect(mockFsMkdir).toHaveBeenCalled();
+      expect(contained.writeInside).toHaveBeenCalledWith(
+        process.cwd(),
+        'test/nested/dir/file.txt',
+        'content',
+        expect.objectContaining({ mode: 'replace' })
+      );
+      expect(mockFsMkdir).not.toHaveBeenCalled();
     });
 
     it('should handle write errors', async () => {
-      const filePath = '/test/error.txt';
-      mockFsMkdir.mockResolvedValue(undefined);
-      mockFsWriteFile.mockRejectedValue(new Error('Write failed'));
+      const filePath = path.join(process.cwd(), 'test', 'error.txt');
+      contained.writeInside.mockRejectedValueOnce(new Error('Write failed'));
 
       await expect(adapter.writeFile(filePath, 'content')).rejects.toThrow(
         AdapterExecutionError
@@ -574,9 +599,6 @@ describe('ClaudeCodeAdapter', () => {
 
   describe('setMemory', () => {
     it('should write memory entries to forge directory', async () => {
-      mockFsMkdir.mockResolvedValue(undefined);
-      mockFsWriteFile.mockResolvedValue(undefined);
-
       const content = {
         entries: {
           'test.md': 'Test content',
@@ -586,26 +608,34 @@ describe('ClaudeCodeAdapter', () => {
 
       await adapter.setMemory(content);
 
-      expect(mockFsMkdir).toHaveBeenCalled();
-      expect(mockFsWriteFile).toHaveBeenCalledTimes(2);
+      expect(contained.ensureDirInside).toHaveBeenCalledWith(process.cwd(), '.forge/memory');
+      expect(contained.writeInside).toHaveBeenCalledTimes(2);
+      expect(contained.writeInside).toHaveBeenCalledWith(
+        process.cwd(),
+        '.forge/memory/test.md',
+        'Test content',
+        expect.objectContaining({ mode: 'replace' })
+      );
     });
 
     it('should handle empty entries', async () => {
-      mockFsMkdir.mockResolvedValue(undefined);
-
       await adapter.setMemory({ entries: {} });
 
-      expect(mockFsMkdir).toHaveBeenCalled();
-      expect(mockFsWriteFile).not.toHaveBeenCalled();
+      expect(contained.ensureDirInside).toHaveBeenCalled();
+      expect(contained.writeInside).not.toHaveBeenCalled();
     });
 
     it('should handle missing entries property', async () => {
-      mockFsMkdir.mockResolvedValue(undefined);
-
       await adapter.setMemory({});
 
-      expect(mockFsMkdir).toHaveBeenCalled();
-      expect(mockFsWriteFile).not.toHaveBeenCalled();
+      expect(contained.ensureDirInside).toHaveBeenCalled();
+      expect(contained.writeInside).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a memory key that is not a plain file name', async () => {
+      await expect(adapter.setMemory({ entries: { '../escape.md': 'x' } })).rejects.toThrow(ContainedPathError);
+      await expect(adapter.setMemory({ entries: { 'sub/x.md': 'x' } })).rejects.toThrow(ContainedPathError);
+      expect(contained.writeInside).not.toHaveBeenCalled();
     });
   });
 

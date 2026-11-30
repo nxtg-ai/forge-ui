@@ -5,13 +5,16 @@
  * Handles backup, validation, and rollback.
  */
 
-import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { LearningDatabase, SkillUpdateRecord } from './learning-database';
 import { getLogger } from '../utils/logger';
+import { readInside, relInside, removeInside, writeInside } from '../services/contained-fs';
 
 const logger = getLogger('update-applier');
+
+/** Byte cap for reading and writing a skill file or a backup. */
+const FILE_MAX_BYTES = 16 * 1024 * 1024;
 
 /**
  * A proposed skill update
@@ -62,16 +65,25 @@ export class UpdateApplier {
   private database: LearningDatabase;
   private autoApplyThreshold: number;
   private backupDir: string;
+  /** The project folder. Skill files and backups are written only inside it. */
+  private root: string;
   private backups: Map<string, BackupRecord>;
 
+  /**
+   * @param backupDir Resolved against root; must be inside it.
+   * @param root The project folder, by default the current working folder. A skill file or
+   *   backup outside it, behind a symlinked folder, or itself a link is refused.
+   */
   constructor(
     database: LearningDatabase,
     autoApplyThreshold: number = 0.7,
-    backupDir: string = '.forge/backups'
+    backupDir: string = '.forge/backups',
+    root: string = process.cwd()
   ) {
     this.database = database;
     this.autoApplyThreshold = autoApplyThreshold;
-    this.backupDir = path.resolve(backupDir);
+    this.root = path.resolve(root);
+    this.backupDir = path.resolve(this.root, backupDir);
     this.backups = new Map();
   }
 
@@ -110,20 +122,16 @@ export class UpdateApplier {
    * Apply a single update
    */
   async applyUpdate(update: SkillUpdateRecord): Promise<void> {
-    const filePath = path.resolve(update.skillFile);
+    const filePath = path.resolve(this.root, update.skillFile);
+    // Refuse a skill file outside the project before anything is backed up.
+    const fileRel = relInside(this.root, filePath);
 
     // Create backup
     const backupId = await this.createBackup(filePath, update.id);
 
     try {
-      // Read current content
-      let content: string;
-      try {
-        content = await fs.readFile(filePath, 'utf-8');
-      } catch {
-        // File doesn't exist, start fresh
-        content = '';
-      }
+      // Read current content; a missing file starts fresh
+      const content = (await readInside(this.root, fileRel, { maxBytes: FILE_MAX_BYTES })) ?? '';
 
       // Apply the change
       const newContent = this.applyChange(content, update);
@@ -131,9 +139,8 @@ export class UpdateApplier {
       // Validate the new content
       this.validateContent(filePath, newContent);
 
-      // Write the updated content
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.writeFile(filePath, newContent, 'utf-8');
+      // Write the updated content (missing parent folders are created inside the project)
+      await writeInside(this.root, fileRel, newContent, { mode: 'replace', maxBytes: FILE_MAX_BYTES });
 
       // Mark as applied
       await this.database.markUpdateApplied(update.id);
@@ -152,22 +159,20 @@ export class UpdateApplier {
   async createBackup(filePath: string, updateId: string): Promise<string> {
     const backupId = `backup-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
-    // Ensure backup directory exists
-    await fs.mkdir(this.backupDir, { recursive: true });
+    const fileRel = relInside(this.root, filePath);
+    const backupRel = relInside(this.root, this.backupDir);
 
-    let content = '';
-    try {
-      content = await fs.readFile(filePath, 'utf-8');
-    } catch {
-      // File doesn't exist, backup empty content
-    }
+    // A missing file is backed up as empty content
+    const content = (await readInside(this.root, fileRel, { maxBytes: FILE_MAX_BYTES })) ?? '';
 
-    const backupPath = path.join(
-      this.backupDir,
-      `${path.basename(filePath)}.${backupId}`
-    );
+    const backupName = `${path.basename(filePath)}.${backupId}`;
+    const backupPath = path.join(this.backupDir, backupName);
 
-    await fs.writeFile(backupPath, content, 'utf-8');
+    // The backup folder is created inside the project; a new backup never overwrites a file
+    await writeInside(this.root, `${backupRel}/${backupName}`, content, {
+      mode: 'create',
+      maxBytes: FILE_MAX_BYTES,
+    });
 
     const record: BackupRecord = {
       id: backupId,
@@ -193,7 +198,10 @@ export class UpdateApplier {
     }
 
     // Restore original content
-    await fs.writeFile(backup.originalPath, backup.content, 'utf-8');
+    await writeInside(this.root, relInside(this.root, backup.originalPath), backup.content, {
+      mode: 'replace',
+      maxBytes: FILE_MAX_BYTES,
+    });
 
     // Mark update as rolled back
     await this.database.markUpdateRolledBack(backup.updateId);
@@ -264,11 +272,12 @@ export class UpdateApplier {
     for (const [id, backup] of this.backups) {
       if (backup.createdAt.getTime() < cutoff) {
         try {
-          await fs.unlink(backup.backupPath);
+          // false when the file is already gone, which is not counted as cleaned
+          const removed = await removeInside(this.root, relInside(this.root, backup.backupPath));
           this.backups.delete(id);
-          cleaned++;
-        } catch {
-          // File already deleted
+          if (removed) cleaned++;
+        } catch (error) {
+          logger.warn(`[UpdateApplier] Could not remove backup ${backup.backupPath}: ${error}`);
           this.backups.delete(id);
         }
       }

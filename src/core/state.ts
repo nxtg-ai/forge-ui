@@ -3,8 +3,6 @@
  * Context continuity and state persistence system
  */
 
-import { promises as fs } from "fs";
-import * as path from "path";
 import * as crypto from "crypto";
 import { EventEmitter } from "events";
 import { z } from "zod";
@@ -26,16 +24,24 @@ import { CanonicalVision } from "../types/vision";
 import { CheckpointManager, TaskCheckpoint } from "./checkpoint-manager";
 import { Result, Ok, Err } from "../utils/result";
 import { buildContextGraph } from "./state/context-graph";
+import { ensureDirInside, readInside, replaceInside, writeInside } from "../services/contained-fs";
+
+// State files are read and written only inside the project, never through a
+// symlinked folder or file (GHSA-c6cm-5wpm-gx44, contained-fs.ts).
+const STATE_DIR = ".claude/state";
+const STATE_FILES = {
+  current: `${STATE_DIR}/current.json`,
+  backup: `${STATE_DIR}/backup.json`,
+  events: `${STATE_DIR}/events.jsonl`,
+  graph: `${STATE_DIR}/context-graph.json`,
+};
+const MAX_STATE_FILE_BYTES = 16 * 1024 * 1024;
+
+function missingFile(): Error {
+  return Object.assign(new Error("ENOENT: no state file"), { code: "ENOENT" });
+}
 
 const logger = new Logger("StateManager");
-
-// State file paths
-interface StatePaths {
-  current: string;
-  backup: string;
-  events: string;
-  graph: string;
-}
 
 // State event for event sourcing
 interface StateEvent {
@@ -56,7 +62,6 @@ interface StateSnapshot {
 
 export class StateManager extends EventEmitter {
   private projectPath: string;
-  private paths: StatePaths;
   private currentState: SystemState | null = null;
   private events: StateEvent[] = [];
   private contextGraph: ContextGraph | null = null;
@@ -67,21 +72,7 @@ export class StateManager extends EventEmitter {
   constructor(projectPath?: string) {
     super();
     this.projectPath = projectPath || process.cwd();
-    this.paths = this.initializePaths();
     this.checkpointManager = new CheckpointManager(this.projectPath);
-  }
-
-  /**
-   * Initialize file paths
-   */
-  private initializePaths(): StatePaths {
-    const stateDir = path.join(this.projectPath, ".claude", "state");
-    return {
-      current: path.join(stateDir, "current.json"),
-      backup: path.join(stateDir, "backup.json"),
-      events: path.join(stateDir, "events.jsonl"),
-      graph: path.join(stateDir, "context-graph.json"),
-    };
   }
 
   /**
@@ -90,13 +81,11 @@ export class StateManager extends EventEmitter {
   async initialize(projectPath?: string): Promise<void> {
     if (projectPath) {
       this.projectPath = projectPath;
-      this.paths = this.initializePaths();
       this.checkpointManager = new CheckpointManager(this.projectPath);
     }
 
-    // Ensure state directory exists
-    const stateDir = path.dirname(this.paths.current);
-    await fs.mkdir(stateDir, { recursive: true });
+    // Ensure the state folder exists, as a real folder inside the project
+    await ensureDirInside(this.projectPath, STATE_DIR);
 
     // Initialize checkpoint manager
     await this.checkpointManager.initialize();
@@ -186,10 +175,9 @@ export class StateManager extends EventEmitter {
 
     try {
       // Backup existing state
-      try {
-        await fs.copyFile(this.paths.current, this.paths.backup);
-      } catch {
-        // No existing state to backup
+      const previous = await readInside(this.projectPath, STATE_FILES.current, { maxBytes: MAX_STATE_FILE_BYTES });
+      if (previous !== null) {
+        await replaceInside(this.projectPath, STATE_FILES.backup, previous, { maxBytes: MAX_STATE_FILE_BYTES });
       }
 
       // Calculate checksum
@@ -204,11 +192,9 @@ export class StateManager extends EventEmitter {
       };
 
       // Save to file
-      await fs.writeFile(
-        this.paths.current,
-        JSON.stringify(snapshot, null, 2),
-        "utf-8",
-      );
+      await replaceInside(this.projectPath, STATE_FILES.current, JSON.stringify(snapshot, null, 2), {
+        maxBytes: MAX_STATE_FILE_BYTES,
+      });
 
       this.isDirty = false;
       logger.debug("State saved", { checksum });
@@ -227,7 +213,8 @@ export class StateManager extends EventEmitter {
     const startTime = Date.now();
 
     try {
-      const content = await fs.readFile(this.paths.current, "utf-8");
+      const content = await readInside(this.projectPath, STATE_FILES.current, { maxBytes: MAX_STATE_FILE_BYTES });
+      if (content === null) throw missingFile();
       const snapshot = JSON.parse(content) as StateSnapshot;
 
       // Verify checksum
@@ -270,7 +257,8 @@ export class StateManager extends EventEmitter {
    */
   private async restoreFromBackup(): Promise<SystemState | null> {
     try {
-      const content = await fs.readFile(this.paths.backup, "utf-8");
+      const content = await readInside(this.projectPath, STATE_FILES.backup, { maxBytes: MAX_STATE_FILE_BYTES });
+      if (content === null) throw missingFile();
       const snapshot = JSON.parse(content) as StateSnapshot;
 
       this.parseDates(snapshot.state);
@@ -297,11 +285,9 @@ export class StateManager extends EventEmitter {
     this.contextGraph = await buildContextGraph(this.currentState);
 
     // Save graph
-    await fs.writeFile(
-      this.paths.graph,
-      JSON.stringify(this.contextGraph, null, 2),
-      "utf-8",
-    );
+    await writeInside(this.projectPath, STATE_FILES.graph, JSON.stringify(this.contextGraph, null, 2), {
+      maxBytes: MAX_STATE_FILE_BYTES,
+    });
 
     logger.info(
       `Context graph built with ${this.contextGraph.nodes.length} nodes and ${this.contextGraph.edges.length} edges`,
@@ -454,7 +440,10 @@ export class StateManager extends EventEmitter {
 
     // Append to event log (async, non-blocking)
     const eventLine = JSON.stringify(event) + "\n";
-    fs.appendFile(this.paths.events, eventLine).catch((error) => {
+    writeInside(this.projectPath, STATE_FILES.events, eventLine, {
+      mode: "append",
+      maxBytes: MAX_STATE_FILE_BYTES,
+    }).catch((error) => {
       logger.error("Failed to write event", error);
     });
   }

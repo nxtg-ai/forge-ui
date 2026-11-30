@@ -6,9 +6,9 @@
  */
 
 import * as fs from 'fs/promises';
-import * as path from 'path';
 import * as crypto from 'crypto';
 import { getLogger } from '../utils/logger';
+import { relInside, writeInside } from '../services/contained-fs';
 import {
   BaseAdapter,
   AdapterCapability,
@@ -21,6 +21,9 @@ import {
   SessionHandle,
   CAPABILITIES,
 } from './interface';
+
+/** Largest file the mock adapter writes (GHSA-c6cm-5wpm-gx44). */
+const MAX_WRITE_BYTES = 16 * 1024 * 1024;
 
 /**
  * Mock adapter for testing and development
@@ -131,9 +134,10 @@ export class MockAdapter extends BaseAdapter {
       getLogger('mock-adapter').info(`[MockAdapter] Writing file: ${filePath}`);
     }
 
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(filePath, content, 'utf-8');
+    // The write stays inside the project the adapter runs in (process.cwd()): a path outside it,
+    // or a symlinked folder or file on the way, is refused with ContainedPathError.
+    const root = process.cwd();
+    await writeInside(root, relInside(root, filePath), content, { mode: 'replace', maxBytes: MAX_WRITE_BYTES });
   }
 
   /**

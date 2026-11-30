@@ -8,8 +8,14 @@ import * as path from "path";
 import { Result, Ok, Err } from "../utils/result";
 import { Logger } from "../utils/logger";
 import { Task } from "../types/state";
+import { ensureDirInside, readInside, removeInside, writeInside } from "../services/contained-fs";
 
 const logger = new Logger("CheckpointManager");
+
+// Checkpoints are read and written only inside the project, never through a
+// symlinked folder or file (GHSA-c6cm-5wpm-gx44, contained-fs.ts).
+const CHECKPOINT_DIR = ".forge/checkpoints";
+const MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Task checkpoint for recovery
@@ -32,11 +38,17 @@ export interface TaskCheckpoint {
  * Manages task checkpoints for recovery
  */
 export class CheckpointManager {
+  private basePath: string;
   private checkpointDir: string;
 
   constructor(projectPath?: string) {
-    const basePath = projectPath || process.cwd();
-    this.checkpointDir = path.join(basePath, ".forge", "checkpoints");
+    this.basePath = projectPath || process.cwd();
+    this.checkpointDir = path.join(this.basePath, ".forge", "checkpoints");
+  }
+
+  /** The checkpoint folder, checked to be a real folder inside the project, or null if missing. */
+  private async verifiedDir(): Promise<string | null> {
+    return ensureDirInside(this.basePath, CHECKPOINT_DIR, { create: false });
   }
 
   /**
@@ -44,7 +56,7 @@ export class CheckpointManager {
    */
   async initialize(): Promise<Result<void, string>> {
     try {
-      await fs.mkdir(this.checkpointDir, { recursive: true });
+      await ensureDirInside(this.basePath, CHECKPOINT_DIR);
       logger.info("Checkpoint manager initialized", {
         dir: this.checkpointDir,
       });
@@ -64,13 +76,12 @@ export class CheckpointManager {
     checkpoint: TaskCheckpoint,
   ): Promise<Result<void, string>> {
     try {
-      // Ensure directory exists
-      await fs.mkdir(this.checkpointDir, { recursive: true });
-
       const filePath = this.getCheckpointPath(taskId);
       const data = JSON.stringify(checkpoint, null, 2);
 
-      await fs.writeFile(filePath, data, "utf-8");
+      await writeInside(this.basePath, `${CHECKPOINT_DIR}/${path.basename(filePath)}`, data, {
+        maxBytes: MAX_CHECKPOINT_BYTES,
+      });
 
       logger.debug("Checkpoint saved", { taskId, path: filePath });
       return new Ok(undefined);
@@ -90,7 +101,14 @@ export class CheckpointManager {
     try {
       const filePath = this.getCheckpointPath(taskId);
 
-      const content = await fs.readFile(filePath, "utf-8");
+      const content = await readInside(this.basePath, `${CHECKPOINT_DIR}/${path.basename(filePath)}`, {
+        maxBytes: MAX_CHECKPOINT_BYTES,
+      });
+      if (content === null) {
+        const message = `No checkpoint found for task ${taskId}`;
+        logger.debug(message);
+        return new Err(message);
+      }
       const checkpoint = JSON.parse(content) as TaskCheckpoint;
 
       // Parse dates
@@ -125,15 +143,19 @@ export class CheckpointManager {
    */
   async listCheckpoints(): Promise<TaskCheckpoint[]> {
     try {
-      const files = await fs.readdir(this.checkpointDir);
+      const dir = await this.verifiedDir();
+      if (dir === null) return [];
+      const files = await fs.readdir(dir);
       const checkpoints: TaskCheckpoint[] = [];
 
       for (const file of files) {
         if (!file.endsWith(".json")) continue;
 
-        const filePath = path.join(this.checkpointDir, file);
         try {
-          const content = await fs.readFile(filePath, "utf-8");
+          const content = await readInside(this.basePath, `${CHECKPOINT_DIR}/${file}`, {
+            maxBytes: MAX_CHECKPOINT_BYTES,
+          });
+          if (content === null) continue;
           const checkpoint = JSON.parse(content) as TaskCheckpoint;
 
           // Parse timestamp
@@ -165,8 +187,9 @@ export class CheckpointManager {
    */
   async clearCheckpoint(taskId: string): Promise<void> {
     try {
-      const filePath = this.getCheckpointPath(taskId);
-      await fs.unlink(filePath);
+      const dir = await this.verifiedDir();
+      if (dir === null) return;
+      await removeInside(this.basePath, `${CHECKPOINT_DIR}/${path.basename(this.getCheckpointPath(taskId))}`);
       logger.debug("Checkpoint cleared", { taskId });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -180,15 +203,16 @@ export class CheckpointManager {
    */
   async clearAllCheckpoints(): Promise<Result<number, string>> {
     try {
-      const files = await fs.readdir(this.checkpointDir);
+      const dir = await this.verifiedDir();
+      if (dir === null) return new Ok(0);
+      const files = await fs.readdir(dir);
       let cleared = 0;
 
       for (const file of files) {
         if (!file.endsWith(".json")) continue;
 
-        const filePath = path.join(this.checkpointDir, file);
         try {
-          await fs.unlink(filePath);
+          await removeInside(this.basePath, `${CHECKPOINT_DIR}/${file}`);
           cleared++;
         } catch (error) {
           logger.warn(`Failed to delete checkpoint file ${file}`, { error: String(error) });

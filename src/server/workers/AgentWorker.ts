@@ -7,6 +7,7 @@ import { ChildProcess, fork, spawn } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
 import * as fs from "fs/promises";
+import { ensureDirInside, relInside } from "../../services/contained-fs";
 import {
   WorkerStatus,
   WorkerInfo,
@@ -135,8 +136,10 @@ export class AgentWorker extends EventEmitter {
     this._status = "starting";
     this.emit("status", this._status);
 
-    // Create working directory
-    await fs.mkdir(this.context.workingDirectory, { recursive: true });
+    // Create the working directory inside the project only: a symlinked .claude or
+    // .claude/agent-workers is refused, not followed (GHSA-c6cm-5wpm-gx44). The pool catches
+    // the error and the server keeps running.
+    await ensureDirInside(process.cwd(), relInside(process.cwd(), this.context.workingDirectory));
 
     const workerEnv = {
       ...this.context.environmentVariables,

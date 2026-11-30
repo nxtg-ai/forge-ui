@@ -22,6 +22,9 @@ describe('MaintenanceDaemon', () => {
   beforeEach(async () => {
     testDir = await fs.mkdtemp(path.join(tmpdir(), 'forge-daemon-test-'));
     testDbPath = path.join(testDir, 'test-maintenance.db');
+    // The daemon's database, health monitor and update applier write only inside the working
+    // folder (GHSA-c6cm-5wpm-gx44), so the temp folder stands in for the project.
+    vi.spyOn(process, 'cwd').mockReturnValue(testDir);
 
     daemon = new MaintenanceDaemon({
       databasePath: testDbPath,
@@ -42,6 +45,8 @@ describe('MaintenanceDaemon', () => {
     } catch (error) {
       // Daemon might already be stopped
     }
+
+    vi.mocked(process.cwd).mockRestore();
 
     // Clean up test files
     try {

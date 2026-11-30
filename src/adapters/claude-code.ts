@@ -17,6 +17,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { Result } from '../utils/result';
+import { ContainedPathError, ensureDirInside, relInside, writeInside } from '../services/contained-fs';
 import {
   BaseAdapter,
   AdapterCapability,
@@ -33,6 +34,11 @@ import {
   AdapterExecutionError,
   AdapterTimeoutError,
 } from './interface';
+
+/** Largest file the adapter writes (GHSA-c6cm-5wpm-gx44). */
+const MAX_WRITE_BYTES = 16 * 1024 * 1024;
+/** Largest memory entry setMemory writes. */
+const MAX_MEMORY_BYTES = 1024 * 1024;
 
 /**
  * Claude Code specific adapter implementation
@@ -248,12 +254,13 @@ export class ClaudeCodeAdapter extends BaseAdapter {
     }
 
     try {
-      // In Claude Code context, this would use the Write tool
-      // For standalone execution, we use fs
-      const dir = path.dirname(filePath);
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(filePath, content, 'utf-8');
+      // In Claude Code context, this would use the Write tool. For standalone execution the write
+      // stays inside the project the adapter runs in (process.cwd()): a path outside it, or a
+      // symlinked folder or file on the way, is refused with ContainedPathError.
+      const root = process.cwd();
+      await writeInside(root, relInside(root, filePath), content, { mode: 'replace', maxBytes: MAX_WRITE_BYTES });
     } catch (error) {
+      if (error instanceof ContainedPathError) throw error;
       throw new AdapterExecutionError(
         `Failed to write file: ${filePath}`,
         this.name,
@@ -390,13 +397,17 @@ export class ClaudeCodeAdapter extends BaseAdapter {
    * Instead, we write to .forge/memory/ and let Claude's native system handle itself.
    */
   async setMemory(content: Partial<MemoryContent>): Promise<void> {
-    const forgeMemoryDir = path.join(process.cwd(), '.forge', 'memory');
-    await fs.mkdir(forgeMemoryDir, { recursive: true });
+    const root = process.cwd();
+    const memoryDir = '.forge/memory';
+    await ensureDirInside(root, memoryDir);
 
     if (content.entries) {
       for (const [key, value] of Object.entries(content.entries)) {
-        const filePath = path.join(forgeMemoryDir, key);
-        await fs.writeFile(filePath, value, 'utf-8');
+        // An entry is one file directly in .forge/memory, never a path that leaves it.
+        if (!key || key === '.' || key === '..' || /[\\/]/.test(key)) {
+          throw new ContainedPathError(key, 'outside-project', `${key} is not a file name inside ${memoryDir}.`);
+        }
+        await writeInside(root, `${memoryDir}/${key}`, value, { mode: 'replace', maxBytes: MAX_MEMORY_BYTES });
       }
     }
   }

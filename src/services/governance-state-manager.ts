@@ -7,6 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
+import { ensureDirInside, removeInside, replaceInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -14,6 +15,13 @@ import type {
   GovernanceConfig,
   SentinelEntry,
 } from "../types/governance.types.js";
+
+// Governance files are written only inside the project, never through a
+// symlinked or hardlinked file or folder (GHSA-c6cm-5wpm-gx44, contained-fs.ts).
+const STATE_FILE = ".claude/governance.json";
+const RUNTIME_FILE = ".forge/governance-runtime.json";
+const BACKUP_DIR = ".claude/governance/backups";
+const MAX_STATE_BYTES = 16 * 1024 * 1024;
 
 export class GovernanceStateManager {
   private projectRoot: string;
@@ -281,24 +289,19 @@ export class GovernanceStateManager {
     const { versioned, runtime } = this.splitState(rotatedState);
 
     // Runtime half → untracked path. Atomic write via temp file.
-    await fs.mkdir(path.dirname(this.runtimePath), { recursive: true });
-    const runtimeTemp = `${this.runtimePath}.tmp`;
-    await fs.writeFile(runtimeTemp, JSON.stringify(runtime, null, 2), "utf-8");
-    await fs.rename(runtimeTemp, this.runtimePath);
+    await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify(runtime, null, 2), {
+      maxBytes: MAX_STATE_BYTES,
+    });
 
     // Versioned half → written ONLY when it actually changed. Runtime activity
     // must never dirty the git tree, so an unchanged constitution is left
     // byte-identical rather than rewritten with a new timestamp.
     if (await this.versionedStateChanged(versioned)) {
-      const tempPath = `${this.statePath}.tmp`;
       // Trailing newline keeps the file POSIX-clean and stable against tools
       // (jq, editors) that add one.
-      await fs.writeFile(
-        tempPath,
-        JSON.stringify(versioned, null, 2) + "\n",
-        "utf-8",
-      );
-      await fs.rename(tempPath, this.statePath);
+      await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
+        maxBytes: MAX_STATE_BYTES,
+      });
     }
 
     // Create backup if enabled
@@ -360,18 +363,15 @@ export class GovernanceStateManager {
    */
   private async createBackup(state: GovernanceState): Promise<void> {
     try {
-      // Ensure backup directory exists
-      await fs.mkdir(this.backupDir, { recursive: true });
-
       // Create backup filename with timestamp
       const timestamp = new Date()
         .toISOString()
         .replace(/:/g, "-")
         .split(".")[0];
-      const backupPath = path.join(this.backupDir, `state-${timestamp}.json`);
-
-      // Write backup
-      await fs.writeFile(backupPath, JSON.stringify(state, null, 2), "utf-8");
+      // Write backup (creates the backup folder inside the project if needed)
+      await writeInside(this.projectRoot, `${BACKUP_DIR}/state-${timestamp}.json`, JSON.stringify(state, null, 2), {
+        maxBytes: MAX_STATE_BYTES,
+      });
 
       // Rotate old backups
       await this.rotateBackups();
@@ -389,7 +389,10 @@ export class GovernanceStateManager {
       const config = await this.readConfig();
       const maxBackups = config.stateManagement.maxBackups;
 
-      const files = await fs.readdir(this.backupDir);
+      // Only a real backup folder inside the project; a symlinked one is refused.
+      const backupDir = await ensureDirInside(this.projectRoot, BACKUP_DIR, { create: false });
+      if (backupDir === null) return;
+      const files = await fs.readdir(backupDir);
       const backupFiles = files
         .filter((f) => f.startsWith("state-") && f.endsWith(".json"))
         .sort()
@@ -399,7 +402,7 @@ export class GovernanceStateManager {
       if (backupFiles.length > maxBackups) {
         const toDelete = backupFiles.slice(maxBackups);
         await Promise.all(
-          toDelete.map((file) => fs.unlink(path.join(this.backupDir, file))),
+          toDelete.map((file) => removeInside(this.projectRoot, `${BACKUP_DIR}/${file}`)),
         );
       }
     } catch (error) {

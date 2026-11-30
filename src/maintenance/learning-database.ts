@@ -5,8 +5,8 @@
  * Provides persistence for the autonomous maintenance system.
  */
 
-import * as fs from 'fs/promises';
 import * as path from 'path';
+import { ContainedPathError, readInside, relInside, writeInside } from '../services/contained-fs';
 import type { PatternScan } from './pattern-scanner';
 import type { HealthCheck } from './health-monitor';
 
@@ -53,8 +53,13 @@ export interface SuggestionRecord {
  * Simple file-based database implementation
  * In production, this would use better-sqlite3 or similar
  */
+/** Byte cap for reading and writing the database file. */
+const DB_MAX_BYTES = 16 * 1024 * 1024;
+
 export class LearningDatabase {
   private dbPath: string;
+  /** The project folder the database file must stay inside. */
+  private root: string;
   private data: {
     patterns: PatternScan[];
     metrics: AgentMetricRecord[];
@@ -64,8 +69,14 @@ export class LearningDatabase {
   };
   private initialized = false;
 
-  constructor(dbPath: string) {
-    this.dbPath = path.resolve(dbPath);
+  /**
+   * @param dbPath The database file, resolved against root. It must be inside root.
+   * @param root The project folder, by default the current working folder. Every write stays
+   *   inside it: a symlinked folder or a symlinked or hard-linked database file is refused.
+   */
+  constructor(dbPath: string, root: string = process.cwd()) {
+    this.root = path.resolve(root);
+    this.dbPath = path.resolve(this.root, dbPath);
     this.data = {
       patterns: [],
       metrics: [],
@@ -82,13 +93,13 @@ export class LearningDatabase {
     if (this.initialized) return;
 
     try {
-      // Ensure directory exists
-      await fs.mkdir(path.dirname(this.dbPath), { recursive: true });
-
       // Try to load existing data
-      const content = await fs.readFile(this.dbPath, 'utf-8');
+      const content = await readInside(this.root, this.dbRelPath(), { maxBytes: DB_MAX_BYTES });
+      if (content === null) throw new Error(`${this.dbPath} does not exist`);
       this.data = JSON.parse(content);
-    } catch {
+    } catch (error) {
+      // A refused path (outside the project, a link, over the cap) is never overwritten.
+      if (error instanceof ContainedPathError) throw error;
       // File doesn't exist or is invalid, start fresh
       await this.save();
     }
@@ -100,7 +111,15 @@ export class LearningDatabase {
    * Save database to disk
    */
   private async save(): Promise<void> {
-    await fs.writeFile(this.dbPath, JSON.stringify(this.data, null, 2));
+    await writeInside(this.root, this.dbRelPath(), JSON.stringify(this.data, null, 2), {
+      mode: 'replace',
+      maxBytes: DB_MAX_BYTES,
+    });
+  }
+
+  /** The database file relative to root; throws ContainedPathError when it is outside. */
+  private dbRelPath(): string {
+    return relInside(this.root, this.dbPath);
   }
 
   /**

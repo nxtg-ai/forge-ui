@@ -26,7 +26,7 @@ describe('LearningDatabase', () => {
     testDir = await fs.mkdtemp(path.join(tmpdir(), 'forge-learning-test-'));
     testDbPath = path.join(testDir, 'learning-test.db');
 
-    database = new LearningDatabase(testDbPath);
+    database = new LearningDatabase(testDbPath, testDir);
   });
 
   afterEach(async () => {
@@ -99,7 +99,7 @@ describe('LearningDatabase', () => {
       await database.close();
 
       // Create new instance and load
-      database = new LearningDatabase(testDbPath);
+      database = new LearningDatabase(testDbPath, testDir);
       await database.initialize();
 
       const stats = await database.getStats();
@@ -221,7 +221,7 @@ describe('LearningDatabase', () => {
       await database.close();
 
       // Reopen database for second store
-      database = new LearningDatabase(testDbPath);
+      database = new LearningDatabase(testDbPath, testDir);
       await database.initialize();
       await database.storePatterns([pattern2]);
 
@@ -1012,7 +1012,7 @@ describe('LearningDatabase', () => {
 
       // Create new database and import
       const secondDbPath = path.join(testDir, 'learning-test2.db');
-      const database2 = new LearningDatabase(secondDbPath);
+      const database2 = new LearningDatabase(secondDbPath, testDir);
       await database2.initialize();
       await database2.import(exported);
 
@@ -1046,7 +1046,7 @@ describe('LearningDatabase', () => {
       await database.close();
 
       // Reopen database
-      const database2 = new LearningDatabase(testDbPath);
+      const database2 = new LearningDatabase(testDbPath, testDir);
       await database2.initialize();
 
       const patterns = await database2.getPatterns();

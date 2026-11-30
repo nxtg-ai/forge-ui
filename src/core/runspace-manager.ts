@@ -20,11 +20,14 @@ import {
 } from "./runspace";
 import { WSLBackend } from "./backends/wsl-backend";
 import { getLogger } from "../utils/logger";
+import { ensureDirInside, removeInside, writeInside } from "../services/contained-fs";
 
 const logger = getLogger('runspace-manager');
 
 const FORGE_HOME = path.join(os.homedir(), ".forge");
 const REGISTRY_FILE = path.join(FORGE_HOME, "projects.json");
+/** Cap for each file written into a runspace project's .forge folder. */
+const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 
 export class RunspaceManager extends EventEmitter {
   private runspaces = new Map<string, Runspace>();
@@ -296,8 +299,8 @@ export class RunspaceManager extends EventEmitter {
 
     // Delete project files if requested
     if (deleteFiles) {
-      const projectForgeDir = path.join(runspace.path, ".forge");
-      await fs.rm(projectForgeDir, { recursive: true, force: true });
+      // Removes a real .forge folder in the project; a symlinked .forge is removed, not followed.
+      await removeInside(runspace.path, ".forge", { recursive: true });
     }
 
     // Remove from memory
@@ -352,28 +355,23 @@ export class RunspaceManager extends EventEmitter {
    * Create project directory structure
    */
   private async createProjectStructure(runspace: Runspace): Promise<void> {
-    const forgeDir = path.join(runspace.path, ".forge");
-
-    await fs.mkdir(forgeDir, { recursive: true });
-    await fs.mkdir(path.join(forgeDir, "history"), { recursive: true });
-    await fs.mkdir(path.join(forgeDir, "history/sessions"), {
-      recursive: true,
-    });
+    // Everything here lands inside the project folder, which may be someone else's repository:
+    // contained-fs refuses symlinked folders and symlinked or hardlinked files (GHSA-c6cm-5wpm-gx44).
+    const root = runspace.path;
+    await ensureDirInside(root, ".forge/history/sessions");
 
     // Save initial vision if provided
     if (runspace.vision) {
-      await fs.writeFile(
-        path.join(forgeDir, "vision.json"),
-        JSON.stringify(runspace.vision, null, 2),
-      );
+      await writeInside(root, ".forge/vision.json", JSON.stringify(runspace.vision, null, 2), {
+        maxBytes: MAX_PROJECT_FILE_BYTES,
+      });
     }
 
     // Save MCP config if provided
     if (runspace.mcpConfig) {
-      await fs.writeFile(
-        path.join(forgeDir, "mcp-config.json"),
-        JSON.stringify(runspace.mcpConfig, null, 2),
-      );
+      await writeInside(root, ".forge/mcp-config.json", JSON.stringify(runspace.mcpConfig, null, 2), {
+        maxBytes: MAX_PROJECT_FILE_BYTES,
+      });
     }
 
     // Create .gitignore
@@ -382,7 +380,7 @@ history/
 *.log
 cache/
 `;
-    await fs.writeFile(path.join(forgeDir, ".gitignore"), gitignore);
+    await writeInside(root, ".forge/.gitignore", gitignore, { maxBytes: MAX_PROJECT_FILE_BYTES });
   }
 
   /**

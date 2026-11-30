@@ -7,11 +7,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UpdateApplier, SkillUpdate, createUpdateProposal } from '../update-applier';
 import { LearningDatabase, SkillUpdateRecord } from '../learning-database';
-import * as fs from 'fs/promises';
 import * as path from 'path';
+import { ContainedPathError, readInside, removeInside, writeInside } from '../../services/contained-fs';
 
-// Mock fs/promises module
-vi.mock('fs/promises');
+// The applier reads and writes through contained-fs (GHSA-c6cm-5wpm-gx44), which is tested
+// against real folders on its own. Here its file calls are observed; relInside and
+// ContainedPathError stay real, so the outside-the-project check still runs.
+vi.mock('../../services/contained-fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/contained-fs')>();
+  return { ...actual, readInside: vi.fn(), writeInside: vi.fn(), removeInside: vi.fn() };
+});
 
 // Mock logger
 vi.mock('../utils/logger', () => ({
@@ -26,6 +31,9 @@ describe('UpdateApplier', () => {
   let applier: UpdateApplier;
   let mockDatabase: LearningDatabase;
   const testBackupDir = '.forge-test/backups';
+  // The fixtures use absolute skill paths under /test, so the filesystem root is the project here.
+  const TEST_ROOT = '/';
+  const rel = (p: string) => path.relative(TEST_ROOT, path.resolve(TEST_ROOT, p)).split(path.sep).join('/');
 
   const mockSkillUpdateRecord = (overrides: Partial<SkillUpdateRecord> = {}): SkillUpdateRecord => ({
     id: 'update-1',
@@ -50,13 +58,12 @@ describe('UpdateApplier', () => {
       queueSkillUpdate: vi.fn().mockResolvedValue('update-id'),
     } as any;
 
-    applier = new UpdateApplier(mockDatabase, 0.7, testBackupDir);
+    applier = new UpdateApplier(mockDatabase, 0.7, testBackupDir, TEST_ROOT);
 
     // Setup default mock behaviors
-    vi.mocked(fs.mkdir).mockResolvedValue(undefined as any);
-    vi.mocked(fs.readFile).mockResolvedValue('Original content');
-    vi.mocked(fs.writeFile).mockResolvedValue(undefined);
-    vi.mocked(fs.unlink).mockResolvedValue(undefined);
+    vi.mocked(readInside).mockResolvedValue('Original content');
+    vi.mocked(writeInside).mockResolvedValue(undefined);
+    vi.mocked(removeInside).mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -126,7 +133,7 @@ describe('UpdateApplier', () => {
     it('should track failed updates', async () => {
       const updates = [mockSkillUpdateRecord({ confidence: 0.8 })];
       vi.mocked(mockDatabase.getPendingUpdates).mockResolvedValue(updates);
-      vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error('Write failed'));
+      vi.mocked(writeInside).mockRejectedValueOnce(new Error('Write failed'));
 
       const result = await applier.applyPendingUpdates();
 
@@ -142,7 +149,7 @@ describe('UpdateApplier', () => {
         mockSkillUpdateRecord({ id: 'update-2', confidence: 0.9 }),
       ];
       vi.mocked(mockDatabase.getPendingUpdates).mockResolvedValue(updates);
-      vi.mocked(fs.writeFile)
+      vi.mocked(writeInside)
         .mockRejectedValueOnce(new Error('First failed'))
         .mockResolvedValueOnce(undefined);
 
@@ -159,15 +166,12 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      // mkdir is called with resolved path
-      expect(fs.mkdir).toHaveBeenCalledWith(
-        path.resolve(testBackupDir),
-        { recursive: true }
-      );
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        expect.stringContaining('.forge-test/backups'),
+      // The backup goes into the backup folder inside the project, never over an existing file
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        expect.stringContaining('.forge-test/backups/skill.md.backup-'),
         'Original content',
-        'utf-8'
+        expect.objectContaining({ mode: 'create' })
       );
     });
 
@@ -176,22 +180,24 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.readFile).toHaveBeenCalledWith(
-        path.resolve('/test/existing.md'),
-        'utf-8'
+      expect(readInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        rel('/test/existing.md'),
+        { maxBytes: expect.any(Number) }
       );
     });
 
     it('should handle non-existent files', async () => {
       const update = mockSkillUpdateRecord({ skillFile: '/test/new.md' });
-      vi.mocked(fs.readFile).mockRejectedValueOnce(new Error('ENOENT'));
+      vi.mocked(readInside).mockResolvedValueOnce(null);
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        path.resolve('/test/new.md'),
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        rel('/test/new.md'),
         expect.stringContaining('New content'),
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
 
@@ -203,11 +209,22 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        path.resolve(update.skillFile),
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        rel(update.skillFile),
         expect.stringContaining('New line'),
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
+    });
+
+    it('should refuse a skill file outside the project before backing it up', async () => {
+      const projectApplier = new UpdateApplier(mockDatabase, 0.7, testBackupDir, '/project');
+      const update = mockSkillUpdateRecord({ skillFile: '/elsewhere/skill.md' });
+
+      await expect(projectApplier.applyUpdate(update)).rejects.toBeInstanceOf(ContainedPathError);
+      expect(readInside).not.toHaveBeenCalled();
+      expect(writeInside).not.toHaveBeenCalled();
+      expect(mockDatabase.markUpdateApplied).not.toHaveBeenCalled();
     });
 
     it('should mark update as applied', async () => {
@@ -220,17 +237,18 @@ describe('UpdateApplier', () => {
 
     it('should rollback on failure', async () => {
       const update = mockSkillUpdateRecord();
-      vi.mocked(fs.writeFile)
+      vi.mocked(writeInside)
         .mockResolvedValueOnce(undefined) // Backup succeeds
         .mockRejectedValueOnce(new Error('Write failed')); // Apply fails
 
       await expect(applier.applyUpdate(update)).rejects.toThrow('Write failed');
 
       // Verify rollback was attempted
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        path.resolve(update.skillFile),
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        rel(update.skillFile),
         'Original content',
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
       expect(mockDatabase.markUpdateRolledBack).toHaveBeenCalled();
     });
@@ -240,9 +258,12 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.mkdir).toHaveBeenCalledWith(
-        path.dirname(path.resolve(update.skillFile)),
-        { recursive: true }
+      // writeInside creates the missing parent folders one level at a time inside the project
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        'test/nested/dir/skill.md',
+        expect.any(String),
+        expect.objectContaining({ mode: 'replace' })
       );
     });
   });
@@ -256,10 +277,11 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
         expect.any(String),
         'Original content\n\nAppended text',
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
 
@@ -271,10 +293,11 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
         expect.any(String),
         'Original content\n\nAdded text',
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
 
@@ -287,15 +310,17 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
         expect.any(String),
         expect.stringContaining('<!-- Modified: Fixed typo -->'),
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
         expect.any(String),
         expect.stringContaining('Modified text'),
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
 
@@ -307,10 +332,11 @@ describe('UpdateApplier', () => {
 
       await applier.applyUpdate(update);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
         expect.any(String),
         ' content', // "Original" removed
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
   });
@@ -323,7 +349,7 @@ describe('UpdateApplier', () => {
         content: '"key": "value"',
       });
       // Mock reads original file, then writes combined JSON which must be valid
-      vi.mocked(fs.readFile).mockResolvedValue('{"existing": "json"');
+      vi.mocked(readInside).mockResolvedValue('{"existing": "json"');
 
       // The result will be: {"existing": "json"\n\n"key": "value"
       // which is NOT valid JSON. So this test should actually reject.
@@ -337,7 +363,7 @@ describe('UpdateApplier', () => {
         changeType: 'add',
         content: '{invalid json}',
       });
-      vi.mocked(fs.readFile).mockResolvedValue('');
+      vi.mocked(readInside).mockResolvedValue('');
 
       await expect(applier.applyUpdate(update)).rejects.toThrow('Invalid JSON');
     });
@@ -348,7 +374,7 @@ describe('UpdateApplier', () => {
         changeType: 'add',
         content: '\tkey: value',
       });
-      vi.mocked(fs.readFile).mockResolvedValue('');
+      vi.mocked(readInside).mockResolvedValue('');
 
       await expect(applier.applyUpdate(update)).rejects.toThrow('should not contain tabs');
     });
@@ -358,7 +384,7 @@ describe('UpdateApplier', () => {
         changeType: 'add',
         content: '<<<<<<< HEAD\nconflict\n>>>>>>>',
       });
-      vi.mocked(fs.readFile).mockResolvedValue('');
+      vi.mocked(readInside).mockResolvedValue('');
 
       await expect(applier.applyUpdate(update)).rejects.toThrow('merge conflict markers');
     });
@@ -368,7 +394,7 @@ describe('UpdateApplier', () => {
         skillFile: '/test/doc.md',
         content: '# Heading\n- List item',
       });
-      vi.mocked(fs.readFile).mockResolvedValue('');
+      vi.mocked(readInside).mockResolvedValue('');
 
       await expect(applier.applyUpdate(update)).resolves.not.toThrow();
     });
@@ -408,7 +434,7 @@ describe('UpdateApplier', () => {
 
     it('should handle files that do not exist', async () => {
       const update = mockSkillUpdateRecord({ skillFile: '/test/new.md' });
-      vi.mocked(fs.readFile).mockRejectedValue(new Error('ENOENT'));
+      vi.mocked(readInside).mockResolvedValue(null);
 
       await applier.applyUpdate(update);
 
@@ -420,17 +446,18 @@ describe('UpdateApplier', () => {
   describe('rollback', () => {
     it('should restore original content', async () => {
       const update = mockSkillUpdateRecord({ skillFile: '/test/skill.md' });
-      vi.mocked(fs.readFile).mockResolvedValue('Original');
+      vi.mocked(readInside).mockResolvedValue('Original');
 
       await applier.applyUpdate(update);
       const backups = applier.getBackups();
 
       await applier.rollback(backups[0].id);
 
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        path.resolve('/test/skill.md'),
+      expect(writeInside).toHaveBeenCalledWith(
+        TEST_ROOT,
+        rel('/test/skill.md'),
         'Original',
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
     });
 
@@ -563,7 +590,7 @@ describe('UpdateApplier', () => {
       const cleaned = await applier.cleanOldBackups(30);
 
       expect(cleaned).toBe(1);
-      expect(fs.unlink).toHaveBeenCalledWith(backups[0].backupPath);
+      expect(removeInside).toHaveBeenCalledWith(TEST_ROOT, rel(backups[0].backupPath));
     });
 
     it('should keep recent backups', async () => {
@@ -586,7 +613,7 @@ describe('UpdateApplier', () => {
       backups[0].createdAt = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
 
       // Mock unlink to reject on this specific call
-      vi.mocked(fs.unlink).mockRejectedValueOnce(new Error('ENOENT'));
+      vi.mocked(removeInside).mockResolvedValueOnce(false);
 
       const cleaned = await applier.cleanOldBackups(30);
 

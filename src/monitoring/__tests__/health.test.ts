@@ -16,6 +16,19 @@ import * as fs from "fs";
 import * as path from "node:path";
 import { performance } from "perf_hooks";
 import { Logger } from "../../utils/logger";
+import * as contained from "../../services/contained-fs";
+
+// The file system probe writes through contained-fs (GHSA-c6cm-5wpm-gx44). Each helper is wrapped
+// in a call-through vi.fn so a single call can be forced to fail, as with "fs" below.
+vi.mock("../../services/contained-fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/contained-fs")>();
+  return {
+    ...actual,
+    writeInside: vi.fn(actual.writeInside),
+    readInside: vi.fn(actual.readInside),
+    removeInside: vi.fn(actual.removeInside),
+  };
+});
 
 // Build a minimal, interface-valid HealthCheckResult for direct unit tests
 // against the private calculateOverallScore/generateRecommendations methods.
@@ -603,8 +616,14 @@ describe("HealthMonitor", () => {
       vi.restoreAllMocks();
     });
 
+    it("passes and leaves no probe file behind", async () => {
+      const result = await (healthMonitor as any).checkFileSystem();
+      expect(result.status).toBe(HealthStatus.HEALTHY);
+      expect(fs.existsSync(path.join(testProjectPath, ".claude", "health-test.tmp"))).toBe(false);
+    });
+
     it("throws when read content does not match written content", async () => {
-      (fs.readFileSync as any).mockReturnValueOnce("corrupted");
+      vi.mocked(contained.readInside).mockResolvedValueOnce("corrupted");
       const result = await (healthMonitor as any).checkFileSystem();
       expect(result.status).toBe(HealthStatus.FAILED);
       expect(result.message).toBe(
@@ -612,12 +631,18 @@ describe("HealthMonitor", () => {
       );
     });
 
-    it("reports String(error) when writeFileSync throws a non-Error", async () => {
-      (fs.writeFileSync as any).mockImplementationOnce(() => {
-        throw "disk full";
-      });
+    it("reports String(error) when the probe write throws a non-Error", async () => {
+      vi.mocked(contained.writeInside).mockImplementationOnce(() => Promise.reject("disk full"));
       const result = await (healthMonitor as any).checkFileSystem();
       expect(result.message).toBe("File system check failed: disk full");
+    });
+
+    it("fails without creating .claude when the project has none", async () => {
+      fs.rmSync(path.join(testProjectPath, ".claude"), { recursive: true, force: true });
+      const result = await (healthMonitor as any).checkFileSystem();
+      expect(result.status).toBe(HealthStatus.FAILED);
+      expect(result.message).toBe("File system check failed: ENOENT: .claude folder is missing");
+      expect(fs.existsSync(path.join(testProjectPath, ".claude"))).toBe(false);
     });
   });
 

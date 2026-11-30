@@ -7,10 +7,16 @@ import { EventEmitter } from "events";
 import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "../utils/logger";
+import { readInside, replaceInside } from "../services/contained-fs";
 import { HealthStatus } from "./health";
 import { ErrorSeverity } from "./errors";
 
 const logger = new Logger("AlertingSystem");
+
+/** Paths relative to the project folder. Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). */
+const MONITORING_DIR = ".claude/monitoring";
+const ALERTS_FILE = `${MONITORING_DIR}/alerts.json`;
+const MAX_JSON_BYTES = 16 * 1024 * 1024;
 
 // Alert severity levels
 export enum AlertSeverity {
@@ -179,17 +185,16 @@ export class AlertingSystem extends EventEmitter {
   private alertHistory: Alert[] = [];
   private maxHistorySize = 1000;
   private persistPath: string;
+  private projectRoot: string;
+  /** Writes run one at a time, in order (see flush()). */
+  private writeQueue: Promise<void> = Promise.resolve();
   private checkInterval: NodeJS.Timeout | null = null;
   private violationCounts: Map<string, number> = new Map();
 
   constructor(projectPath?: string) {
     super();
-    this.persistPath = path.join(
-      projectPath || process.cwd(),
-      ".claude",
-      "monitoring",
-      "alerts.json",
-    );
+    this.projectRoot = projectPath || process.cwd();
+    this.persistPath = path.join(this.projectRoot, ALERTS_FILE);
     this.loadPersistedAlerts();
     this.initializeRules();
   }
@@ -477,22 +482,22 @@ export class AlertingSystem extends EventEmitter {
       metadata: alert.metadata,
     };
 
-    // Log to file
-    const logPath = path.join(
-      path.dirname(this.persistPath),
-      `alert-log-${new Date().toISOString().split("T")[0]}.json`,
-    );
+    // Log to file, inside the project's .claude/monitoring folder only.
+    const logRel = `${MONITORING_DIR}/alert-log-${new Date().toISOString().split("T")[0]}.json`;
 
-    try {
-      const existing = fs.existsSync(logPath)
-        ? JSON.parse(fs.readFileSync(logPath, "utf-8"))
-        : [];
+    await this.enqueueWrite(async () => {
+      try {
+        const raw = await readInside(this.projectRoot, logRel, { maxBytes: MAX_JSON_BYTES });
+        const existing = raw === null ? [] : JSON.parse(raw);
 
-      existing.push(logEntry);
-      fs.writeFileSync(logPath, JSON.stringify(existing, null, 2));
-    } catch (error) {
-      logger.error("Failed to write alert log", error as Error);
-    }
+        existing.push(logEntry);
+        await replaceInside(this.projectRoot, logRel, JSON.stringify(existing, null, 2), {
+          maxBytes: MAX_JSON_BYTES,
+        });
+      } catch (error) {
+        logger.error("Failed to write alert log", error as Error);
+      }
+    });
   }
 
   /**
@@ -596,25 +601,52 @@ export class AlertingSystem extends EventEmitter {
   }
 
   /**
-   * Persist alerts to disk
+   * Run a write after every write queued before it. A failed write is logged by the caller's
+   * function and never stops the queue.
+   */
+  private enqueueWrite(write: () => Promise<void>): Promise<void> {
+    const next = this.writeQueue.then(write).catch((error) => {
+      logger.error("Alert write failed", error);
+    });
+    this.writeQueue = next;
+    return next;
+  }
+
+  /** Resolves once every write queued so far has finished (or failed and been logged). */
+  flush(): Promise<void> {
+    return this.writeQueue;
+  }
+
+  /**
+   * Persist alerts to disk. Runs in the background; flush() waits for it.
    */
   private persistAlerts(): void {
+    let json: string;
     try {
-      const dir = path.dirname(this.persistPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
-      const data = {
-        timestamp: new Date(),
-        alerts: Array.from(this.alerts.values()),
-        history: this.alertHistory.slice(-100), // Keep last 100 for history
-      };
-
-      fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2));
+      // Serialized now, so the file holds the state at the time of the call.
+      json = JSON.stringify(
+        {
+          timestamp: new Date(),
+          alerts: Array.from(this.alerts.values()),
+          history: this.alertHistory.slice(-100), // Keep last 100 for history
+        },
+        null,
+        2,
+      );
     } catch (error) {
       logger.error("Failed to persist alerts", error);
+      return;
     }
+
+    void this.enqueueWrite(async () => {
+      try {
+        await replaceInside(this.projectRoot, ALERTS_FILE, json, {
+          maxBytes: MAX_JSON_BYTES,
+        });
+      } catch (error) {
+        logger.error("Failed to persist alerts", error);
+      }
+    });
   }
 
   /**

@@ -23,7 +23,7 @@ vi.mock("../../../utils/logger", () => ({
 }));
 
 // Create hoisted mocks for child_process using vi.hoisted
-const { mockProcess, mockFork, mockMkdir, mockAccess, globalEventHandlers, setAutoEmitReady } = vi.hoisted(() => {
+const { mockProcess, mockFork, mockMkdir, mockEnsureDir, mockAccess, globalEventHandlers, setAutoEmitReady } = vi.hoisted(() => {
   const globalEventHandlers = new Map<string, Function[]>();
   let autoEmitReady = true;
 
@@ -66,13 +66,14 @@ const { mockProcess, mockFork, mockMkdir, mockAccess, globalEventHandlers, setAu
     return mockProcess;
   });
   const mockMkdir = vi.fn().mockResolvedValue(undefined);
+  const mockEnsureDir = vi.fn().mockResolvedValue("/project/.claude/agent-workers");
   const mockAccess = vi.fn();
 
   const setAutoEmitReady = (value: boolean) => {
     autoEmitReady = value;
   };
 
-  return { mockProcess, mockFork, mockMkdir, mockAccess, globalEventHandlers, setAutoEmitReady };
+  return { mockProcess, mockFork, mockMkdir, mockEnsureDir, mockAccess, globalEventHandlers, setAutoEmitReady };
 });
 
 vi.mock("child_process", () => ({
@@ -88,6 +89,15 @@ vi.mock("fs/promises", () => ({
   mkdir: mockMkdir,
   access: mockAccess,
 }));
+
+// The working folder is created through contained-fs, which checks every folder on the way.
+vi.mock("../../../services/contained-fs", async () => {
+  const path = await import("path");
+  return {
+    ensureDirInside: mockEnsureDir,
+    relInside: (root: string, abs: string) => path.relative(root, abs).split(path.sep).join("/"),
+  };
+});
 
 // Import after mocks
 import { AgentWorker } from "../AgentWorker";
@@ -326,10 +336,8 @@ describe("AgentWorker", () => {
 
       await spawnPromise;
 
-      expect(mockMkdir).toHaveBeenCalledWith(
-        expect.stringContaining(".claude/agent-workers/test-worker-1"),
-        { recursive: true },
-      );
+      expect(mockEnsureDir).toHaveBeenCalledWith(process.cwd(), ".claude/agent-workers/test-worker-1");
+      expect(mockMkdir).not.toHaveBeenCalled();
     });
 
     it("forks worker process with compiled script", async () => {

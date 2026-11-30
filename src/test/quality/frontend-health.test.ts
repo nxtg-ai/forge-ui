@@ -158,6 +158,7 @@ describe("Frontend Health", () => {
         "governance-state-manager.ts",
         "base-service.ts",
         "init-service.ts",
+        "contained-fs.ts", // project file reads and writes, server-side only
         "detection.ts",
         "intelligence-injector.ts",
         "intelligence-parser.ts",

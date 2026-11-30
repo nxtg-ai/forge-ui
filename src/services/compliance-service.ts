@@ -8,6 +8,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as crypto from "crypto";
 import { Result } from "../utils/result.js";
+import { writeInside } from "./contained-fs";
 import type {
   LicenseRisk,
   DependencyInfo,
@@ -17,6 +18,9 @@ import type {
   SBOMDocument,
   SBOMComponent,
 } from "../types/compliance.types.js";
+
+/** Cap for the SBOM copy saved under .claude/reports. */
+const MAX_SBOM_BYTES = 16 * 1024 * 1024;
 
 /**
  * License compatibility matrix for an MIT-licensed project.
@@ -608,15 +612,17 @@ export class ComplianceService {
         components,
       };
 
-      // Save to .claude/reports/
-      const reportsDir = path.join(this.projectRoot, ".claude", "reports");
+      // Save to .claude/reports/, inside the project only (GHSA-c6cm-5wpm-gx44).
       try {
-        await fs.mkdir(reportsDir, { recursive: true });
         const dateStr = new Date().toISOString().split("T")[0];
-        const sbomPath = path.join(reportsDir, `sbom-${dateStr}.json`);
-        await fs.writeFile(sbomPath, JSON.stringify(sbom, null, 2), "utf-8");
-      } catch {
-        // Non-fatal: SBOM generation succeeds even if file save fails
+        await writeInside(this.projectRoot, `.claude/reports/sbom-${dateStr}.json`, JSON.stringify(sbom, null, 2), {
+          maxBytes: MAX_SBOM_BYTES,
+        });
+      } catch (saveError) {
+        // Non-fatal: the SBOM is still returned when the copy on disk cannot be written.
+        console.warn(
+          `[compliance] SBOM not saved to .claude/reports: ${saveError instanceof Error ? saveError.message : String(saveError)}`,
+        );
       }
 
       return Result.ok(sbom);

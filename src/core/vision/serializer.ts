@@ -42,7 +42,7 @@ export function visionToMarkdown(vision: CanonicalVision): string {
       ? `, Deadline: ${goal.deadline.toISOString().split("T")[0]}`
       : "";
     lines.push(
-      `${i + 1}. [${goal.title}] - Priority: ${goal.priority}${deadline}`,
+      `${i + 1}. [${escapeGoalTitle(goal.title)}] - Priority: ${goal.priority}${deadline}`,
     );
     if (goal.description) {
       lines.push(`   ${goal.description}`);
@@ -121,4 +121,13 @@ export function createDefaultVision(): CanonicalVision {
       environment: "development",
     },
   };
+}
+
+/**
+ * A goal title sits between "[" and "]" on its line, so a "]" in it would end
+ * the title early (GHSA-c6cm-5wpm-gx44 R3). Backslash-escape "\\" and "]";
+ * parseStrategicGoals undoes it.
+ */
+export function escapeGoalTitle(title: string): string {
+  return title.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
 }

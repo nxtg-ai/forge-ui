@@ -161,7 +161,8 @@ export function parseStrategicGoals(content: string): StrategicGoal[] {
     const trimmed = line.trim();
 
     // Parse goal line (e.g., "1. [Goal Title] - Priority: High, Deadline: Q1 2026")
-    const goalMatch = trimmed.match(/^\d+\.\s+\[([^\]]+)\](.*)$/);
+    // The title may carry "\\]" and "\\\\" (escapeGoalTitle in serializer.ts).
+    const goalMatch = trimmed.match(/^\d+\.\s+\[((?:\\.|[^\]\\])+)\](.*)$/);
     if (goalMatch) {
       if (currentGoal && isCompleteGoal(currentGoal)) {
         goals.push(currentGoal as StrategicGoal);
@@ -169,7 +170,7 @@ export function parseStrategicGoals(content: string): StrategicGoal[] {
 
       currentGoal = {
         id: crypto.randomBytes(8).toString("hex"),
-        title: goalMatch[1],
+        title: goalMatch[1].replace(/\\([\\\]])/g, "$1"),
         description: "",
         priority: Priority.MEDIUM,
         status: "not-started",

@@ -25,6 +25,9 @@ vi.mock("fs/promises", async (importOriginal) => {
     ...actual,
     mkdir: vi.fn(actual.mkdir),
     writeFile: vi.fn(actual.writeFile),
+    // init writes go through contained-fs.ts, which opens the file itself
+    // (O_NOFOLLOW, then checks it) instead of calling writeFile.
+    open: vi.fn(actual.open),
   };
 });
 
@@ -463,7 +466,7 @@ describe("InitService", () => {
   describe("initializeGovernance - failure paths", () => {
     it("returns a GOVERNANCE_INIT_ERROR with the Error message when governance.json cannot be written", async () => {
       await fs.mkdir(path.join(testDir, ".claude"), { recursive: true });
-      vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("EROFS: read-only file system"));
+      vi.mocked(fs.open).mockRejectedValueOnce(new Error("EROFS: read-only file system"));
 
       const result = await initService.initializeGovernance("Directive", [
         "Goal",
@@ -480,7 +483,7 @@ describe("InitService", () => {
 
     it("returns a GOVERNANCE_INIT_ERROR with a stringified message when the write throws a non-Error value", async () => {
       await fs.mkdir(path.join(testDir, ".claude"), { recursive: true });
-      vi.mocked(fs.writeFile).mockRejectedValueOnce("quota-exceeded");
+      vi.mocked(fs.open).mockRejectedValueOnce("quota-exceeded");
 
       const result = await initService.initializeGovernance("Directive");
 
@@ -520,7 +523,7 @@ describe("InitService", () => {
     });
 
     it("returns a CLAUDE_MD_ERROR with the Error message when CLAUDE.md cannot be written", async () => {
-      vi.mocked(fs.writeFile).mockRejectedValueOnce(
+      vi.mocked(fs.open).mockRejectedValueOnce(
         new Error("EACCES: permission denied"),
       );
 
@@ -536,7 +539,7 @@ describe("InitService", () => {
     });
 
     it("returns a CLAUDE_MD_ERROR with a stringified message when the write throws a non-Error value", async () => {
-      vi.mocked(fs.writeFile).mockRejectedValueOnce("write-failed");
+      vi.mocked(fs.open).mockRejectedValueOnce("write-failed");
 
       const result = await initService.generateClaudeMd("react", "generate");
 
@@ -667,12 +670,12 @@ describe("InitService", () => {
     it("propagates the CLAUDE.md error after scaffold, agent-copy and governance all succeed", async () => {
       // The first write (scaffold) succeeds; the CLAUDE.md write is forced to
       // fail with EACCES after governance has been written.
-      const realWriteFile = vi.mocked(fs.writeFile).getMockImplementation()!;
-      vi.mocked(fs.writeFile).mockImplementation(async (file, ...rest) => {
+      const realOpen = vi.mocked(fs.open).getMockImplementation()!;
+      vi.mocked(fs.open).mockImplementation(async (file, ...rest) => {
         if (String(file).endsWith("CLAUDE.md")) {
           throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
         }
-        return realWriteFile(file, ...rest);
+        return realOpen(file, ...rest);
       });
 
       const result = await initService.initializeProject({
@@ -680,7 +683,7 @@ describe("InitService", () => {
         projectType: "react",
         claudeMdOption: "generate",
       });
-      vi.mocked(fs.writeFile).mockImplementation(realWriteFile);
+      vi.mocked(fs.open).mockImplementation(realOpen);
 
       expect(result.isErr()).toBe(true);
       if (result.isErr()) {
