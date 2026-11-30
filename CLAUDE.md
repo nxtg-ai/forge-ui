@@ -127,3 +127,5 @@ Release steps for a user-facing change:
 3. **Tag**: `git tag vX.Y.Z && git push origin vX.Y.Z`
 4. **GH Release**: `gh release create vX.Y.Z --notes-from-tag`
 5. **Docs**: update any pinned version references in README.md / docs
+
+**Security review before merge:** a change that writes to the filesystem from repository-controlled input (a project's files, request bodies) gets one independent security review on its exact head commit before it merges, maintainer merges included. New writes go through `src/services/contained-fs.ts`; `src/test/quality/no-raw-fs-writes.test.ts` enforces it.

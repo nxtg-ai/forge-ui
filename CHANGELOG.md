@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.10] - 2026-11-30
+
+forge-ui is a **Public preview**. This release keeps the files forge-ui writes, creates and deletes inside the project folder, even when the project contains symlinks or hard links, and adds a test that fails the build on a direct file write outside the shared helper. **Upgrade from v3.5.9.**
+
 ### Security
 
 - Project init (`POST /api/forge/init`) and vision saves (`PUT /api/vision`, `POST /api/vision/capture`) now read and write their files only inside the project folder (GHSA-c6cm-5wpm-gx44).
@@ -16,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - This covers `.claude/forge/config.yml`, `.claude/governance.json`, the starter agent files, `CLAUDE.md`, `.claude/VISION.md` and `.claude/vision-events.json`.
   - It also covers the files the server writes at startup and on governance and state updates: `.claude/governance.json` and `.forge/governance-runtime.json` (with their temp files and `.claude/governance/backups`), `.claude/state/*` and `.forge/checkpoints/*`. Their temp files are replaced inside the checked folder, never written through.
   - It also covers the SBOM copy from `GET /api/compliance/sbom` (`.claude/reports/`), a new runspace's `.forge` files (`POST /api/runspaces`) and their removal, the feedback file (`data/feedback.json`), agent worker folders (`.claude/agent-workers/`), bootstrap's `.claude` files and rollbacks, and the monitoring, maintenance, adapter and vision-service files.
-  - A test now fails the build if any shipped file under `src/` writes, creates, moves, links or deletes a file without the helper. Four named exceptions write only outside any project: the helper itself, the dashboard login secret, `~/.forge`, and a private temp folder.
+  - A test now fails the build if any shipped file under `src/` calls Node's file functions to write, create, move, link or delete a file without the helper. Four named exceptions write only outside any project: the helper itself, the dashboard login secret, `~/.forge`, and a private temp folder.
 - The server starts even when the project's `.claude` or `.forge` files cannot be read or written safely. It logs a warning and serves without them.
 - Every vision field is cleaned before it is saved: control, C1 and bidi characters are removed, fields other than mission and current focus are kept to one line, and lines that would read as a heading or a frontmatter fence are escaped.
 - Vision history stores only the validated update fields, and `vision-events.json` keeps the newest events up to 1 MiB and 1,000 events. An existing larger file loads its newest events, and history is loaded before a default vision is created, so it is kept. A file that cannot be loaded is never overwritten. A vision that is too large to save no longer replaces the one in memory.

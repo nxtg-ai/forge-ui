@@ -7,6 +7,8 @@
 
 ---
 
+> **Do not start the forge-ui server from a repository you do not trust.**
+
 ## Table of Contents
 
 1. [Executive Summary](#executive-summary)
