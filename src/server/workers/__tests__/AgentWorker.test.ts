@@ -383,6 +383,8 @@ describe("AgentWorker", () => {
     });
 
     it("waits for ready signal with timeout", async () => {
+      // Let "ready" messages scheduled by earlier tests fire first, so none reaches this worker.
+      await new Promise((resolve) => setImmediate(resolve));
       vi.useFakeTimers();
       try {
         // Disable auto-emit of ready for this test
