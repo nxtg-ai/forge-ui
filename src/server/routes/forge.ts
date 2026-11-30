@@ -6,11 +6,10 @@
  */
 
 import express from "express";
-import * as fs from "fs/promises";
-import * as path from "path";
 import type { RouteContext } from "../route-context";
 import { rateLimit, writeLimiter, validateRequest, feedbackSchema } from "../middleware";
 import { getLogger } from "../../utils/logger";
+import { readInside, replaceInside, writeInside } from "../../services/contained-fs";
 import { captureException } from "../../monitoring/sentry";
 import type { InitOptions } from "../../services/init-service";
 import { StatusService } from "../../services/status-service";
@@ -33,21 +32,29 @@ interface ForgeRouteContext extends RouteContext {
 export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
   const router = express.Router();
 
-  // Feedback file path
-  const FEEDBACK_FILE = path.join(ctx.projectRoot, "data", "feedback.json");
+  // Feedback file, inside the project only: contained-fs refuses a symlinked data folder or
+  // feedback.json, and a hardlinked feedback.json (GHSA-c6cm-5wpm-gx44).
+  const FEEDBACK_REL = "data/feedback.json";
+  const MAX_FEEDBACK_BYTES = 4 * 1024 * 1024;
 
   // Ensure feedback file exists
   async function ensureFeedbackFile() {
     try {
-      await fs.mkdir(path.dirname(FEEDBACK_FILE), { recursive: true });
-      try {
-        await fs.access(FEEDBACK_FILE);
-      } catch {
-        await fs.writeFile(FEEDBACK_FILE, JSON.stringify([], null, 2));
-      }
+      await writeInside(ctx.projectRoot, FEEDBACK_REL, JSON.stringify([], null, 2), {
+        mode: "create",
+        maxBytes: MAX_FEEDBACK_BYTES,
+      });
     } catch (error) {
-      logger.error("Failed to initialize feedback file:", error);
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        logger.error("Failed to initialize feedback file:", error);
+      }
     }
+  }
+
+  type FeedbackEntry = { timestamp: string; rating: number; category: string; [key: string]: unknown };
+  async function readFeedback(): Promise<FeedbackEntry[]> {
+    const data = await readInside(ctx.projectRoot, FEEDBACK_REL, { maxBytes: MAX_FEEDBACK_BYTES });
+    return data === null ? [] : JSON.parse(data);
   }
 
   // Initialize feedback file
@@ -384,15 +391,15 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
         };
 
         // Read existing feedback
-        await ensureFeedbackFile();
-        const data = await fs.readFile(FEEDBACK_FILE, "utf-8");
-        const feedbackList = JSON.parse(data);
+        const feedbackList = await readFeedback();
 
         // Add new feedback
         feedbackList.push(feedback);
 
         // Write back to file
-        await fs.writeFile(FEEDBACK_FILE, JSON.stringify(feedbackList, null, 2));
+        await replaceInside(ctx.projectRoot, FEEDBACK_REL, JSON.stringify(feedbackList, null, 2), {
+          maxBytes: MAX_FEEDBACK_BYTES,
+        });
 
         // Broadcast feedback event
         ctx.broadcast("feedback.submitted", {
@@ -421,9 +428,7 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
   // Get all feedback (admin endpoint)
   router.get("/feedback", async (req, res) => {
     try {
-      await ensureFeedbackFile();
-      const data = await fs.readFile(FEEDBACK_FILE, "utf-8");
-      const feedbackList = JSON.parse(data);
+      const feedbackList = await readFeedback();
 
       // Sort by timestamp descending
       feedbackList.sort((a: { timestamp: string }, b: { timestamp: string }) =>
@@ -449,9 +454,7 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
   // Get feedback statistics
   router.get("/feedback/stats", async (req, res) => {
     try {
-      await ensureFeedbackFile();
-      const data = await fs.readFile(FEEDBACK_FILE, "utf-8");
-      const feedbackList = JSON.parse(data);
+      const feedbackList = await readFeedback();
 
       // Calculate statistics
       const totalCount = feedbackList.length;

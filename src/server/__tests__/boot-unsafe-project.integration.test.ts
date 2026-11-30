@@ -35,7 +35,20 @@ function freePort(): Promise<number> {
 async function boot(projectDir: string): Promise<{ answered: boolean; exitCode: number | null; log: string }> {
   const port = await freePort();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "forge-boot-secret-"));
-  const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), FORGE_UI_SECRET_FILE: path.join(work, "ui-secret"), NODE_ENV: "test" };
+  // A fresh HOME with no ~/.claude: the server then starts its agent worker pool, whose workers
+  // create .claude/agent-workers/<id> in the project. With a real ~/.claude it would detect Claude
+  // Code, skip the pool, and never reach that write.
+  const home = path.join(work, "home");
+  fs.mkdirSync(home);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    PORT: String(port),
+    FORGE_UI_SECRET_FILE: path.join(work, "ui-secret"),
+    NODE_ENV: "test",
+  };
   delete env.FORGE_UI_SECRET;
   delete env.FORGE_UI_HOST;
   const child = spawn(TSX, [SERVER_ENTRY], { cwd: projectDir, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -76,14 +89,18 @@ async function boot(projectDir: string): Promise<{ answered: boolean; exitCode: 
 }
 
 describe.sequential("server boot in a project it cannot write safely (GHSA-c6cm-5wpm-gx44 R1, R2)", () => {
-  it("boots with a symlinked .claude folder and writes nothing outside the project", async () => {
+  it("boots with a symlinked .claude folder and data/feedback.json, and writes nothing outside the project", async () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-boot-proj-"));
     const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-boot-out-"));
     fs.writeFileSync(path.join(outsideDir, "target"), "keep\n");
     fs.symlinkSync(outsideDir, path.join(projectDir, ".claude"));
+    fs.mkdirSync(path.join(projectDir, "data"));
+    fs.symlinkSync(path.join(outsideDir, "feedback-created-at-boot"), path.join(projectDir, "data/feedback.json"));
     try {
       const r = await boot(projectDir);
       expect(r.answered, `exit ${r.exitCode}\n${r.log.slice(-2000)}`).toBe(true);
+      // The worker pool ran, so the agent-worker folder write was reached and refused.
+      expect(r.log).toMatch(/Failed to spawn worker/);
       expect(fs.readdirSync(outsideDir)).toEqual(["target"]);
     } finally {
       fs.rmSync(projectDir, { recursive: true, force: true });

@@ -22,8 +22,21 @@ vi.mock("fs", () => ({
   mkdirSync: vi.fn(),
 }));
 
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). It is the file system boundary here, and
+// /test/project does not exist, so it is replaced with a call-recording fake. The real helper is
+// exercised against temp folders in src/test/security/monitoring-write-containment.test.ts.
+const mockContained = vi.hoisted(() => ({
+  replaceInside: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+}));
+vi.mock("../../services/contained-fs", () => ({
+  replaceInside: mockContained.replaceInside,
+}));
+
 // Import the mocked fs to access the mocks
 import * as fs from "fs";
+import { Logger } from "../../utils/logger";
+
+const ERRORS_REL = ".claude/monitoring/errors.json";
 
 describe("ErrorTracker", () => {
   let errorTracker: ErrorTracker;
@@ -37,6 +50,8 @@ describe("ErrorTracker", () => {
     fs.readFileSync.mockReturnValue(JSON.stringify({ errors: [] }));
     fs.writeFileSync.mockImplementation(() => {});
     fs.mkdirSync.mockImplementation(() => '' as any);
+    mockContained.replaceInside.mockReset();
+    mockContained.replaceInside.mockImplementation(async () => {});
 
     errorTracker = new ErrorTracker(mockProjectPath);
 
@@ -447,11 +462,13 @@ describe("ErrorTracker", () => {
       vi.useRealTimers();
     });
 
-    it("should persist errors on stop", () => {
+    it("should persist errors on stop", async () => {
       errorTracker.trackError(new Error("Test error"));
       errorTracker.stop();
+      await errorTracker.flush();
 
-      expect(fs.writeFileSync).toHaveBeenCalled();
+      expect(mockContained.replaceInside).toHaveBeenCalledTimes(1);
+      expect(mockContained.replaceInside.mock.calls[0][1]).toBe(ERRORS_REL);
     });
 
     it("should use default interval", () => {
@@ -526,11 +543,13 @@ describe("ErrorTracker", () => {
       expect(errors[0].category).toBe(ErrorCategory.BACKEND);
     });
 
-    it("should persist after clearing", () => {
+    it("should persist after clearing", async () => {
       errorTracker.trackError(new Error("Error 1"));
       errorTracker.clearErrors();
+      await errorTracker.flush();
 
-      expect(fs.writeFileSync).toHaveBeenCalled();
+      expect(mockContained.replaceInside).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mockContained.replaceInside.mock.calls[0][2] as string).errors).toEqual([]);
     });
   });
 
@@ -765,48 +784,70 @@ describe("ErrorTracker", () => {
   });
 
   describe("persistence", () => {
-    it("should persist errors to disk", () => {
+    it("should persist errors to disk", async () => {
       errorTracker.trackError(new Error("Test error"));
       errorTracker.stop();
+      await errorTracker.flush();
 
-      expect(fs.writeFileSync).toHaveBeenCalledWith(
-        expect.stringContaining("errors.json"),
-        expect.any(String)
-      );
-    });
-
-    it("should create directory if it doesn't exist", () => {
-      fs.existsSync.mockReturnValue(false);
-      fs.mkdirSync.mockImplementation(() => '' as any);
-
-      errorTracker.trackError(new Error("Test error"));
-      errorTracker.stop();
-
-      expect(fs.mkdirSync).toHaveBeenCalledWith(
+      expect(mockContained.replaceInside).toHaveBeenCalledWith(
+        mockProjectPath,
+        ERRORS_REL,
         expect.any(String),
-        expect.objectContaining({ recursive: true })
+        { maxBytes: 16 * 1024 * 1024 },
       );
     });
 
-    it("should handle persistence errors gracefully", () => {
-      fs.writeFileSync.mockImplementation(() => {
+    it("should create directory if it doesn't exist", async () => {
+      // Folder creation is contained-fs's job: it creates .claude/monitoring one level at a
+      // time under the project root. Here the write must name that root and relative path.
+      fs.existsSync.mockReturnValue(false);
+
+      errorTracker.trackError(new Error("Test error"));
+      errorTracker.stop();
+      await errorTracker.flush();
+
+      expect(fs.mkdirSync).not.toHaveBeenCalled();
+      expect(mockContained.replaceInside.mock.calls[0].slice(0, 2)).toEqual([mockProjectPath, ERRORS_REL]);
+    });
+
+    it("should handle persistence errors gracefully", async () => {
+      const loggerError = vi.spyOn(Logger.prototype, "error");
+      mockContained.replaceInside.mockImplementation(async () => {
         throw new Error("Write failed");
       });
 
       expect(() => {
         errorTracker.stop();
       }).not.toThrow();
+      await errorTracker.flush();
+
+      expect(loggerError).toHaveBeenCalledWith("Failed to persist errors", expect.objectContaining({ message: "Write failed" }));
+      loggerError.mockRestore();
     });
 
-    it("should serialize dates correctly", () => {
+    it("writes queued persists in call order", async () => {
+      errorTracker.trackError(new Error("First"));
+      errorTracker.stop();
+      errorTracker.clearErrors();
+      await errorTracker.flush();
+
+      const written = mockContained.replaceInside.mock.calls.map(
+        (call: unknown[]) => JSON.parse(call[2] as string).errors.length,
+      );
+      expect(written).toEqual([1, 0]);
+    });
+
+    it("should serialize dates correctly", async () => {
       errorTracker.trackError(new Error("Test error"));
       errorTracker.stop();
+      await errorTracker.flush();
 
-      const writeCall = fs.writeFileSync.mock.calls[0];
-      const data = JSON.parse(writeCall[1] as string);
+      const writeCall = mockContained.replaceInside.mock.calls[0];
+      const data = JSON.parse(writeCall[2] as string);
 
-      expect(data.timestamp).toBeDefined();
-      expect(data.errors).toBeDefined();
+      expect(typeof data.timestamp).toBe("string");
+      expect(new Date(data.timestamp).toISOString()).toBe(data.timestamp);
+      expect(data.errors[0].message).toBe("Test error");
     });
   });
 });

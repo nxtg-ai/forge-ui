@@ -8,19 +8,41 @@ import { VisionService, VisionCaptureData } from "../vision-service";
 import { parseVisionFile } from "../vision/parsers";
 import { VisionData, EngagementMode } from "../../components/types";
 import { promises as fs } from "fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 // Mock fs module - tests will use vi.mocked() to control behavior
 vi.unmock("fs");
 vi.unmock("node:fs");
+// Sync calls for checking the temp project on disk; the spies below replace only fs.promises.
+const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). The real implementation runs against a
+// temp project; the wrapper lets a test inject a write failure.
+const cfs = vi.hoisted(() => ({ writeInside: vi.fn() }));
+vi.mock("../contained-fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../contained-fs")>();
+  cfs.writeInside.mockImplementation(actual.writeInside);
+  return { ...actual, writeInside: cfs.writeInside };
+});
 
 describe("VisionService", () => {
   let service: VisionService;
-  const mockVisionPath = "/test/.claude/VISION.md";
-  const mockCapturesPath = "/test/.claude/vision-captures";
+  let projectRoot: string;
+  let mockVisionPath: string;
+  let mockCapturesPath: string;
 
   beforeEach(async () => {
+    projectRoot = realFs.mkdtempSync(path.join(os.tmpdir(), "forge-vision-svc-"));
+    mockVisionPath = path.join(projectRoot, ".claude", "VISION.md");
+    mockCapturesPath = path.join(projectRoot, ".claude", "vision-captures");
+    // Services built without projectRoot write under process.cwd(): keep them in the temp project.
+    vi.spyOn(process, "cwd").mockReturnValue(projectRoot);
+    cfs.writeInside.mockClear();
+
     service = new VisionService({
       name: "TestVisionService",
+      projectRoot,
       visionPath: mockVisionPath,
       capturesPath: mockCapturesPath,
       autoSave: false,
@@ -29,8 +51,6 @@ describe("VisionService", () => {
 
     // Mock fs functions
     vi.spyOn(fs, "access").mockResolvedValue(undefined);
-    vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
-    vi.spyOn(fs, "writeFile").mockResolvedValue(undefined);
     vi.spyOn(fs, "readFile").mockResolvedValue("");
     vi.spyOn(fs, "readdir").mockResolvedValue([]);
 
@@ -40,6 +60,7 @@ describe("VisionService", () => {
   afterEach(async () => {
     await service.dispose();
     vi.restoreAllMocks();
+    realFs.rmSync(projectRoot, { recursive: true, force: true });
   });
 
   describe("initialization", () => {
@@ -48,8 +69,6 @@ describe("VisionService", () => {
 
       // Mock fs to prevent file system access
       vi.spyOn(fs, "access").mockRejectedValue(new Error("File not found"));
-      vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
-      vi.spyOn(fs, "writeFile").mockResolvedValue(undefined);
 
       await defaultService.initialize();
 
@@ -270,13 +289,13 @@ Build great software
       });
 
       vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
-      vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
-      vi.spyOn(fs, "writeFile").mockResolvedValue(undefined);
 
       await autoSaveService.initialize();
+      cfs.writeInside.mockClear();
       await autoSaveService.updateVision({ timeframe: "6 months" });
 
-      expect(fs.writeFile).toHaveBeenCalled();
+      expect(cfs.writeInside).toHaveBeenCalled();
+      expect(realFs.readFileSync(mockVisionPath, "utf-8")).toContain("6 months");
       await autoSaveService.dispose();
     });
 
@@ -301,7 +320,7 @@ Build great software
         const result = await service.saveVision(visionResult.value);
 
         expect(result.isOk()).toBe(true);
-        expect(fs.writeFile).toHaveBeenCalled();
+        expect(realFs.readFileSync(mockVisionPath, "utf-8").length).toBeGreaterThan(0);
       }
     });
 
@@ -309,9 +328,12 @@ Build great software
       const visionResult = service.getVision();
 
       if (visionResult.isOk()) {
+        const visionDir = path.dirname(mockVisionPath);
+        realFs.rmSync(visionDir, { recursive: true, force: true });
+
         await service.saveVision(visionResult.value);
 
-        expect(fs.mkdir).toHaveBeenCalled();
+        expect(realFs.statSync(visionDir).isDirectory()).toBe(true);
       }
     });
 
@@ -321,8 +343,7 @@ Build great software
       if (visionResult.isOk()) {
         await service.saveVision(visionResult.value);
 
-        const writeCall = vi.mocked(fs.writeFile).mock.calls[0];
-        const content = writeCall[1] as string;
+        const content = realFs.readFileSync(mockVisionPath, "utf-8");
 
         expect(content).toContain("---");
         expect(content).toContain("## Mission");
@@ -343,7 +364,7 @@ Build great software
     });
 
     it("should handle save errors", async () => {
-      vi.spyOn(fs, "writeFile").mockRejectedValue(new Error("Write failed"));
+      cfs.writeInside.mockRejectedValueOnce(new Error("Write failed"));
 
       const visionResult = service.getVision();
       if (visionResult.isOk()) {
@@ -428,8 +449,8 @@ Test`;
         const result = await service.captureVision(captureData);
 
         expect(result.isOk()).toBe(true);
-        expect(fs.mkdir).toHaveBeenCalled();
-        expect(fs.writeFile).toHaveBeenCalled();
+        expect(realFs.statSync(mockCapturesPath).isDirectory()).toBe(true);
+        expect(realFs.readdirSync(mockCapturesPath)).toHaveLength(1);
       }
     });
 
@@ -446,10 +467,10 @@ Test`;
 
         await service.captureVision(captureData);
 
-        const writeCall = vi.mocked(fs.writeFile).mock.calls.find((call) =>
-          (call[0] as string).includes("vision-capture-"),
-        );
-        expect(writeCall).toBeDefined();
+        const written = realFs
+          .readdirSync(mockCapturesPath)
+          .filter((name) => /^vision-capture-.+\.yaml$/.test(name));
+        expect(written).toHaveLength(1);
       }
     });
 
@@ -473,7 +494,7 @@ Test`;
     });
 
     it("should handle capture errors", async () => {
-      vi.spyOn(fs, "mkdir").mockRejectedValue(new Error("mkdir failed"));
+      cfs.writeInside.mockRejectedValueOnce(new Error("mkdir failed"));
 
       const visionResult = service.getVision();
       if (visionResult.isOk()) {
@@ -713,20 +734,16 @@ vision:
       });
 
       vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
-      vi.spyOn(fs, "mkdir").mockResolvedValue(undefined);
-      const writeFileSpy = vi
-        .spyOn(fs, "writeFile")
-        .mockResolvedValue(undefined);
 
       await autoSaveService.initialize();
       await autoSaveService.updateVision({ timeframe: "6 months" });
 
       // Clear previous calls
-      writeFileSpy.mockClear();
+      cfs.writeInside.mockClear();
 
       await autoSaveService.dispose();
 
-      expect(writeFileSpy).toHaveBeenCalled();
+      expect(cfs.writeInside).toHaveBeenCalled();
     });
 
     it("should not save vision when autoSave disabled", async () => {
@@ -737,16 +754,13 @@ vision:
       });
 
       vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
-      const writeFileSpy = vi
-        .spyOn(fs, "writeFile")
-        .mockResolvedValue(undefined);
 
       await noAutoSaveService.initialize();
 
-      writeFileSpy.mockClear();
+      cfs.writeInside.mockClear();
       await noAutoSaveService.dispose();
 
-      expect(writeFileSpy).not.toHaveBeenCalled();
+      expect(cfs.writeInside).not.toHaveBeenCalled();
     });
 
     it("should clear all data on disposal", async () => {
@@ -854,7 +868,7 @@ vision:
 
   describe("saveVision branch coverage — non-Error rejection", () => {
     it("should stringify a non-Error rejection from writeFile", async () => {
-      vi.spyOn(fs, "writeFile").mockRejectedValue("disk full string");
+      cfs.writeInside.mockRejectedValueOnce("disk full string");
 
       const visionResult = service.getVision();
       expect(visionResult.isOk()).toBe(true);
@@ -905,7 +919,7 @@ vision:
 
   describe("captureVision branch coverage — non-Error rejection", () => {
     it("should stringify a non-Error rejection from mkdir", async () => {
-      vi.spyOn(fs, "mkdir").mockRejectedValue("mkdir boom string");
+      cfs.writeInside.mockRejectedValueOnce("mkdir boom string");
 
       const visionResult = service.getVision();
       expect(visionResult.isOk()).toBe(true);

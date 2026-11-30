@@ -254,3 +254,45 @@ export async function readInside(root: string, relPath: string, { maxBytes }: { 
     await handle.close();
   }
 }
+
+/**
+ * The path of absPath relative to root, refusing one outside it. For callers that are handed an
+ * absolute path: pass the result to the functions above, which then check what is on disk.
+ */
+export function relInside(root: string, absPath: string): string {
+  const rel = path.relative(path.resolve(root), path.resolve(root, absPath));
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new ContainedPathError(absPath, "outside-project", `${absPath} is not a path inside ${root}.`);
+  }
+  return rel.split(path.sep).join("/");
+}
+
+/**
+ * Remove a project file, or a folder with recursive, inside a checked folder. Returns false when it
+ * or a folder on the way to it does not exist.
+ * - The folders on the way are checked like writeInside's and never created.
+ * - A symlink or hard link is removed itself; what it points to is left alone.
+ * - A folder is removed only with recursive. fs.rm does not follow symlinks inside it.
+ */
+export async function removeInside(root: string, relPath: string, { recursive = false } = {}): Promise<boolean> {
+  const parts = relParts(relPath);
+  const name = parts.pop();
+  if (!name) throw new ContainedPathError(relPath, "outside-project", `${relPath} names nothing inside the project.`);
+  const dir = await ensureDirInside(root, parts.join("/"), { create: false });
+  if (dir === null) return false;
+  const target = path.join(dir, name);
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return false;
+    throw error;
+  }
+  if (stat.isDirectory()) {
+    if (!recursive) throw Object.assign(new Error(`EISDIR: ${relPath} is a folder`), { code: "EISDIR" });
+    await fs.rm(target, { recursive: true, force: true });
+  } else {
+    await fs.unlink(target);
+  }
+  return true;
+}

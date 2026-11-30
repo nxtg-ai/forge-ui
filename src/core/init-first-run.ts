@@ -8,11 +8,25 @@
 import { promises as fs } from "fs";
 import * as path from "path";
 import { getLogger } from "../utils/logger";
+import { ensureDirInside, readInside, relInside, writeInside } from "../services/contained-fs";
 
 const logger = getLogger('init-first-run');
 
 const CLAUDE_DIR = ".claude";
 const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
+/** Byte cap for a template copied into the project. */
+const TEMPLATE_MAX_BYTES = 4 * 1024 * 1024;
+/** Byte cap for the FORGE-ENABLED marker. */
+const MARKER_MAX_BYTES = 64 * 1024;
+
+/**
+ * Every path here is relative to the project folder, which is the current working folder. Writes
+ * go through contained-fs: a symlinked folder or a symlinked or hard-linked file is refused, and
+ * a path outside the project is refused before anything is written.
+ */
+function projectRel(filePath: string): string {
+  return relInside(process.cwd(), filePath);
+}
 
 export async function ensureExists(filePath: string): Promise<boolean> {
   try {
@@ -25,9 +39,11 @@ export async function ensureExists(filePath: string): Promise<boolean> {
 
 export async function ensureDir(dirPath: string): Promise<void> {
   try {
-    await fs.mkdir(dirPath, { recursive: true });
+    // An existing folder is fine; a missing one is created one level at a time.
+    await ensureDirInside(process.cwd(), projectRel(dirPath));
   } catch (error) {
-    // Directory might already exist, that's OK
+    // First run carries on without this folder; a refused or unwritable one is reported.
+    logger.warn(`Could not create ${dirPath}: ${error}`);
   }
 }
 
@@ -37,7 +53,13 @@ export async function copyIfNotExists(
 ): Promise<boolean> {
   const exists = await ensureExists(dest);
   if (!exists) {
-    await fs.copyFile(src, dest);
+    const root = process.cwd();
+    const content = await readInside(root, projectRel(src), { maxBytes: TEMPLATE_MAX_BYTES });
+    if (content === null) {
+      throw Object.assign(new Error(`ENOENT: ${src} does not exist`), { code: "ENOENT" });
+    }
+    // "create" never overwrites a file that appeared since the check above.
+    await writeInside(root, projectRel(dest), content, { mode: "create", maxBytes: TEMPLATE_MAX_BYTES });
     return true; // File was copied
   }
   return false; // File already existed
@@ -96,8 +118,9 @@ export async function initializeUserEnvironment(): Promise<void> {
   }
 
   // 3. Create marker file
-  await fs.writeFile(
-    FORGE_ENABLED_MARKER,
+  await writeInside(
+    process.cwd(),
+    projectRel(FORGE_ENABLED_MARKER),
     JSON.stringify(
       {
         initialized: new Date().toISOString(),
@@ -106,6 +129,7 @@ export async function initializeUserEnvironment(): Promise<void> {
       null,
       2,
     ),
+    { mode: "replace", maxBytes: MARKER_MAX_BYTES },
   );
 
   logger.info("\n✨ NXTG-Forge initialized successfully!");

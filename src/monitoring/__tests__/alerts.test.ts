@@ -12,6 +12,7 @@ import {
   AlertType,
   AlertAction,
 } from "../alerts";
+import { Logger } from "../../utils/logger";
 
 // We need to mock fs before importing anything that uses it
 // Use vi.hoisted to ensure mockFs is available during hoisting
@@ -20,6 +21,19 @@ const mockFs = vi.hoisted(() => ({
   mkdirSync: vi.fn(() => '' as any),
   writeFileSync: vi.fn(() => {}),
   readFileSync: vi.fn(() => JSON.stringify({ alerts: [], history: [] })),
+}));
+
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). It is the file system boundary here, and
+// /test/project does not exist, so it is replaced with call-recording fakes. The real helper is
+// exercised against temp folders in src/test/security/monitoring-write-containment.test.ts.
+const mockContained = vi.hoisted(() => ({
+  readInside: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
+  replaceInside: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+}));
+
+vi.mock("../../services/contained-fs", () => ({
+  readInside: mockContained.readInside,
+  replaceInside: mockContained.replaceInside,
 }));
 
 vi.mock("fs", async () => {
@@ -45,6 +59,8 @@ describe("AlertingSystem", () => {
     mockFs.mkdirSync.mockReturnValue('' as any);
     mockFs.writeFileSync.mockImplementation(() => {});
     mockFs.readFileSync.mockReturnValue(JSON.stringify({ alerts: [], history: [] }));
+    mockContained.readInside.mockImplementation(async () => null);
+    mockContained.replaceInside.mockImplementation(async () => {});
 
     alertingSystem = new AlertingSystem(mockProjectPath);
     // Clear call counts from constructor, but keep the mocks active
@@ -459,7 +475,7 @@ describe("AlertingSystem", () => {
       expect(() => alertingSystem!.stop()).not.toThrow();
     });
 
-    it("should persist alerts on stop", () => {
+    it("should persist alerts on stop", async () => {
       alertingSystem!.createAlert(
         AlertType.HIGH_ERROR_RATE,
         AlertSeverity.WARNING,
@@ -468,8 +484,13 @@ describe("AlertingSystem", () => {
       );
 
       alertingSystem!.stop();
+      await alertingSystem!.flush();
 
-      expect(mockFs.writeFileSync).toHaveBeenCalled();
+      const persisted = mockContained.replaceInside.mock.calls.filter(
+        (call: unknown[]) => call[1] === ".claude/monitoring/alerts.json",
+      );
+      expect(persisted).toHaveLength(1);
+      expect(JSON.parse(persisted[0][2] as string).alerts[0].title).toBe("Test");
     });
 
     it("should use default interval", () => {
@@ -719,10 +740,8 @@ describe("AlertingSystem", () => {
     });
 
     it("should execute log action", async () => {
-      // Reset mocks and set up fresh
-      mockFs.writeFileSync.mockClear();
-      mockFs.existsSync.mockReturnValue(false); // No existing log file
-      mockFs.readFileSync.mockReturnValue('[]'); // Return empty array if called
+      // An existing log entry for today, read back through contained-fs before appending.
+      mockContained.readInside.mockImplementation(async () => JSON.stringify([{ alertId: "earlier" }]));
 
       // Add a custom rule with a log action that matches our alert
       const logRule: AlertRule = {
@@ -746,9 +765,17 @@ describe("AlertingSystem", () => {
 
       // Wait for async actions to complete
       await new Promise((resolve) => setTimeout(resolve, 10));
+      await alertingSystem!.flush();
 
-      // Check that writeFileSync was called for the log file
-      expect(mockFs.writeFileSync).toHaveBeenCalled();
+      // The log file is read and rewritten inside the project's .claude/monitoring folder.
+      const logWrites = mockContained.replaceInside.mock.calls.filter((call: unknown[]) =>
+        /^\.claude\/monitoring\/alert-log-\d{4}-\d{2}-\d{2}\.json$/.test(call[1] as string),
+      );
+      expect(logWrites).toHaveLength(1);
+      expect(logWrites[0][0]).toBe(mockProjectPath);
+      const entries = JSON.parse(logWrites[0][2] as string);
+      expect(entries.map((e: { alertId: string }) => e.alertId)[0]).toBe("earlier");
+      expect(entries[1].title).toBe("Test Alert");
     });
 
     it("should execute rollback action", (done) => {
@@ -828,7 +855,7 @@ describe("AlertingSystem", () => {
   });
 
   describe("persistence", () => {
-    it("should persist alerts to disk", () => {
+    it("should persist alerts to disk", async () => {
       alertingSystem!.createAlert(
         AlertType.HIGH_ERROR_RATE,
         AlertSeverity.WARNING,
@@ -837,40 +864,63 @@ describe("AlertingSystem", () => {
       );
 
       alertingSystem!.stop();
+      await alertingSystem!.flush();
 
-      expect(mockFs.writeFileSync).toHaveBeenCalledWith(
-        expect.stringContaining("alerts.json"),
-        expect.any(String)
-      );
-    });
-
-    it("should create directory if it doesn't exist", () => {
-      mockFs.existsSync.mockReturnValue(false);
-      mockFs.mkdirSync.mockReturnValue('' as any);
-
-      alertingSystem!.createAlert(
-        AlertType.HIGH_ERROR_RATE,
-        AlertSeverity.WARNING,
-        "Test Alert",
-        "Test message"
-      );
-
-      alertingSystem!.stop();
-
-      expect(mockFs.mkdirSync).toHaveBeenCalledWith(
+      expect(mockContained.replaceInside).toHaveBeenCalledWith(
+        mockProjectPath,
+        ".claude/monitoring/alerts.json",
         expect.any(String),
-        expect.objectContaining({ recursive: true })
+        { maxBytes: 16 * 1024 * 1024 },
       );
     });
 
-    it("should handle persistence errors gracefully", () => {
-      mockFs.writeFileSync.mockImplementation(() => {
+    it("should create directory if it doesn't exist", async () => {
+      // Folder creation is contained-fs's job: it creates .claude/monitoring one level at a
+      // time under the project root. Here the write must name that root and relative path.
+      mockFs.existsSync.mockReturnValue(false);
+
+      alertingSystem!.createAlert(
+        AlertType.HIGH_ERROR_RATE,
+        AlertSeverity.WARNING,
+        "Test Alert",
+        "Test message"
+      );
+
+      alertingSystem!.stop();
+      await alertingSystem!.flush();
+
+      expect(mockFs.mkdirSync).not.toHaveBeenCalled();
+      expect(mockContained.replaceInside.mock.calls[0].slice(0, 2)).toEqual([
+        mockProjectPath,
+        ".claude/monitoring/alerts.json",
+      ]);
+    });
+
+    it("should handle persistence errors gracefully", async () => {
+      const loggerError = vi.spyOn(Logger.prototype, "error");
+      mockContained.replaceInside.mockImplementation(async () => {
         throw new Error("Write failed");
       });
 
       expect(() => {
         alertingSystem!.stop();
       }).not.toThrow();
+      await alertingSystem!.flush();
+
+      expect(loggerError).toHaveBeenCalledWith("Failed to persist alerts", expect.objectContaining({ message: "Write failed" }));
+      loggerError.mockRestore();
+    });
+
+    it("keeps writing after a failed write", async () => {
+      mockContained.replaceInside.mockImplementationOnce(async () => {
+        throw new Error("Write failed");
+      });
+
+      alertingSystem!.stop();
+      alertingSystem!.stop();
+      await alertingSystem!.flush();
+
+      expect(mockContained.replaceInside).toHaveBeenCalledTimes(2);
     });
   });
 

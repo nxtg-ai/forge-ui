@@ -9,6 +9,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from '../utils/logger';
+import { relInside, removeInside } from '../services/contained-fs';
 
 const logger = getLogger('health-monitor');
 
@@ -56,8 +57,13 @@ interface HealthConfig {
   maxSessionAge: number;
   /** Agent success rate warning threshold */
   agentSuccessRateWarning: number;
-  /** Forge data directory */
+  /** Forge data directory, resolved against projectRoot */
   forgeDir: string;
+  /**
+   * The project folder; the current working folder when unset. Cleanup deletes only inside it,
+   * and never through a symlinked folder.
+   */
+  projectRoot?: string;
 }
 
 const DEFAULT_CONFIG: HealthConfig = {
@@ -183,7 +189,7 @@ export class HealthMonitor {
     };
 
     try {
-      const forgeDir = path.resolve(this.config.forgeDir);
+      const forgeDir = path.resolve(this.root(), this.config.forgeDir);
       const size = await this.getDirectorySize(forgeDir);
 
       check.metrics = {
@@ -225,7 +231,10 @@ export class HealthMonitor {
     };
 
     try {
-      const sessionsDir = path.resolve(this.config.forgeDir, 'sessions');
+      const root = this.root();
+      const sessionsDir = path.resolve(root, this.config.forgeDir, 'sessions');
+      // Refuse a sessions folder outside the project before anything is listed for deletion.
+      const sessionsRel = relInside(root, sessionsDir);
       const exists = await fs.access(sessionsDir).then(() => true).catch(() => false);
 
       if (!exists) {
@@ -258,7 +267,7 @@ export class HealthMonitor {
           description: 'Clean up stale sessions',
           handler: async () => {
             for (const session of staleSessions) {
-              await fs.rm(path.join(sessionsDir, session), { recursive: true, force: true });
+              await removeInside(root, `${sessionsRel}/${session}`, { recursive: true });
             }
           },
         });
@@ -287,7 +296,7 @@ export class HealthMonitor {
     };
 
     try {
-      const dbPath = path.resolve(this.config.forgeDir, 'maintenance.db');
+      const dbPath = path.resolve(this.root(), this.config.forgeDir, 'maintenance.db');
       const exists = await fs.access(dbPath).then(() => true).catch(() => false);
 
       if (!exists) {
@@ -384,7 +393,7 @@ export class HealthMonitor {
 
     for (const configFile of configFiles) {
       try {
-        const filePath = path.resolve(configFile);
+        const filePath = path.resolve(this.root(), configFile);
         const content = await fs.readFile(filePath, 'utf-8');
 
         // Try to parse based on extension
@@ -428,16 +437,18 @@ export class HealthMonitor {
 
   private async cleanupOldFiles(): Promise<void> {
     // Clean up checkpoints older than 7 days
-    const checkpointsDir = path.resolve('.forge/checkpoints');
-    await this.cleanupOldFilesInDir(checkpointsDir, 7);
+    await this.cleanupOldFilesInDir('.forge/checkpoints', 7);
 
     // Clean up logs older than 30 days
-    const logsDir = path.resolve('.forge/logs');
-    await this.cleanupOldFilesInDir(logsDir, 30);
+    await this.cleanupOldFilesInDir('.forge/logs', 30);
   }
 
-  private async cleanupOldFilesInDir(dir: string, maxAgeDays: number): Promise<void> {
+  /** Delete entries older than maxAgeDays from dir (resolved against the project folder). */
+  private async cleanupOldFilesInDir(relDir: string, maxAgeDays: number): Promise<void> {
+    const root = this.root();
+    const dir = path.resolve(root, relDir);
     try {
+      const dirRel = relInside(root, dir);
       const exists = await fs.access(dir).then(() => true).catch(() => false);
       if (!exists) return;
 
@@ -448,7 +459,7 @@ export class HealthMonitor {
         const filePath = path.join(dir, file);
         const stat = await fs.stat(filePath);
         if (stat.mtimeMs < cutoff) {
-          await fs.rm(filePath, { recursive: true, force: true });
+          await removeInside(root, `${dirRel}/${file}`, { recursive: true });
         }
       }
     } catch (error) {
@@ -473,6 +484,11 @@ export class HealthMonitor {
   // ============================================================
   // UTILITIES
   // ============================================================
+
+  /** The project folder every path is resolved against. */
+  private root(): string {
+    return path.resolve(this.config.projectRoot ?? process.cwd());
+  }
 
   private async getDirectorySize(dir: string): Promise<number> {
     let size = 0;

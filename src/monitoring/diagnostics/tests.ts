@@ -9,6 +9,7 @@ import { execFileSync, execSync } from "child_process";
 import * as os from "os";
 import * as dns from "dns";
 import { performance } from "perf_hooks";
+import { readInside, removeInside, writeInside } from "../../services/contained-fs";
 
 export interface DiagnosticResult {
   name: string;
@@ -20,6 +21,9 @@ export interface DiagnosticResult {
   recommendation?: string;
 }
 
+/** Cap on the file system probe file. */
+const PROBE_MAX_BYTES = 1024;
+
 /**
  * Test file system access
  */
@@ -27,27 +31,26 @@ export async function testFileSystem(
   projectPath: string,
 ): Promise<DiagnosticResult> {
   const start = performance.now();
-  const testPath = path.join(
-    projectPath,
-    ".claude",
-    "diagnostic-test.tmp",
-  );
+  // Relative to the project folder. contained-fs creates .claude if missing and refuses a
+  // symlinked .claude or a symlinked/hard-linked probe file (GHSA-c6cm-5wpm-gx44).
+  const testRel = ".claude/diagnostic-test.tmp";
 
   try {
-    // Ensure directory exists
-    const dir = path.dirname(testPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
     // Test write
-    fs.writeFileSync(testPath, "diagnostic test");
+    await writeInside(projectPath, testRel, "diagnostic test", {
+      mode: "replace",
+      maxBytes: PROBE_MAX_BYTES,
+    });
 
     // Test read
-    const content = fs.readFileSync(testPath, "utf-8");
+    const content = await readInside(projectPath, testRel, { maxBytes: PROBE_MAX_BYTES });
 
     // Test delete
-    fs.unlinkSync(testPath);
+    await removeInside(projectPath, testRel);
+
+    if (content !== "diagnostic test") {
+      throw new Error("read/write mismatch");
+    }
 
     return {
       name: "File System Access",

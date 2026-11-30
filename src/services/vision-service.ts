@@ -10,8 +10,12 @@ import { z } from "zod";
 import { BaseService, ServiceConfig } from "./base-service";
 import { Result, IntegrationError, ValidationError } from "../utils/result";
 import { getLogger } from "../utils/logger";
+import { relInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("vision-service");
+
+/** Largest vision file or capture the service writes (GHSA-c6cm-5wpm-gx44). */
+const MAX_VISION_BYTES = 1024 * 1024;
 import { VisionData, Goal, Metric, EngagementMode } from "../components/types";
 import {
   CanonicalVision,
@@ -79,6 +83,11 @@ export interface AlignmentCheck {
  * Vision Service configuration
  */
 export interface VisionServiceConfig extends ServiceConfig {
+  /**
+   * The project folder that visionPath and capturesPath live in. Relative paths resolve against
+   * it, and writes outside it are refused. Defaults to process.cwd() at the time of the call.
+   */
+  projectRoot?: string;
   visionPath?: string;
   capturesPath?: string;
   autoSave?: boolean;
@@ -104,6 +113,16 @@ export class VisionService extends BaseService {
       validateOnSave: true,
       ...config,
     };
+  }
+
+  /** The project folder writes stay inside. */
+  private projectRoot(): string {
+    return path.resolve((this.config as VisionServiceConfig).projectRoot ?? process.cwd());
+  }
+
+  /** A configured path resolved against the project folder. */
+  private resolveInProject(configured: string): string {
+    return path.resolve(this.projectRoot(), configured);
   }
 
   /**
@@ -241,7 +260,8 @@ export class VisionService extends BaseService {
   ): Promise<Result<void, IntegrationError>> {
     try {
       const config = this.config as VisionServiceConfig;
-      const visionPath = path.resolve(config.visionPath!);
+      const root = this.projectRoot();
+      const visionPath = this.resolveInProject(config.visionPath!);
 
       // Prepare YAML frontmatter
       const frontmatter = prepareVisionFrontmatter(vision);
@@ -252,11 +272,11 @@ export class VisionService extends BaseService {
       // Combine frontmatter and content
       const fileContent = `---\n${frontmatter}---\n\n${content}`;
 
-      // Ensure directory exists
-      await fs.mkdir(path.dirname(visionPath), { recursive: true });
-
-      // Write file
-      await fs.writeFile(visionPath, fileContent, "utf-8");
+      // Write inside the project: refuses a path outside it and symlinked folders or files.
+      await writeInside(root, relInside(root, visionPath), fileContent, {
+        mode: "replace",
+        maxBytes: MAX_VISION_BYTES,
+      });
 
       this.emit("visionSaved", { path: visionPath, vision });
       return Result.ok(undefined);
@@ -278,7 +298,7 @@ export class VisionService extends BaseService {
   > {
     try {
       const config = this.config as VisionServiceConfig;
-      const visionPath = path.resolve(config.visionPath!);
+      const visionPath = this.resolveInProject(config.visionPath!);
 
       // Check if file exists
       try {
@@ -321,19 +341,20 @@ export class VisionService extends BaseService {
   ): Promise<Result<void, IntegrationError>> {
     try {
       const config = this.config as VisionServiceConfig;
-      const capturesPath = path.resolve(config.capturesPath!);
+      const root = this.projectRoot();
+      const capturesPath = this.resolveInProject(config.capturesPath!);
 
       // Generate filename
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
       const filename = `vision-capture-${timestamp}.yaml`;
       const filePath = path.join(capturesPath, filename);
 
-      // Ensure directory exists
-      await fs.mkdir(capturesPath, { recursive: true });
-
-      // Save capture
+      // Save capture inside the project (creates the folder; refuses symlinks and outside paths)
       const captureContent = yaml.dump(data);
-      await fs.writeFile(filePath, captureContent, "utf-8");
+      await writeInside(root, relInside(root, filePath), captureContent, {
+        mode: "replace",
+        maxBytes: MAX_VISION_BYTES,
+      });
 
       // Add to captures list
       this.captures.push(data);
@@ -358,7 +379,7 @@ export class VisionService extends BaseService {
   > {
     try {
       const config = this.config as VisionServiceConfig;
-      const capturesPath = path.resolve(config.capturesPath!);
+      const capturesPath = this.resolveInProject(config.capturesPath!);
 
       // Check if directory exists
       try {

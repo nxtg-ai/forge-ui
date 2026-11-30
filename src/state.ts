@@ -2,20 +2,28 @@
  * State Management for NXTG Forge
  */
 
-import * as fs from "fs/promises";
 import * as path from "path";
 import { ForgeState, Feature, Task } from "./types";
+import { ContainedPathError, readInside, writeInside } from "./services/contained-fs";
+
+/** The state file, relative to the project folder. */
+const STATE_FILE = ".claude/state.json";
+/** Byte cap for reading and writing the state file. */
+const STATE_MAX_BYTES = 16 * 1024 * 1024;
 
 export class StateManager {
-  private statePath: string = ".claude/state.json";
+  /** The project folder. Until initialize() runs, the current working folder, as before. */
+  private projectRoot: string = process.cwd();
   private state: ForgeState | null = null;
 
   async initialize(projectPath: string): Promise<void> {
-    this.statePath = path.join(projectPath, this.statePath);
+    this.projectRoot = path.resolve(projectPath);
 
     try {
       await this.loadState();
-    } catch {
+    } catch (error) {
+      // A symlinked, hard-linked or oversized state file is refused, never replaced.
+      if (error instanceof ContainedPathError) throw error;
       await this.createInitialState();
     }
   }
@@ -52,12 +60,18 @@ export class StateManager {
   }
 
   private async loadState(): Promise<void> {
-    const content = await fs.readFile(this.statePath, "utf-8");
+    const content = await readInside(this.projectRoot, STATE_FILE, { maxBytes: STATE_MAX_BYTES });
+    if (content === null) {
+      throw Object.assign(new Error(`ENOENT: ${STATE_FILE} does not exist`), { code: "ENOENT" });
+    }
     this.state = JSON.parse(content);
   }
 
   private async saveState(): Promise<void> {
-    await fs.writeFile(this.statePath, JSON.stringify(this.state, null, 2));
+    await writeInside(this.projectRoot, STATE_FILE, JSON.stringify(this.state, null, 2), {
+      mode: "replace",
+      maxBytes: STATE_MAX_BYTES,
+    });
   }
 
   private async createInitialState(): Promise<void> {

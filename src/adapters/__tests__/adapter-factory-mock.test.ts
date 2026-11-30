@@ -30,16 +30,26 @@ const mocks = vi.hoisted(() => {
     fsReadFile: vi.fn(),
     fsWriteFile: vi.fn(),
     fsMkdir: vi.fn(),
+    writeInside: vi.fn(),
     exec: execCallback,
     execPromisified,
   };
 });
 
-// Mock fs/promises with hoisted functions
-vi.mock('fs/promises', () => ({
+// Mock fs/promises with hoisted functions. contained-fs reads `constants` at load.
+vi.mock('fs/promises', async () => ({
+  constants: (await vi.importActual<typeof import('fs/promises')>('fs/promises')).constants,
   readFile: mocks.fsReadFile,
   writeFile: mocks.fsWriteFile,
   mkdir: mocks.fsMkdir,
+}));
+
+// Adapter writes go through contained-fs (GHSA-c6cm-5wpm-gx44); its on-disk behaviour is covered
+// with real temp dirs in src/test/security/adapter-write-containment.test.ts. relInside and
+// ContainedPathError stay real; writeInside is a spy.
+vi.mock('../../services/contained-fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/contained-fs')>()),
+  writeInside: mocks.writeInside,
 }));
 
 // Mock child_process with callback-style exec
@@ -68,6 +78,8 @@ import {
   TaskRequest,
   AdapterNotAvailableError,
 } from '../interface';
+import { ContainedPathError } from '../../services/contained-fs';
+import * as path from 'path';
 
 describe('AdapterFactory', () => {
   let factory: AdapterFactory;
@@ -563,7 +575,7 @@ describe('AdapterFactory - Global Functions', () => {
     });
 
     it('should write file through active adapter', async () => {
-      const result = await writeFile('/test/file.txt', 'content');
+      const result = await writeFile(path.join(process.cwd(), 'test', 'file.txt'), 'content');
 
       expect(result.isOk()).toBe(true);
     });
@@ -589,11 +601,14 @@ describe('AdapterFactory - Global Functions', () => {
     });
 
     it('should handle write errors', async () => {
-      mocks.fsWriteFile.mockRejectedValue(new Error('Write failed'));
+      mocks.writeInside.mockRejectedValueOnce(new Error('Write failed'));
 
-      const result = await writeFile('/test/error.txt', 'content');
+      const result = await writeFile(path.join(process.cwd(), 'test', 'error.txt'), 'content');
 
       expect(result.isErr()).toBe(true);
+      if (result.isErr()) {
+        expect(result.error.message).toBe('Write failed');
+      }
     });
   });
 
@@ -824,35 +839,49 @@ describe('MockAdapter', () => {
 
   describe('writeFile', () => {
     it('should write real files', async () => {
-      mocks.fsMkdir.mockResolvedValue(undefined);
-      mocks.fsWriteFile.mockResolvedValue(undefined);
+      mocks.writeInside.mockClear();
 
-      await adapter.writeFile('/test/file.txt', 'content');
+      await adapter.writeFile(path.join(process.cwd(), 'test', 'file.txt'), 'content');
 
-      expect(mocks.fsMkdir).toHaveBeenCalled();
-      expect(mocks.fsWriteFile).toHaveBeenCalledWith(
-        '/test/file.txt',
+      expect(mocks.writeInside).toHaveBeenCalledWith(
+        process.cwd(),
+        'test/file.txt',
         'content',
-        'utf-8'
+        expect.objectContaining({ mode: 'replace' })
       );
+      expect(mocks.fsWriteFile).not.toHaveBeenCalled();
     });
 
     it('should create parent directories', async () => {
-      mocks.fsMkdir.mockResolvedValue(undefined);
-      mocks.fsWriteFile.mockResolvedValue(undefined);
+      mocks.writeInside.mockClear();
 
-      await adapter.writeFile('/test/nested/file.txt', 'content');
+      // writeInside creates the missing folders one at a time inside the project.
+      await adapter.writeFile('test/nested/file.txt', 'content');
 
-      expect(mocks.fsMkdir).toHaveBeenCalled();
+      expect(mocks.writeInside).toHaveBeenCalledWith(
+        process.cwd(),
+        'test/nested/file.txt',
+        'content',
+        expect.objectContaining({ mode: 'replace' })
+      );
+      expect(mocks.fsMkdir).not.toHaveBeenCalled();
     });
 
     it('should throw on write errors', async () => {
-      mocks.fsMkdir.mockResolvedValue(undefined);
-      mocks.fsWriteFile.mockRejectedValue(new Error('Write failed'));
+      mocks.writeInside.mockRejectedValueOnce(new Error('Write failed'));
 
       await expect(
-        adapter.writeFile('/error.txt', 'content')
-      ).rejects.toThrow();
+        adapter.writeFile(path.join(process.cwd(), 'error.txt'), 'content')
+      ).rejects.toThrow('Write failed');
+    });
+
+    it('should refuse a path outside the project folder', async () => {
+      mocks.writeInside.mockClear();
+
+      await expect(
+        adapter.writeFile('/outside-forge-project/file.txt', 'content')
+      ).rejects.toThrow(ContainedPathError);
+      expect(mocks.writeInside).not.toHaveBeenCalled();
     });
   });
 

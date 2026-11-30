@@ -20,7 +20,7 @@ vi.mock("fs/promises", async (importOriginal) => {
 const fsp = await import("fs/promises");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
-import { ContainedPathError, ensureDirInside, readInside, replaceInside, writeInside } from "../contained-fs";
+import { ContainedPathError, ensureDirInside, readInside, relInside, removeInside, replaceInside, writeInside } from "../contained-fs";
 
 let root: string;
 let outside: string;
@@ -172,5 +172,44 @@ describe("size caps", () => {
   it("refuses to read a file over the cap", async () => {
     fs.writeFileSync(path.join(root, "a.txt"), "x".repeat(101));
     expect(await reasonOf(readInside(root, "a.txt", { maxBytes: 100 }))).toBe("too-large");
+  });
+});
+
+describe("removeInside and relInside (round 4)", () => {
+  it("removes a symlink itself and leaves its target", async () => {
+    fs.symlinkSync(path.join(outside, "target"), path.join(root, "link"));
+    expect(await removeInside(root, "link")).toBe(true);
+    expect(fs.existsSync(path.join(root, "link"))).toBe(false);
+    expect(fs.readFileSync(path.join(outside, "target"), "utf-8")).toBe("outside\n");
+  });
+
+  it("deletes nothing through a symlinked folder", async () => {
+    fs.symlinkSync(outside, path.join(root, ".claude"));
+    expect(await reasonOf(removeInside(root, ".claude/target"))).toBe("symlink-folder");
+    expect(fs.readdirSync(outside)).toEqual(["target"]);
+  });
+
+  it("removes a real folder only with recursive, and returns false when it is missing", async () => {
+    fs.mkdirSync(path.join(root, "d"));
+    fs.writeFileSync(path.join(root, "d", "f"), "x");
+    await expect(removeInside(root, "d")).rejects.toMatchObject({ code: "EISDIR" });
+    expect(await removeInside(root, "d", { recursive: true })).toBe(true);
+    expect(fs.existsSync(path.join(root, "d"))).toBe(false);
+    expect(await removeInside(root, "d/missing")).toBe(false);
+  });
+
+  it("a recursive remove does not follow a symlink inside the folder", async () => {
+    fs.mkdirSync(path.join(root, "d"));
+    fs.symlinkSync(outside, path.join(root, "d", "out"));
+    await removeInside(root, "d", { recursive: true });
+    expect(fs.readdirSync(outside)).toEqual(["target"]);
+  });
+
+  it("relInside maps a path inside the root and refuses one outside", () => {
+    expect(relInside(root, path.join(root, "a", "b.json"))).toBe("a/b.json");
+    expect(relInside(root, "a/b.json")).toBe("a/b.json");
+    expect(() => relInside(root, path.join(outside, "target"))).toThrow(ContainedPathError);
+    expect(() => relInside(root, root)).toThrow(ContainedPathError);
+    expect(() => relInside(root, path.join(root, "..", "x"))).toThrow(ContainedPathError);
   });
 });

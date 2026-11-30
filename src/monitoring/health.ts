@@ -8,8 +8,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { performance } from "perf_hooks";
 import { Logger } from "../utils/logger";
+import { ensureDirInside, readInside, removeInside, writeInside } from "../services/contained-fs";
 
 const logger = new Logger("HealthMonitor");
+
+/** Cap on the file system probe file. */
+const HEALTH_PROBE_MAX_BYTES = 1024;
 
 // Health check types
 export enum HealthCheckType {
@@ -386,20 +390,28 @@ export class HealthMonitor extends EventEmitter {
     const start = performance.now();
 
     try {
-      const testPath = path.join(
-        this.projectPath,
-        ".claude",
-        "health-test.tmp",
-      );
+      // Relative to the project folder. contained-fs refuses a symlinked .claude and a
+      // symlinked/hard-linked probe file (GHSA-c6cm-5wpm-gx44).
+      const testRel = ".claude/health-test.tmp";
+
+      // The check never created .claude; a missing one still fails it.
+      if ((await ensureDirInside(this.projectPath, ".claude", { create: false })) === null) {
+        throw new Error("ENOENT: .claude folder is missing");
+      }
 
       // Test write
-      fs.writeFileSync(testPath, "health-check");
+      await writeInside(this.projectPath, testRel, "health-check", {
+        mode: "replace",
+        maxBytes: HEALTH_PROBE_MAX_BYTES,
+      });
 
       // Test read
-      const content = fs.readFileSync(testPath, "utf-8");
+      const content = await readInside(this.projectPath, testRel, {
+        maxBytes: HEALTH_PROBE_MAX_BYTES,
+      });
 
       // Test delete
-      fs.unlinkSync(testPath);
+      await removeInside(this.projectPath, testRel);
 
       if (content !== "health-check") {
         throw new Error("File system read/write mismatch");

@@ -5,6 +5,25 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type * as fsTypes from "fs";
+import {
+  ContainedPathError,
+  ensureDirInside,
+  readInside,
+  writeInside,
+} from "../../services/contained-fs";
+
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44), which is tested against real folders on
+// its own; src/test/security/maintenance-write-containment.test.ts covers this module end to end.
+// relInside and ContainedPathError stay real, so the outside-the-project check still runs.
+vi.mock("../../services/contained-fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/contained-fs")>();
+  return {
+    ...actual,
+    ensureDirInside: vi.fn(),
+    readInside: vi.fn(),
+    writeInside: vi.fn(),
+  };
+});
 
 // Mock the logger module
 vi.mock("../../utils/logger", () => ({
@@ -28,9 +47,20 @@ describe("init-first-run", () => {
   let getInitializationInfo: any;
 
   const CLAUDE_DIR = ".claude";
+  /** A project-relative path the way contained-fs receives it. */
+  const rel = (p: string) => p.split(path.sep).join("/");
+  const MARKER_REL = ".claude/FORGE-ENABLED";
+  const mockEnsureDir = vi.mocked(ensureDirInside);
+  const mockRead = vi.mocked(readInside);
+  const mockWrite = vi.mocked(writeInside);
+  /** writeInside calls that copied a template (mode "create"). */
+  const copyCalls = () => mockWrite.mock.calls.filter((call) => call[3].mode === "create");
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockEnsureDir.mockResolvedValue("/project/dir");
+    mockRead.mockResolvedValue("template content");
+    mockWrite.mockResolvedValue(undefined);
 
     // Import modules
     const pathModule = await import("path");
@@ -80,87 +110,94 @@ describe("init-first-run", () => {
   });
 
   describe("ensureDir", () => {
-    it("should create directory with recursive option", async () => {
-      const mockMkdir = vi.mocked(fs.mkdir);
-      mockMkdir.mockResolvedValueOnce(undefined);
+    it("should create the directory inside the project, one level at a time", async () => {
+      await ensureDir("new/directory");
 
-      await ensureDir("/new/directory");
-
-      expect(mockMkdir).toHaveBeenCalledWith("/new/directory", {
-        recursive: true,
-      });
+      expect(mockEnsureDir).toHaveBeenCalledWith(process.cwd(), "new/directory");
     });
 
     it("should handle existing directory gracefully", async () => {
-      const mockMkdir = vi.mocked(fs.mkdir);
-      mockMkdir.mockRejectedValueOnce(
+      mockEnsureDir.mockRejectedValueOnce(
         Object.assign(new Error("EEXIST"), { code: "EEXIST" }),
       );
 
-      await expect(ensureDir("/existing/directory")).resolves.not.toThrow();
-      expect(mockMkdir).toHaveBeenCalledWith("/existing/directory", {
-        recursive: true,
-      });
+      await expect(ensureDir("existing/directory")).resolves.not.toThrow();
+      expect(mockEnsureDir).toHaveBeenCalledWith(process.cwd(), "existing/directory");
     });
 
     it("should handle permission errors gracefully", async () => {
-      const mockMkdir = vi.mocked(fs.mkdir);
-      mockMkdir.mockRejectedValueOnce(new Error("EACCES"));
+      mockEnsureDir.mockRejectedValueOnce(new Error("EACCES"));
 
-      await expect(ensureDir("/forbidden/directory")).resolves.not.toThrow();
+      await expect(ensureDir("forbidden/directory")).resolves.not.toThrow();
+    });
+
+    it("should refuse a directory outside the project without creating it", async () => {
+      await expect(ensureDir("/outside/directory")).resolves.not.toThrow();
+      expect(mockEnsureDir).not.toHaveBeenCalled();
     });
   });
 
   describe("copyIfNotExists", () => {
     it("should copy file if destination does not exist", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockCopyFile = vi.mocked(fs.copyFile);
 
       mockAccess.mockRejectedValueOnce(new Error("ENOENT"));
-      mockCopyFile.mockResolvedValueOnce(undefined);
 
-      const result = await copyIfNotExists("/src/file.txt", "/dest/file.txt");
+      const result = await copyIfNotExists("src/file.txt", "dest/file.txt");
 
       expect(result).toBe(true);
-      expect(mockAccess).toHaveBeenCalledWith("/dest/file.txt");
-      expect(mockCopyFile).toHaveBeenCalledWith(
-        "/src/file.txt",
-        "/dest/file.txt",
+      expect(mockAccess).toHaveBeenCalledWith("dest/file.txt");
+      expect(mockRead).toHaveBeenCalledWith(process.cwd(), "src/file.txt", {
+        maxBytes: expect.any(Number),
+      });
+      expect(mockWrite).toHaveBeenCalledWith(
+        process.cwd(),
+        "dest/file.txt",
+        "template content",
+        { mode: "create", maxBytes: expect.any(Number) },
       );
     });
 
     it("should not copy file if destination exists", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockCopyFile = vi.mocked(fs.copyFile);
 
       mockAccess.mockResolvedValueOnce(undefined);
 
-      const result = await copyIfNotExists("/src/file.txt", "/dest/file.txt");
+      const result = await copyIfNotExists("src/file.txt", "dest/file.txt");
 
       expect(result).toBe(false);
-      expect(mockAccess).toHaveBeenCalledWith("/dest/file.txt");
-      expect(mockCopyFile).not.toHaveBeenCalled();
+      expect(mockAccess).toHaveBeenCalledWith("dest/file.txt");
+      expect(mockWrite).not.toHaveBeenCalled();
     });
 
     it("should propagate copy errors", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockCopyFile = vi.mocked(fs.copyFile);
 
       mockAccess.mockRejectedValueOnce(new Error("ENOENT"));
-      mockCopyFile.mockRejectedValueOnce(new Error("Copy failed"));
+      mockWrite.mockRejectedValueOnce(new Error("Copy failed"));
 
       await expect(
-        copyIfNotExists("/src/file.txt", "/dest/file.txt"),
+        copyIfNotExists("src/file.txt", "dest/file.txt"),
       ).rejects.toThrow("Copy failed");
+    });
+
+    it("should refuse a destination outside the project", async () => {
+      const mockAccess = vi.mocked(fs.access);
+
+      mockAccess.mockRejectedValueOnce(new Error("ENOENT"));
+
+      await expect(
+        copyIfNotExists("src/file.txt", "/outside/file.txt"),
+      ).rejects.toBeInstanceOf(ContainedPathError);
+      expect(mockWrite).not.toHaveBeenCalled();
     });
   });
 
   describe("initializeUserEnvironment", () => {
     it("should skip initialization if already initialized", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockCopyFile = vi.mocked(fs.copyFile);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       mockAccess.mockResolvedValue(undefined);
 
@@ -171,14 +208,14 @@ describe("init-first-run", () => {
       expect(mockAccess).toHaveBeenCalledTimes(1);
       expect(mockAccess).toHaveBeenCalledWith(FORGE_ENABLED_MARKER);
       expect(mockMkdir).not.toHaveBeenCalled();
-      expect(mockCopyFile).not.toHaveBeenCalled();
+      expect(copyCalls()).toHaveLength(0);
       expect(mockWriteFile).not.toHaveBeenCalled();
     });
 
     it("should create runtime directories on first run", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       let accessCallCount = 0;
       mockAccess.mockImplementation(async () => {
@@ -189,7 +226,7 @@ describe("init-first-run", () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
@@ -204,15 +241,14 @@ describe("init-first-run", () => {
 
       expect(mockMkdir).toHaveBeenCalledTimes(expectedDirs.length);
       for (const dir of expectedDirs) {
-        expect(mockMkdir).toHaveBeenCalledWith(dir, { recursive: true });
+        expect(mockMkdir).toHaveBeenCalledWith(process.cwd(), rel(dir));
       }
     });
 
     it("should copy template files if they exist", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockCopyFile = vi.mocked(fs.copyFile);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       let accessCallCount = 0;
       mockAccess.mockImplementation(async () => {
@@ -235,46 +271,57 @@ describe("init-first-run", () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
-      mockCopyFile.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
 
-      expect(mockCopyFile).toHaveBeenCalledTimes(2);
-      expect(mockCopyFile).toHaveBeenCalledWith(
-        path.join(CLAUDE_DIR, "VISION.template.md"),
-        path.join(CLAUDE_DIR, "VISION.md"),
+      expect(copyCalls()).toHaveLength(2);
+      expect(mockRead).toHaveBeenCalledWith(
+        process.cwd(),
+        ".claude/VISION.template.md",
+        { maxBytes: expect.any(Number) },
       );
-      expect(mockCopyFile).toHaveBeenCalledWith(
-        path.join(CLAUDE_DIR, "state.json.template"),
-        path.join(CLAUDE_DIR, "forge", "state.json"),
+      expect(mockWriteFile).toHaveBeenCalledWith(
+        process.cwd(),
+        ".claude/VISION.md",
+        "template content",
+        { mode: "create", maxBytes: expect.any(Number) },
+      );
+      expect(mockRead).toHaveBeenCalledWith(
+        process.cwd(),
+        ".claude/state.json.template",
+        { maxBytes: expect.any(Number) },
+      );
+      expect(mockWriteFile).toHaveBeenCalledWith(
+        process.cwd(),
+        ".claude/forge/state.json",
+        "template content",
+        { mode: "create", maxBytes: expect.any(Number) },
       );
     });
 
     it("should skip copying if template files don't exist", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockCopyFile = vi.mocked(fs.copyFile);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       mockAccess.mockImplementation(async () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
 
-      expect(mockCopyFile).not.toHaveBeenCalled();
+      expect(copyCalls()).toHaveLength(0);
     });
 
     it("should skip copying if destination files already exist", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockCopyFile = vi.mocked(fs.copyFile);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       let accessCallCount = 0;
       mockAccess.mockImplementation(async () => {
@@ -286,18 +333,18 @@ describe("init-first-run", () => {
         return undefined;
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
 
-      expect(mockCopyFile).not.toHaveBeenCalled();
+      expect(copyCalls()).toHaveLength(0);
     });
 
     it("should create FORGE-ENABLED marker with correct metadata", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       const mockDate = new Date("2026-02-06T12:00:00Z");
       vi.useFakeTimers();
@@ -307,7 +354,7 @@ describe("init-first-run", () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
@@ -321,10 +368,11 @@ describe("init-first-run", () => {
         2,
       );
 
-      const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
       expect(mockWriteFile).toHaveBeenCalledWith(
-        FORGE_ENABLED_MARKER,
+        process.cwd(),
+        MARKER_REL,
         expectedContent,
+        { mode: "replace", maxBytes: expect.any(Number) },
       );
 
       vi.useRealTimers();
@@ -332,8 +380,8 @@ describe("init-first-run", () => {
 
     it("should handle errors during directory creation gracefully", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       mockAccess.mockImplementation(async () => {
         throw new Error("ENOENT");
@@ -345,17 +393,18 @@ describe("init-first-run", () => {
         if (mkdirCallCount === 2) {
           throw new Error("Permission denied");
         }
-        return undefined;
+        return "/project/dir";
       });
 
       mockWriteFile.mockResolvedValue(undefined);
 
       await expect(initializeUserEnvironment()).resolves.not.toThrow();
 
-      const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
       expect(mockWriteFile).toHaveBeenCalledWith(
-        FORGE_ENABLED_MARKER,
+        process.cwd(),
+        MARKER_REL,
         expect.stringMatching(/"initialized":/),
+        { mode: "replace", maxBytes: expect.any(Number) },
       );
     });
   });
@@ -432,8 +481,8 @@ describe("init-first-run", () => {
   describe("edge cases and integration", () => {
     it("should handle process.cwd() being called for relative paths", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
       const mockCwd = "/home/user/project";
 
       vi.spyOn(process, "cwd").mockReturnValue(mockCwd);
@@ -442,26 +491,27 @@ describe("init-first-run", () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
 
-      const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
       expect(mockWriteFile).toHaveBeenCalledWith(
-        FORGE_ENABLED_MARKER,
+        process.cwd(),
+        MARKER_REL,
         expect.stringMatching(/"initialized":/),
+        { mode: "replace", maxBytes: expect.any(Number) },
       );
     });
 
     it("should maintain correct state across multiple initialization attempts", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       // First run - not initialized
       mockAccess.mockRejectedValue(new Error("ENOENT"));
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
@@ -480,8 +530,8 @@ describe("init-first-run", () => {
 
     it("should handle partial initialization gracefully", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       mockAccess.mockImplementation(async () => {
         throw new Error("ENOENT");
@@ -493,45 +543,48 @@ describe("init-first-run", () => {
         if (mkdirCallCount === 3) {
           throw new Error("Disk full");
         }
-        return undefined;
+        return "/project/dir";
       });
 
       mockWriteFile.mockResolvedValue(undefined);
 
       await expect(initializeUserEnvironment()).resolves.not.toThrow();
 
-      const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
       expect(mockWriteFile).toHaveBeenCalledWith(
-        FORGE_ENABLED_MARKER,
+        process.cwd(),
+        MARKER_REL,
         expect.stringMatching(/"initialized":/),
+        { mode: "replace", maxBytes: expect.any(Number) },
       );
     });
 
     it("should respect file system case sensitivity", async () => {
       const mockAccess = vi.mocked(fs.access);
-      const mockMkdir = vi.mocked(fs.mkdir);
-      const mockWriteFile = vi.mocked(fs.writeFile);
+      const mockMkdir = mockEnsureDir;
+      const mockWriteFile = mockWrite;
 
       mockAccess.mockImplementation(async () => {
         throw new Error("ENOENT");
       });
 
-      mockMkdir.mockResolvedValue(undefined);
+      mockMkdir.mockResolvedValue("/project/dir");
       mockWriteFile.mockResolvedValue(undefined);
 
       await initializeUserEnvironment();
 
       expect(mockWriteFile).toHaveBeenCalledWith(
+        process.cwd(),
         expect.stringContaining("FORGE-ENABLED"),
         expect.stringMatching(/"initialized":/),
+        expect.objectContaining({ mode: "replace" }),
       );
 
       const createDirCalls = mockMkdir.mock.calls;
-      expect(createDirCalls.some((call) => call[0].includes("memory"))).toBe(
+      expect(createDirCalls.some((call) => call[1].includes("memory"))).toBe(
         true,
       );
       expect(
-        createDirCalls.some((call) => call[0].includes("checkpoints")),
+        createDirCalls.some((call) => call[1].includes("checkpoints")),
       ).toBe(true);
     });
   });

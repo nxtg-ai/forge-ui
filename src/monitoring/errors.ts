@@ -7,8 +7,13 @@ import { EventEmitter } from "events";
 import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "../utils/logger";
+import { replaceInside } from "../services/contained-fs";
 
 const logger = new Logger("ErrorTracker");
+
+/** Relative to the project folder. Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). */
+const ERRORS_FILE = ".claude/monitoring/errors.json";
+const MAX_JSON_BYTES = 16 * 1024 * 1024;
 
 // Error categories
 export enum ErrorCategory {
@@ -158,6 +163,9 @@ export class ErrorTracker extends EventEmitter {
   private startTime: number;
   private maxHistorySize = 1000;
   private persistPath: string;
+  private projectRoot: string;
+  /** Writes run one at a time, in order (see flush()). */
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(projectPath?: string) {
     super();
@@ -168,12 +176,8 @@ export class ErrorTracker extends EventEmitter {
         RecoveryStrategy,
       ][],
     );
-    this.persistPath = path.join(
-      projectPath || process.cwd(),
-      ".claude",
-      "monitoring",
-      "errors.json",
-    );
+    this.projectRoot = projectPath || process.cwd();
+    this.persistPath = path.join(this.projectRoot, ERRORS_FILE);
     this.loadPersistedErrors();
   }
 
@@ -580,25 +584,36 @@ export class ErrorTracker extends EventEmitter {
     }
   }
 
+  /** Resolves once every write queued so far has finished (or failed and been logged). */
+  flush(): Promise<void> {
+    return this.writeQueue;
+  }
+
   /**
-   * Persist errors to disk
+   * Persist errors to disk. Runs in the background, one write at a time; flush() waits for it.
    */
   private persistErrors(): void {
+    let json: string;
     try {
-      const dir = path.dirname(this.persistPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
-      const data = {
-        timestamp: new Date(),
-        errors: Array.from(this.errors.values()),
-      };
-
-      fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2));
+      // Serialized now, so the file holds the state at the time of the call.
+      json = JSON.stringify(
+        {
+          timestamp: new Date(),
+          errors: Array.from(this.errors.values()),
+        },
+        null,
+        2,
+      );
     } catch (error) {
       logger.error("Failed to persist errors", error);
+      return;
     }
+
+    this.writeQueue = this.writeQueue
+      .then(() => replaceInside(this.projectRoot, ERRORS_FILE, json, { maxBytes: MAX_JSON_BYTES }))
+      .catch((error) => {
+        logger.error("Failed to persist errors", error);
+      });
   }
 
   /**

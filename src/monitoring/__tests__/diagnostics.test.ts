@@ -46,6 +46,20 @@ vi.mock("../errors", () => {
   return { ErrorTracker: MockErrorTracker };
 });
 
+// Writes go through contained-fs (GHSA-c6cm-5wpm-gx44). It is the file system boundary here, and
+// /test/project does not exist, so its file calls are call-recording fakes. relInside is pure path
+// math and stays real. The real helper is exercised against temp folders in
+// src/test/security/monitoring-write-containment.test.ts.
+const mockContained = vi.hoisted(() => ({
+  writeInside: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+  readInside: vi.fn(async (..._args: unknown[]): Promise<string | null> => "diagnostic test"),
+  removeInside: vi.fn(async (..._args: unknown[]): Promise<boolean> => true),
+}));
+vi.mock("../../services/contained-fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/contained-fs")>();
+  return { ...actual, ...mockContained };
+});
+
 // Mock Node built-in modules with factories
 vi.mock("fs", async () => {
   const actual = await vi.importActual<typeof import("fs")>("fs");
@@ -122,6 +136,9 @@ describe("DiagnosticTools", () => {
     vi.mocked(fs.readFileSync).mockReturnValue("test content");
     vi.mocked(fs.unlinkSync).mockReturnValue(undefined);
     vi.mocked(fs.readdirSync).mockReturnValue([] as any);
+    mockContained.writeInside.mockImplementation(async () => {});
+    mockContained.readInside.mockImplementation(async () => "diagnostic test");
+    mockContained.removeInside.mockImplementation(async () => true);
 
     // Set up child_process mock
     vi.mocked(childProcess.execSync).mockReturnValue("");
@@ -240,11 +257,29 @@ describe("DiagnosticTools", () => {
       expect(fsTest).toBeDefined();
       expect(fsTest?.passed).toBe(true);
       expect(fsTest?.message).toContain("working correctly");
+      // Write, read and remove all name the same probe inside the project.
+      expect(mockContained.writeInside.mock.calls[0].slice(0, 3)).toEqual([
+        mockProjectPath,
+        ".claude/diagnostic-test.tmp",
+        "diagnostic test",
+      ]);
+      expect(mockContained.readInside.mock.calls[0][1]).toBe(".claude/diagnostic-test.tmp");
+      expect(mockContained.removeInside).toHaveBeenCalledWith(mockProjectPath, ".claude/diagnostic-test.tmp");
+    });
+
+    it("should fail when the probe reads back different content", async () => {
+      mockContained.readInside.mockImplementation(async () => "corrupted");
+
+      const report = await diagnosticTools.runDiagnostics();
+      const fsTest = report.results.find((r) => r.name === "File System Access");
+
+      expect(fsTest?.passed).toBe(false);
+      expect(fsTest?.message).toBe("File system error: read/write mismatch");
     });
 
     it("should fail when directory doesn't exist and cannot be created", async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(false);
-      vi.mocked(fs.mkdirSync).mockImplementation(() => {
+      // contained-fs creates the missing .claude folder inside writeInside.
+      mockContained.writeInside.mockImplementation(async () => {
         throw new Error("Permission denied");
       });
 
@@ -252,12 +287,12 @@ describe("DiagnosticTools", () => {
       const fsTest = report.results.find((r) => r.name === "File System Access");
 
       expect(fsTest?.passed).toBe(false);
-      expect(fsTest?.message).toContain("error");
+      expect(fsTest?.message).toBe("File system error: Permission denied");
     });
 
     it("should fail when write fails", async () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
-      vi.mocked(fs.writeFileSync).mockImplementation(() => {
+      mockContained.writeInside.mockImplementation(async () => {
         throw new Error("Write failed");
       });
 
@@ -701,28 +736,44 @@ describe("DiagnosticTools", () => {
   describe("collectLogs", () => {
     it("should collect logs to default path", async () => {
       vi.mocked(fs.existsSync).mockReturnValue(false);
-      vi.mocked(fs.mkdirSync).mockReturnValue(undefined);
-      vi.mocked(fs.writeFileSync).mockReturnValue(undefined);
 
       const logPath = await diagnosticTools.collectLogs();
 
-      expect(logPath).toBeDefined();
-      expect(fs.mkdirSync).toHaveBeenCalled();
-      expect(fs.writeFileSync).toHaveBeenCalled();
+      expect(logPath).toMatch(/^\/test\/project\/\.claude\/diagnostics\/logs-\d+\.json$/);
+      // contained-fs creates .claude/diagnostics; no raw mkdir or write.
+      expect(fs.mkdirSync).not.toHaveBeenCalled();
+      const logWrites = mockContained.writeInside.mock.calls.filter((call: unknown[]) =>
+        String(call[1]).startsWith(".claude/diagnostics/"),
+      );
+      expect(logWrites).toHaveLength(1);
+      expect(logWrites[0][0]).toBe(mockProjectPath);
+      expect(logWrites[0][1]).toBe(path.relative(mockProjectPath, logPath));
+      expect(JSON.parse(logWrites[0][2] as string).errors).toEqual({ totalErrors: 0 });
     });
 
-    it("should collect logs to custom path", async () => {
+    it("should refuse a custom path outside the project", async () => {
       vi.mocked(fs.existsSync).mockReturnValue(false);
-      vi.mocked(fs.mkdirSync).mockReturnValue(undefined);
-      vi.mocked(fs.writeFileSync).mockReturnValue(undefined);
 
       const customPath = "/custom/logs.json";
+      await expect(diagnosticTools.collectLogs(customPath)).rejects.toMatchObject({
+        name: "ContainedPathError",
+        reason: "outside-project",
+      });
+
+      expect(mockContained.writeInside).not.toHaveBeenCalled();
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it("should collect logs to a custom path inside the project", async () => {
+      const customPath = "/test/project/out/logs.json";
       const logPath = await diagnosticTools.collectLogs(customPath);
 
       expect(logPath).toBe(customPath);
-      expect(fs.writeFileSync).toHaveBeenCalledWith(
-        customPath,
-        expect.any(String)
+      expect(mockContained.writeInside).toHaveBeenCalledWith(
+        mockProjectPath,
+        "out/logs.json",
+        expect.any(String),
+        { mode: "replace", maxBytes: 32 * 1024 * 1024 },
       );
     });
   });

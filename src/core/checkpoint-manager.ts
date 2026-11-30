@@ -8,7 +8,7 @@ import * as path from "path";
 import { Result, Ok, Err } from "../utils/result";
 import { Logger } from "../utils/logger";
 import { Task } from "../types/state";
-import { ensureDirInside, readInside, writeInside } from "../services/contained-fs";
+import { ensureDirInside, readInside, removeInside, writeInside } from "../services/contained-fs";
 
 const logger = new Logger("CheckpointManager");
 
@@ -189,7 +189,7 @@ export class CheckpointManager {
     try {
       const dir = await this.verifiedDir();
       if (dir === null) return;
-      await fs.unlink(path.join(dir, path.basename(this.getCheckpointPath(taskId))));
+      await removeInside(this.basePath, `${CHECKPOINT_DIR}/${path.basename(this.getCheckpointPath(taskId))}`);
       logger.debug("Checkpoint cleared", { taskId });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -211,9 +211,8 @@ export class CheckpointManager {
       for (const file of files) {
         if (!file.endsWith(".json")) continue;
 
-        const filePath = path.join(dir, file);
         try {
-          await fs.unlink(filePath);
+          await removeInside(this.basePath, `${CHECKPOINT_DIR}/${file}`);
           cleared++;
         } catch (error) {
           logger.warn(`Failed to delete checkpoint file ${file}`, { error: String(error) });

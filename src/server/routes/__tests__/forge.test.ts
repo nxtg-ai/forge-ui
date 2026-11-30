@@ -36,6 +36,13 @@ vi.mock("fs/promises", () => ({
   default: mockFs,
 }));
 
+// The feedback file is read and written through contained-fs; route those calls to the same mocks.
+vi.mock("../../../services/contained-fs", () => ({
+  readInside: (_root: string, rel: string) => mockFs.readFile(rel, "utf-8"),
+  replaceInside: (_root: string, rel: string, data: string) => mockFs.writeFile(rel, data),
+  writeInside: (_root: string, rel: string, data: string) => mockFs.writeFile(rel, data),
+}));
+
 // Create a mock RouteContext with all required properties
 function createMockContext(overrides?: Partial<RouteContext & { getWsClientCount: () => number; sentryReady: boolean }>): RouteContext & { getWsClientCount: () => number; sentryReady: boolean } {
   return {

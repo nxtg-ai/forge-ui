@@ -11,9 +11,12 @@ import { Logger } from "../utils/logger";
 import { StateManager } from "./state";
 import { exec } from "child_process";
 import { promisify } from "util";
+import { ensureDirInside, removeInside, writeInside } from "../services/contained-fs";
 
 const execAsync = promisify(exec);
 const logger = new Logger("Bootstrap");
+/** Cap for each config file written into the project's .claude folder. */
+const MAX_CONFIG_BYTES = 64 * 1024;
 
 // Bootstrap options schema
 export const BootstrapOptionsSchema = z.object({
@@ -215,7 +218,10 @@ export class BootstrapOrchestrator {
           await this.cloneRepository(options);
         },
         rollback: async () => {
-          await fs.rm(options.projectPath, { recursive: true, force: true });
+          // The clone created this folder; remove it from its parent without following links.
+          await removeInside(path.dirname(options.projectPath), path.basename(options.projectPath), {
+            recursive: true,
+          });
         },
         critical: true,
       });
@@ -241,11 +247,7 @@ export class BootstrapOrchestrator {
           await this.installDependencies(options.projectPath);
         },
         rollback: async () => {
-          const nodeModulesPath = path.join(
-            options.projectPath,
-            "node_modules",
-          );
-          await fs.rm(nodeModulesPath, { recursive: true, force: true });
+          await removeInside(options.projectPath, "node_modules", { recursive: true });
         },
         critical: false,
       });
@@ -270,12 +272,9 @@ export class BootstrapOrchestrator {
         await this.initializeConfiguration(options.projectPath);
       },
       rollback: async () => {
-        const configPath = path.join(
-          options.projectPath,
-          ".claude",
-          "forge.config.json",
+        await removeInside(options.projectPath, ".claude/forge.config.json").catch((error) =>
+          logger.warn("Could not remove forge.config.json during rollback", { error: String(error) }),
         );
-        await fs.unlink(configPath).catch(() => {});
       },
       critical: true,
     });
@@ -383,9 +382,9 @@ export class BootstrapOrchestrator {
       "docs/architecture",
     ];
 
+    // Folders are created one level at a time inside the project; a symlinked folder is refused.
     for (const dir of directories) {
-      const fullPath = path.join(projectPath, dir);
-      await fs.mkdir(fullPath, { recursive: true });
+      await ensureDirInside(projectPath, dir);
     }
 
     logger.info("Directory structure created");
@@ -416,8 +415,6 @@ export class BootstrapOrchestrator {
    * Setup Claude integration
    */
   private async setupClaudeIntegration(projectPath: string): Promise<void> {
-    const claudeDir = path.join(projectPath, ".claude");
-
     // Create plugin.json
     const pluginConfig = {
       name: "nxtg-forge",
@@ -430,10 +427,9 @@ export class BootstrapOrchestrator {
       hooks: {},
     };
 
-    await fs.writeFile(
-      path.join(claudeDir, "plugin.json"),
-      JSON.stringify(pluginConfig, null, 2),
-    );
+    await writeInside(projectPath, ".claude/plugin.json", JSON.stringify(pluginConfig, null, 2), {
+      maxBytes: MAX_CONFIG_BYTES,
+    });
 
     logger.info("Claude integration setup complete");
   }
@@ -442,8 +438,6 @@ export class BootstrapOrchestrator {
    * Initialize configuration
    */
   private async initializeConfiguration(projectPath: string): Promise<void> {
-    const configPath = path.join(projectPath, ".claude", "forge.config.json");
-
     const config = {
       version: "3.0.0",
       initialized: new Date().toISOString(),
@@ -457,7 +451,9 @@ export class BootstrapOrchestrator {
       },
     };
 
-    await fs.writeFile(configPath, JSON.stringify(config, null, 2));
+    await writeInside(projectPath, ".claude/forge.config.json", JSON.stringify(config, null, 2), {
+      maxBytes: MAX_CONFIG_BYTES,
+    });
     logger.info("Configuration initialized");
   }
 

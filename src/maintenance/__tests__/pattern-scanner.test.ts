@@ -42,7 +42,7 @@ describe('PatternScanner', () => {
     await fs.mkdir(testTaskDir, { recursive: true });
     await fs.mkdir(testCorrectionDir, { recursive: true });
 
-    database = new LearningDatabase(testDbPath);
+    database = new LearningDatabase(testDbPath, testRoot);
     await database.initialize();
 
     scanner = new PatternScanner(database, {

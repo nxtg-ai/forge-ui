@@ -3,10 +3,10 @@
  * System diagnostics and troubleshooting utilities
  */
 
-import * as fs from "fs";
 import * as path from "path";
 import { performance } from "perf_hooks";
 import { Logger, LogLevel } from "../utils/logger";
+import { relInside, writeInside } from "../services/contained-fs";
 import { HealthMonitor } from "./health";
 import { PerformanceMonitor, PerformanceReport } from "./performance";
 import { ErrorTracker } from "./errors";
@@ -38,6 +38,9 @@ export type {
   DiagnosticReport,
   SystemInfo,
 } from "./diagnostics/formatters";
+
+/** Cap on a collectLogs() file. */
+const MAX_LOGS_BYTES = 32 * 1024 * 1024;
 
 const logger = new Logger("Diagnostics");
 
@@ -185,7 +188,8 @@ export class DiagnosticTools {
   }
 
   /**
-   * Collect system logs
+   * Collect system logs. outputPath must be inside the project folder; one outside it is refused
+   * with a ContainedPathError ("outside-project") before anything is collected.
    */
   async collectLogs(outputPath?: string): Promise<string> {
     const logsPath =
@@ -196,12 +200,7 @@ export class DiagnosticTools {
         "diagnostics",
         `logs-${Date.now()}.json`,
       );
-
-    // Ensure directory exists
-    const dir = path.dirname(logsPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    const logsRel = relInside(this.projectPath, logsPath);
 
     const logs = {
       timestamp: new Date(),
@@ -211,10 +210,16 @@ export class DiagnosticTools {
       diagnostics: await this.runDiagnostics(),
     };
 
-    fs.writeFileSync(logsPath, JSON.stringify(logs, null, 2));
-    logger.info("Logs collected", { path: logsPath });
+    // Creates missing folders one at a time and refuses symlinked folders or files.
+    await writeInside(this.projectPath, logsRel, JSON.stringify(logs, null, 2), {
+      mode: "replace",
+      maxBytes: MAX_LOGS_BYTES,
+    });
+    // A relative outputPath was resolved against the project folder, not cwd; report that path.
+    const writtenPath = path.resolve(this.projectPath, logsRel);
+    logger.info("Logs collected", { path: writtenPath });
 
-    return logsPath;
+    return writtenPath;
   }
 
   /**

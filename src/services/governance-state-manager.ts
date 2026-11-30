@@ -7,7 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
-import { ensureDirInside, replaceInside, writeInside } from "./contained-fs";
+import { ensureDirInside, removeInside, replaceInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -402,7 +402,7 @@ export class GovernanceStateManager {
       if (backupFiles.length > maxBackups) {
         const toDelete = backupFiles.slice(maxBackups);
         await Promise.all(
-          toDelete.map((file) => fs.unlink(path.join(backupDir, file))),
+          toDelete.map((file) => removeInside(this.projectRoot, `${BACKUP_DIR}/${file}`)),
         );
       }
     } catch (error) {
