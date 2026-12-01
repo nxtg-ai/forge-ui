@@ -10,14 +10,20 @@
  * How the scan works:
  * - Each file is parsed with the TypeScript compiler, not matched with a regex. It follows every way
  *   a module can be bound: default, namespace and named imports (with aliases), `promises`,
- *   require(), createRequire(...)(), import(), destructuring, `x.promises`, `fs["name"]`, and casts
- *   such as `(fs as any)`, `<any>fs` and `fs!`.
+ *   require() (also `(0, require)`, `module.require` and `process.mainModule.require`),
+ *   createRequire(...)() under any alias, import(), destructuring, `x.promises`, `fs["name"]`, and
+ *   casts such as `(fs as any)`, `<any>fs` and `fs!`.
+ * - Loading a module by a name the scan cannot read (`import(name)`, `require(name)`) counts as a
+ *   write, since that name may be "fs".
  * - An fs module object may only be used to reach a member or to declare a tracked alias. Passing
  *   it anywhere else (an argument, a spread, an assignment, a class field, a return, an export)
  *   counts as a write, since the scan cannot follow it. Re-exporting an fs module and
- *   `process.binding` count too.
- * - A read member opened with a write flag (`readFileSync(p, { flag: "w" })`) counts as a write.
- * - Library file writers count too: winston's `transports.File` and `DailyRotateFile`.
+ *   `process.binding` (or `process["binding"]`, or any computed key on process) count too.
+ * - A read member opened with a write flag (`readFileSync(p, { flag: "w" })`) counts as a write,
+ *   and so does readFile, readFileSync or createReadStream with an options value the scan cannot
+ *   read (a variable).
+ * - Library file writers count too: winston's `transports.File` (however winston, its transports or
+ *   File are imported or destructured) and `DailyRotateFile`.
  * - Deny by default: a member not on READ_MEMBERS is a write. That covers writeFile, mkdir, rename,
  *   copyFile, cp, appendFile, createWriteStream, symlink, link, truncate, rm, unlink, rmdir, chmod,
  *   utimes, their Sync forms, the fs-extra helpers, and anything Node adds later.
@@ -90,6 +96,9 @@ const READ_MEMBERS = new Set([
   "W_OK",
   "X_OK",
 ]);
+/** Read members whose options can carry an open flag; a non-literal options value may hide a write flag. */
+const FLAGGED_READS = new Set(["readFile", "readFileSync", "createReadStream"]);
+const MODULE_MODULES = new Set(["module", "node:module"]);
 const OPEN_MEMBERS = new Set(["open", "openSync"]);
 const READ_FLAGS = new Set(["r", "rs", "sr"]);
 
@@ -131,33 +140,74 @@ function outermost(node: ts.Expression): ts.Expression {
   return n;
 }
 
-const isCreateRequire = (callee: ts.Expression): boolean => {
-  const c = unwrap(callee);
-  return (ts.isIdentifier(c) && c.text === "createRequire") || (ts.isPropertyAccessExpression(c) && c.name.text === "createRequire");
-};
-
 /** Scan one source text. Exported shape is what the evasion fixtures below exercise. */
 export function scanSource(fileName: string, text: string): Violation[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, fileName.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const namespaces = new Set<string>();
   const named = new Map<string, string>(); // local name -> fs member
   const requires = new Set<string>(["require"]); // require and createRequire(...) results
+  const createRequires = new Set<string>(["createRequire"]); // createRequire and its aliases
+  const winstons = new Set<string>(); // the winston module object
+  const transportsNames = new Set<string>(); // winston.transports
+  const fileCtors = new Set<string>(); // winston.transports.File
   const bindingNodes = new Set<ts.Node>();
   const violations: Violation[] = [];
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+
+  const isCreateRequire = (callee: ts.Expression): boolean => {
+    const c = unwrap(callee);
+    return (ts.isIdentifier(c) && createRequires.has(c.text)) || (ts.isPropertyAccessExpression(c) && c.name.text === "createRequire");
+  };
+
+  /** A call that loads a module: require(...), a createRequire result, createRequire(x)(...), or import(...). */
+  const isModuleLoad = (e: ts.CallExpression): boolean => {
+    let callee = unwrap(e.expression);
+    // (0, require)(...): the comma form calls its last operand.
+    while (ts.isBinaryExpression(callee) && callee.operatorToken.kind === ts.SyntaxKind.CommaToken) callee = unwrap(callee.right);
+    // module.require(...) and process.mainModule.require(...) load modules like require.
+    const isModuleRequire =
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "require" &&
+      ((ts.isIdentifier(unwrap(callee.expression)) && (unwrap(callee.expression) as ts.Identifier).text === "module") ||
+        (ts.isPropertyAccessExpression(unwrap(callee.expression)) && (unwrap(callee.expression) as ts.PropertyAccessExpression).name.text === "mainModule"));
+    return (
+      e.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      isModuleRequire ||
+      (ts.isIdentifier(callee) && requires.has(callee.text)) ||
+      (ts.isCallExpression(callee) && isCreateRequire(callee.expression))
+    );
+  };
+
+  /** The module a load call names with a literal, e.g. "winston" for require("winston"). */
+  const loadedModule = (expr: ts.Expression | undefined): string | null => {
+    if (!expr) return null;
+    const e = unwrap(expr);
+    if (ts.isCallExpression(e) && e.arguments.length >= 1 && ts.isStringLiteralLike(e.arguments[0]) && isModuleLoad(e)) {
+      return e.arguments[0].text;
+    }
+    return null;
+  };
+
+  const isWinstonExpr = (expr: ts.Expression): boolean => {
+    const e = unwrap(expr);
+    if (ts.isIdentifier(e)) return winstons.has(e.text);
+    if (ts.isPropertyAccessExpression(e) && e.name.text === "default") return isWinstonExpr(e.expression);
+    return loadedModule(e) === "winston";
+  };
+
+  /** winston's transports object: any `.transports`, or a name bound to it. */
+  const isTransportsExpr = (expr: ts.Expression): boolean => {
+    const e = unwrap(expr);
+    if (ts.isIdentifier(e)) return transportsNames.has(e.text);
+    return ts.isPropertyAccessExpression(e) && e.name.text === "transports";
+  };
 
   /** require("fs"), createRequire(x)("fs"), a createRequire result called with "fs", or import("fs"). */
   const moduleOf = (expr: ts.Expression | undefined): string | null => {
     if (!expr) return null;
     const e = unwrap(expr);
-    if (ts.isCallExpression(e) && e.arguments.length === 1 && ts.isStringLiteralLike(e.arguments[0])) {
-      const callee = unwrap(e.expression);
-      const isRequire =
-        (ts.isIdentifier(callee) && requires.has(callee.text)) || (ts.isCallExpression(callee) && isCreateRequire(callee.expression));
-      const isImport = e.expression.kind === ts.SyntaxKind.ImportKeyword;
-      if ((isRequire || isImport) && FS_MODULES.has(e.arguments[0].text)) return e.arguments[0].text;
-    }
-    return null;
+    const name = loadedModule(e);
+    return name !== null && FS_MODULES.has(name) ? name : null;
   };
 
   const isNamespaceExpr = (e: ts.Expression): boolean => {
@@ -199,8 +249,53 @@ export function scanSource(fileName: string, text: string): Violation[] {
     }
   };
 
+  /** Names bound from `module` (createRequire), `winston`, winston.transports and its File. */
+  const bindLibraryNames = (name: ts.BindingName, source: "module" | "winston" | "transports") => {
+    if (ts.isIdentifier(name)) {
+      if (source === "winston") winstons.add(name.text);
+      if (source === "transports") transportsNames.add(name.text);
+      return;
+    }
+    if (!ts.isObjectBindingPattern(name)) return;
+    for (const el of name.elements) {
+      const key = el.propertyName && (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)) ? el.propertyName.text : ts.isIdentifier(el.name) ? el.name.text : null;
+      if (!ts.isIdentifier(el.name)) continue;
+      if (source === "module" && key === "createRequire") createRequires.add(el.name.text);
+      if (source === "winston" && key === "transports") transportsNames.add(el.name.text);
+      if (source === "winston" && key === "default") winstons.add(el.name.text);
+      if (source === "transports" && key === "File") fileCtors.add(el.name.text);
+    }
+  };
+
   // Pass 1: bindings, in source order (aliases of aliases resolve because declarations precede use).
   const collect = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && !node.importClause?.isTypeOnly) {
+      const spec = node.moduleSpecifier.text;
+      const clause = node.importClause;
+      const nb = clause?.namedBindings;
+      if (spec === "winston") {
+        if (clause?.name) winstons.add(clause.name.text);
+        if (nb && ts.isNamespaceImport(nb)) winstons.add(nb.name.text);
+      }
+      if ((spec === "winston" || MODULE_MODULES.has(spec)) && nb && ts.isNamedImports(nb)) {
+        for (const el of nb.elements) {
+          const member = (el.propertyName ?? el.name).text;
+          if (spec === "winston" && member === "transports") transportsNames.add(el.name.text);
+          if (MODULE_MODULES.has(spec) && member === "createRequire") createRequires.add(el.name.text);
+        }
+      }
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const init = unwrap(node.initializer);
+      const loaded = loadedModule(init);
+      if (loaded !== null && MODULE_MODULES.has(loaded)) bindLibraryNames(node.name, "module");
+      if (isWinstonExpr(init)) bindLibraryNames(node.name, "winston");
+      if (isTransportsExpr(init)) bindLibraryNames(node.name, "transports");
+      if (ts.isIdentifier(node.name) && ts.isIdentifier(init) && createRequires.has(init.text)) createRequires.add(node.name.text);
+      if (ts.isIdentifier(node.name) && ts.isPropertyAccessExpression(init) && init.name.text === "File" && isTransportsExpr(init.expression)) {
+        fileCtors.add(node.name.text);
+      }
+    }
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && FS_MODULES.has(node.moduleSpecifier.text)) {
       const clause = node.importClause;
       if (clause && !clause.isTypeOnly) {
@@ -260,7 +355,12 @@ export function scanSource(fileName: string, text: string): Violation[] {
     }
     if (READ_MEMBERS.has(member)) {
       // A read member opened with a write flag ({ flag: "w" }) writes. A spread may hide one.
-      const options = call?.arguments[1];
+      const options = call?.arguments[1] && unwrap(call.arguments[1]);
+      if (options && FLAGGED_READS.has(member) && !ts.isObjectLiteralExpression(options) && !ts.isStringLiteralLike(options) && !ts.isFunctionLike(options) && options.kind !== ts.SyntaxKind.NullKeyword && !(ts.isIdentifier(options) && options.text === "undefined")) {
+        // An options value the scan cannot read, such as a variable, may carry a write flag.
+        violations.push({ member: `${member}{?}`, line: lineOf(node) });
+        return;
+      }
       if (options && ts.isObjectLiteralExpression(options)) {
         for (const prop of options.properties) {
           if (ts.isSpreadAssignment(prop)) {
@@ -279,6 +379,10 @@ export function scanSource(fileName: string, text: string): Violation[] {
     }
     violations.push({ member, line: lineOf(node) });
   };
+  const isProcess = (expr: ts.Expression): boolean => {
+    const e = unwrap(expr);
+    return (ts.isIdentifier(e) && e.text === "process") || (ts.isPropertyAccessExpression(e) && e.name.text === "process");
+  };
   const callOf = (node: ts.Node): ts.CallExpression | undefined =>
     node.parent && ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent : undefined;
 
@@ -287,22 +391,26 @@ export function scanSource(fileName: string, text: string): Violation[] {
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && FS_MODULES.has(node.moduleSpecifier.text)) {
       violations.push({ member: "[re-export]", line: lineOf(node) });
     }
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(unwrap(node.expression)) &&
-      (unwrap(node.expression) as ts.Identifier).text === "process" &&
-      (node.name.text === "binding" || node.name.text === "_linkedBinding")
-    ) {
-      violations.push({ member: "[process.binding]", line: lineOf(node) });
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isProcess(node.expression)) {
+      // process.binding / process["binding"]; a computed key on process may name it too.
+      const key = ts.isPropertyAccessExpression(node)
+        ? node.name.text
+        : ts.isStringLiteralLike(node.argumentExpression)
+          ? node.argumentExpression.text
+          : null;
+      if (key === null) violations.push({ member: "[process[computed]]", line: lineOf(node) });
+      else if (key === "binding" || key === "_linkedBinding") violations.push({ member: "[process.binding]", line: lineOf(node) });
+    }
+    if (ts.isCallExpression(node) && isModuleLoad(node) && !(node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))) {
+      // import(name) or require(name) with a name the scan cannot read may load fs.
+      violations.push({ member: "[dynamic-module]", line: lineOf(node) });
     }
     if (ts.isNewExpression(node)) {
       // Library file writers: winston's File transport and winston-daily-rotate-file.
       const ctor = unwrap(node.expression);
       const isWinstonFile =
-        ts.isPropertyAccessExpression(ctor) &&
-        ctor.name.text === "File" &&
-        ts.isPropertyAccessExpression(unwrap(ctor.expression)) &&
-        (unwrap(ctor.expression) as ts.PropertyAccessExpression).name.text === "transports";
+        (ts.isPropertyAccessExpression(ctor) && ctor.name.text === "File" && isTransportsExpr(ctor.expression)) ||
+        (ts.isIdentifier(ctor) && fileCtors.has(ctor.text));
       const isRotate = ts.isIdentifier(ctor) && /DailyRotateFile/.test(ctor.text);
       if (isWinstonFile) violations.push({ member: "transports.File", line: lineOf(node) });
       if (isRotate) violations.push({ member: "DailyRotateFile", line: lineOf(node) });
@@ -487,10 +595,33 @@ describe("the scanner catches every way to reach a write", () => {
     ['function g(m: unknown) { return m; } g(require("fs"));', ["[alias]"]],
     ['import winston from "winston"; new winston.transports.File({ filename: "x.log" });', ["transports.File"]],
     ['import DailyRotateFile from "winston-daily-rotate-file"; new DailyRotateFile({ filename: "x" });', ["DailyRotateFile"]],
+    // Write-gate review of v3.5.11: seven more shapes, each must be caught.
+    ['const m = "fs"; const f = await import(m); f.writeFileSync("a", "b");', ["[dynamic-module]"]],
+    ['import { createRequire as cr } from "node:module"; const r = cr(import.meta.url); r("fs").writeFileSync("a", "b");', ["writeFileSync"]],
+    ['import * as fs from "fs"; const o = { flag: "w" } as const; fs.readFileSync("victim", o);', ["readFileSync{?}"]],
+    ['import { transports } from "winston"; new transports.File({ filename: "logs/x.log" });', ["transports.File"]],
+    ['import winston from "winston"; const { File } = winston.transports; new File({ filename: "logs/x.log" });', ["transports.File"]],
+    ['const b = (process as any)["binding"]("fs"); b.writeString(1, "x");', ["[process.binding]"]],
+    ['import { createRequire } from "module"; const r = createRequire(import.meta.url); const n = "fs"; r(n).writeFileSync("a", "b");', ["[dynamic-module]"]],
+    // Neighbours of those shapes.
+    ['import { transports as t } from "winston"; const F = t.File; new F({ filename: "x" });', ["transports.File"]],
+    ['const w = require("winston"); const { transports: tr } = w; new tr.File({ filename: "x" });', ["transports.File"]],
+    ['const { createRequire: mk } = require("node:module"); mk(import.meta.url)("fs").rmSync("a");', ["rmSync"]],
+    ['import { createRequire } from "module"; const cr = createRequire; cr(import.meta.url)("fs").unlinkSync("a");', ["unlinkSync"]],
+    ['const k = "binding"; (process as any)[k]("fs");', ["[process[computed]]"]],
+    ['globalThis.process.binding("fs");', ["[process.binding]"]],
+    ['const n = "fs"; require(n).writeFileSync("a", "b");', ["[dynamic-module]"]],
+    ['import * as fs from "fs"; const opts = { flags: "w" }; fs.createReadStream("a", opts);', ["createReadStream{?}"]],
+    ['globalThis.process.mainModule!.require("fs").writeFileSync("a", "b");', ["writeFileSync"]],
+    ['(0, require)("fs").writeFileSync("a", "b");', ["writeFileSync"]],
+    ['module.require("fs").writeFileSync("a", "b");', ["writeFileSync"]],
     // Legitimate reads stay clean.
     ['import * as fs from "fs"; fs.readFileSync("a", "utf-8"); fs.readFileSync("a", { encoding: "utf-8", flag: "r" });', []],
     ['import * as fs from "fs"; const { constants } = fs; const p = fs.promises; await p.readFile("a");', []],
     ['import * as fs from "fs"; type T = typeof fs; let t: typeof fs.promises;', []],
+    ['import * as fs from "fs"; fs.readFile("a", (e, d) => {}); fs.readFileSync("a", undefined); const s = fs.statSync("a", opts);', []],
+    ['import winston from "winston"; new winston.transports.Console(); const f = new File(["x"], "a.txt");', []],
+    ['const env = process["env"]; const p = process.platform;', []],
   ] as const)("%s", (src, expected) => {
     expect(members(src)).toEqual(expected);
   });
