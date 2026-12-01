@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Project status no longer runs a command from the project's `.mcp.json`. Governance health comes from the governance server of the Forge plugin installed in Claude Code (`installed_plugins.json`), or from a server file the user names in `FORGE_GOVERNANCE_MCP`; without either, the dashboard shows the labeled estimate.
+
 ### Changed
 
 - Contributing: the CLA is retired (`CLA.md` and `.github/cla-signatures.json` removed). Commits are now signed off under the Developer Certificate of Origin (`git commit -s`), and a `DCO` check fails a pull request with an unsigned commit (bot authors exempt).

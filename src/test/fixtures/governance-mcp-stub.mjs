@@ -10,6 +10,8 @@
  *   no-score   — valid envelope, missing `score`
  *   garbage    — non-JSON output
  *   exit       — non-zero exit, no output
+ *   project-root — score read from `$FORGE_PROJECT_ROOT/gov-score`, so a test can see the
+ *                  project folder forge-ui passed
  */
 
 const mode = process.env.FORGE_GOV_STUB_MODE || "ok";
@@ -21,7 +23,13 @@ if (mode === "garbage") {
   process.exit(0);
 }
 
-const score = Number(process.env.FORGE_GOV_STUB_SCORE ?? 72);
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const score =
+  mode === "project-root"
+    ? Number(readFileSync(join(process.env.FORGE_PROJECT_ROOT ?? "", "gov-score"), "utf-8"))
+    : Number(process.env.FORGE_GOV_STUB_SCORE ?? 72);
 
 const payload =
   mode === "no-score"

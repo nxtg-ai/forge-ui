@@ -14,15 +14,20 @@
  * Tiers 1 and 2 are both canonical MCP surfaces and are never mixed: the score
  * shown is whichever tier answered, tagged via `source` so the UI can say which.
  *
- * Discovery, not hardcoding: forge-ui has no code dependency on forge-plugin
- * (MCP is the only integration layer), so the server is located by reading the
- * PROJECT's own `.mcp.json` — the same file Claude Code loads — and spawning
- * the declared command verbatim. A project with no governance server simply has
- * no tier 2, and health falls through to a labeled estimate.
+ * Discovery: forge-ui has no code dependency on forge-plugin (MCP is the only
+ * integration layer), so the server is located where the USER installed it:
+ * the Forge plugin in Claude Code's plugin registry, or a path the user names in
+ * FORGE_GOVERNANCE_MCP. It is never taken from the project. A project's
+ * `.mcp.json` can come from someone else's repository, and running a command it
+ * declares would run their code (GHSA-jmcp-cmq9-5h5m). Without an installed
+ * plugin there is no tier 2, and health falls through to a labeled estimate.
  *
  * Server-side only: spawns a subprocess, so it is imported lazily by callers.
  */
 
+import { readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import * as path from "node:path";
 import { reapChild } from "./orchestrator-health";
 
 /** How long the governance server gets to answer before we give up. */
@@ -56,113 +61,79 @@ const inflight = new Map<string, Promise<GovernanceMcpHealth | null>>();
 
 interface McpServerSpec {
   command: string;
-  args?: string[];
-  /**
-   * The server's declared environment.
-   *
-   * Part of the CONTRACT, not decoration: a spec routinely carries the only
-   * configuration that makes the server address the right project. Dropping it
-   * silently launches a DIFFERENT server than the one declared — it starts
-   * fine and answers with defaults, which is why the omission survived tests
-   * that happened to set the same variables in the parent process.
-   * NEXUS: Codex re-gate 13 [P1].
-   */
-  env?: Record<string, string>;
+  args: string[];
+  /** Layered over the inherited environment; carries FORGE_PROJECT_ROOT. */
+  env: Record<string, string>;
 }
 
+/** Plugin registry names under which the Forge plugin is installed. */
+const FORGE_PLUGIN_NAMES = new Set(["forge", "nxtg-forge"]);
+
+/** The governance server's entry file inside an installed Forge plugin. */
+const GOVERNANCE_ENTRY = ["servers", "governance-mcp", "index.mjs"];
+
 /**
- * Expand `${VAR}` and `${VAR:-default}` against the inherited environment.
- *
- * Returns null when a placeholder has no value and no default — a spec we
- * cannot faithfully execute must make the tier unavailable rather than run a
- * half-configured server.
+ * The governance server's entry file from Claude Code's plugin registry
+ * (`<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/installed_plugins.json`), or null.
+ * Accepts the registry with or without its `{ version, plugins }` wrapper.
  */
-function expandPlaceholders(
-  value: string,
-  env: NodeJS.ProcessEnv,
-): string | null {
-  let unresolved = false;
+async function installedPluginEntry(): Promise<string | null> {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude");
+  let registry: unknown;
+  try {
+    registry = JSON.parse(
+      await readFile(path.join(configDir, "plugins", "installed_plugins.json"), "utf-8"),
+    );
+  } catch {
+    return null; // no Claude Code plugin registry
+  }
+  const record = registry as { plugins?: unknown } | null;
+  const plugins = record && typeof record.plugins === "object" ? record.plugins : registry;
+  if (!plugins || typeof plugins !== "object") return null;
 
-  const out = value.replace(
-    /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
-    (_match, name: string, fallback?: string) => {
-      const resolved = env[name];
-      if (resolved !== undefined && resolved !== "") return resolved;
-      if (fallback !== undefined) return fallback;
-      unresolved = true;
-      return "";
-    },
-  );
+  for (const [key, installs] of Object.entries(plugins)) {
+    if (!FORGE_PLUGIN_NAMES.has(key.split("@")[0])) continue;
+    for (const install of Array.isArray(installs) ? installs : []) {
+      const installPath = (install as { installPath?: unknown } | null)?.installPath;
+      if (typeof installPath !== "string" || !path.isAbsolute(installPath)) continue;
+      const entry = path.join(installPath, ...GOVERNANCE_ENTRY);
+      if (await isFile(entry)) return entry;
+    }
+  }
+  return null;
+}
 
-  return unresolved ? null : out;
+async function isFile(file: string): Promise<boolean> {
+  try {
+    return (await stat(file)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Locate the governance server declared by the project's `.mcp.json`.
+ * Locate the governance server. Sources, in order:
+ * 1. FORGE_GOVERNANCE_MCP, an absolute path to the server's entry file that the
+ *    user sets (a relative or missing path makes the tier unavailable);
+ * 2. the Forge plugin Claude Code installed.
  *
- * Matched by KEY (a name containing "governance"), deliberately not by probing
- * every declared server for the tool: `.mcp.json` routinely declares unrelated
- * servers (playwright, etc.), and spawning those to ask what they expose would
- * be an unacceptable side effect for a health read.
+ * The server runs on this process's own Node binary, with the project folder
+ * passed as FORGE_PROJECT_ROOT (what the plugin's launcher sets). Nothing here
+ * reads the project: its `.mcp.json` never chooses a command.
  */
 async function findGovernanceServer(
   projectRoot: string,
 ): Promise<McpServerSpec | null> {
-  let readFile: typeof import("node:fs/promises").readFile;
-  let path: typeof import("node:path");
-  try {
-    ({ readFile } = await import("node:fs/promises"));
-    path = await import("node:path");
-  } catch {
-    return null; // non-Node runtime
+  const override = process.env.FORGE_GOVERNANCE_MCP;
+  let entry: string | null;
+  if (override) {
+    entry = path.isAbsolute(override) && (await isFile(override)) ? override : null;
+  } else {
+    entry = await installedPluginEntry();
   }
+  if (!entry) return null;
 
-  try {
-    const raw = await readFile(
-      path.join(projectRoot, ".mcp.json"),
-      "utf-8",
-    );
-    const servers = JSON.parse(raw)?.mcpServers;
-    if (!servers || typeof servers !== "object") return null;
-
-    for (const [name, spec] of Object.entries(servers)) {
-      if (!/governance/i.test(name)) continue;
-      const s = spec as McpServerSpec;
-      if (typeof s?.command !== "string" || !s.command) continue;
-
-      const rawArgs = Array.isArray(s.args) ? s.args : [];
-      const rawEnv =
-        s.env && typeof s.env === "object" ? s.env : ({} as Record<string, string>);
-
-      // Placeholders are expanded against the inherited environment rather
-      // than rejected outright, so a spec written the way Claude Code writes
-      // them is executed as declared. An UNRESOLVABLE placeholder still makes
-      // the tier unavailable — running a half-configured server would answer
-      // with defaults and look healthy.
-      const command = expandPlaceholders(s.command, process.env);
-      if (command === null) return null;
-
-      const args: string[] = [];
-      for (const arg of rawArgs) {
-        const expanded = expandPlaceholders(String(arg), process.env);
-        if (expanded === null) return null;
-        args.push(expanded);
-      }
-
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(rawEnv)) {
-        const expanded = expandPlaceholders(String(value), process.env);
-        if (expanded === null) return null;
-        env[key] = expanded;
-      }
-
-      return { command, args, env };
-    }
-  } catch {
-    // No .mcp.json, unreadable, or malformed — no governance tier.
-  }
-
-  return null;
+  return { command: process.execPath, args: [entry], env: { FORGE_PROJECT_ROOT: projectRoot } };
 }
 
 /** Extract the governance score from the tool's JSON-RPC response. */
@@ -213,11 +184,11 @@ async function callGovernanceTool(
     let child: ReturnType<typeof spawn>;
 
     try {
-      child = spawn(server.command, server.args ?? [], {
+      child = spawn(server.command, server.args, {
         cwd: projectRoot,
-        // The spec's env layers OVER the inherited environment: the server
-        // still needs PATH and friends, but its declared configuration wins.
-        env: { ...process.env, ...(server.env ?? {}) },
+        // FORGE_PROJECT_ROOT layers over the inherited environment, which the
+        // server still needs for PATH and friends.
+        env: { ...process.env, ...server.env },
         stdio: ["pipe", "pipe", "ignore"],
       });
     } catch {

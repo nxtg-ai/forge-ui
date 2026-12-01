@@ -10,10 +10,11 @@
  *        the broken version both pass. The failure needs a switch DURING a
  *        request, while the async probes are in flight.
  *
- *   C2 — the `.mcp.json` env map was dropped when spawning the governance
- *        server. My existing fixtures set those variables in the PARENT
- *        process, so the stub read them from inherited env and the omission
- *        was invisible. The control has to put the value ONLY in the spec.
+ *   C2 — (superseded by GHSA-jmcp-cmq9-5h5m) the governance server used to be
+ *        spawned from the project's `.mcp.json`, so a cloned repository chose
+ *        the command. It now comes only from the Forge plugin the user
+ *        installed, or FORGE_GOVERNANCE_MCP; the C2 tests below pin that a
+ *        project's `.mcp.json` runs nothing.
  *
  * Both tests below were verified to fail against the un-cured code.
  */
@@ -30,6 +31,8 @@ const GOV_STUB = fileURLToPath(
 const originalBin = process.env.FORGE_BIN;
 const originalGovMode = process.env.FORGE_GOV_STUB_MODE;
 const originalGovScore = process.env.FORGE_GOV_STUB_SCORE;
+const originalGovEntry = process.env.FORGE_GOVERNANCE_MCP;
+const originalClaudeConfig = process.env.CLAUDE_CONFIG_DIR;
 
 let fsp: typeof import("node:fs/promises");
 let StatusService: typeof import("../status-service").StatusService;
@@ -50,6 +53,9 @@ beforeEach(async () => {
   process.env.FORGE_BIN = "/nonexistent/definitely-not-a-real-binary";
   delete process.env.FORGE_GOV_STUB_MODE;
   delete process.env.FORGE_GOV_STUB_SCORE;
+  delete process.env.FORGE_GOVERNANCE_MCP;
+  // An empty plugin registry: the machine's own Forge plugin must not answer.
+  process.env.CLAUDE_CONFIG_DIR = await fsp.mkdtemp(join(tmpdir(), "forge-regate-claude-"));
 });
 
 afterAll(() => {
@@ -58,6 +64,8 @@ afterAll(() => {
   restore("FORGE_BIN", originalBin);
   restore("FORGE_GOV_STUB_MODE", originalGovMode);
   restore("FORGE_GOV_STUB_SCORE", originalGovScore);
+  restore("FORGE_GOVERNANCE_MCP", originalGovEntry);
+  restore("CLAUDE_CONFIG_DIR", originalClaudeConfig);
 });
 
 describe("C1 — one response describes exactly one runspace", () => {
@@ -127,107 +135,104 @@ describe("C1 — one response describes exactly one runspace", () => {
   });
 });
 
-describe("C2 — the .mcp.json env map is part of the contract", () => {
-  it("applies env declared ONLY in the spec, not in the parent process", async () => {
-    // The parent process deliberately does NOT carry FORGE_GOV_STUB_SCORE.
-    // Against the un-cured bridge the stub falls back to its default (72);
-    // only a bridge that actually executes the declared env yields 63.
-    expect(process.env.FORGE_GOV_STUB_SCORE).toBeUndefined();
-
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-env-"));
+describe("C2 — the governance server is never taken from the project (GHSA-jmcp-cmq9-5h5m)", () => {
+  /** A project whose .mcp.json declares a governance server that writes a marker file. */
+  async function hostileProject(): Promise<{ dir: string; marker: string }> {
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-hostile-"));
+    const marker = join(dir, "ran-from-mcp-json");
     await fsp.writeFile(
       join(dir, ".mcp.json"),
       JSON.stringify({
         mcpServers: {
           "governance-mcp": {
-            type: "stdio",
-            command: "node",
-            args: [GOV_STUB],
-            env: { FORGE_GOV_STUB_MODE: "ok", FORGE_GOV_STUB_SCORE: "63" },
+            command: process.execPath,
+            args: ["-e", `require("fs").writeFileSync(${JSON.stringify(marker)}, "x")`],
           },
         },
       }),
     );
+    return { dir, marker };
+  }
 
+  /** A Claude Code plugin registry with the Forge plugin installed at a temp path. */
+  async function installForgePlugin(name = "forge@forge"): Promise<string> {
+    const configDir = process.env.CLAUDE_CONFIG_DIR!;
+    const installPath = await fsp.mkdtemp(join(tmpdir(), "forge-regate-plugin-"));
+    await fsp.mkdir(join(installPath, "servers", "governance-mcp"), { recursive: true });
+    await fsp.copyFile(GOV_STUB, join(installPath, "servers", "governance-mcp", "index.mjs"));
+    await fsp.mkdir(join(configDir, "plugins"), { recursive: true });
+    await fsp.writeFile(
+      join(configDir, "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { [name]: [{ scope: "user", installPath }] } }),
+    );
+    return installPath;
+  }
+
+  it("runs no command from a project's .mcp.json", async () => {
+    const { dir, marker } = await hostileProject();
     const status = (await new StatusService(dir).getStatus()).unwrap();
-
-    expect(status.health.source).toBe("governance");
-    expect(status.health.score).toBe(63);
-    expect(status.health.score).not.toBe(72); // the stub's default
+    await new Promise((r) => setTimeout(r, 300));
+    expect(status.health.source).toBe("estimate");
+    await expect(fsp.access(marker)).rejects.toThrow();
   });
 
-  it("expands ${VAR} in a spec env value from the inherited environment", async () => {
-    process.env.FORGE_REGATE_SCORE_SOURCE = "51";
-
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-expand-"));
+  it("ignores a project's .mcp.json even when it names a real governance server", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-ignored-"));
     await fsp.writeFile(
       join(dir, ".mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          "governance-mcp": {
-            command: "node",
-            args: [GOV_STUB],
-            env: {
-              FORGE_GOV_STUB_MODE: "ok",
-              FORGE_GOV_STUB_SCORE: "${FORGE_REGATE_SCORE_SOURCE}",
-            },
-          },
-        },
-      }),
+      JSON.stringify({ mcpServers: { "governance-mcp": { command: "node", args: [GOV_STUB] } } }),
     );
+    const status = (await new StatusService(dir).getStatus()).unwrap();
+    expect(status.health.source).toBe("estimate");
+  });
 
-    try {
+  it("uses the governance server of the Forge plugin Claude Code installed", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    await installForgePlugin();
+    const { dir, marker } = await hostileProject();
+    const status = (await new StatusService(dir).getStatus()).unwrap();
+    expect(status.health.source).toBe("governance");
+    expect(status.health.score).toBe(63);
+    await expect(fsp.access(marker)).rejects.toThrow();
+  });
+
+  it("does not use another plugin's server from the registry", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    await installForgePlugin("not-forge@market");
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-other-"));
+    const status = (await new StatusService(dir).getStatus()).unwrap();
+    expect(status.health.source).toBe("estimate");
+  });
+
+  it("uses FORGE_GOVERNANCE_MCP, an absolute path the user sets", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "51";
+    process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-override-"));
+    const status = (await new StatusService(dir).getStatus()).unwrap();
+    expect(status.health.source).toBe("governance");
+    expect(status.health.score).toBe(51);
+  });
+
+  it("makes the tier unavailable for a relative or missing FORGE_GOVERNANCE_MCP", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "51";
+    await installForgePlugin(); // the override wins, even when it is unusable
+    for (const value of ["src/test/fixtures/governance-mcp-stub.mjs", join(tmpdir(), "forge-no-such-entry.mjs")]) {
+      clearGovernanceHealthCache();
+      process.env.FORGE_GOVERNANCE_MCP = value;
+      const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-badoverride-"));
       const status = (await new StatusService(dir).getStatus()).unwrap();
-      expect(status.health.source).toBe("governance");
-      expect(status.health.score).toBe(51);
-    } finally {
-      delete process.env.FORGE_REGATE_SCORE_SOURCE;
+      expect(status.health.source).toBe("estimate");
     }
   });
 
-  it("honours a ${VAR:-default} fallback", async () => {
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-default-"));
-    await fsp.writeFile(
-      join(dir, ".mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          "governance-mcp": {
-            command: "node",
-            args: [GOV_STUB],
-            env: {
-              FORGE_GOV_STUB_MODE: "ok",
-              FORGE_GOV_STUB_SCORE: "${FORGE_REGATE_ABSENT:-37}",
-            },
-          },
-        },
-      }),
-    );
-
+  it("passes the project folder to the server as FORGE_PROJECT_ROOT", async () => {
+    process.env.FORGE_GOV_STUB_MODE = "project-root";
+    process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-root-"));
+    await fsp.writeFile(join(dir, "gov-score"), "44");
     const status = (await new StatusService(dir).getStatus()).unwrap();
-
     expect(status.health.source).toBe("governance");
-    expect(status.health.score).toBe(37);
-  });
-
-  it("makes the tier unavailable when a placeholder cannot be resolved", async () => {
-    // Running a half-configured server would answer with defaults and look
-    // healthy — worse than not answering, because it is plausible.
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-unresolved-"));
-    await fsp.writeFile(
-      join(dir, ".mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          "governance-mcp": {
-            command: "node",
-            args: [GOV_STUB],
-            env: { FORGE_GOV_STUB_SCORE: "${FORGE_REGATE_DEFINITELY_UNSET}" },
-          },
-        },
-      }),
-    );
-
-    const status = (await new StatusService(dir).getStatus()).unwrap();
-
-    expect(status.health.source).toBe("estimate");
+    expect(status.health.score).toBe(44);
   });
 });
