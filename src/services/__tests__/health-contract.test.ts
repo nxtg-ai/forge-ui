@@ -91,8 +91,13 @@ async function makeFixture(opts: {
   }
 
   if (opts.governance) {
-    // The governance server the user configured, never one the project declares.
+    // The governance server the user configured, never one the project declares. The
+    // project's .mcp.json only names one, which is what turns the governance tier on.
     process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
+    await fsp.writeFile(
+      join(dir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { "governance-mcp": { command: "/nonexistent/never-run" } } }),
+    );
   }
 
   return dir;

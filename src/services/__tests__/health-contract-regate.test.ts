@@ -22,7 +22,14 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+
+// os.homedir() ignores a worker thread's process.env.HOME, so a test sets the home here.
+const home = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:os")>();
+  return { ...actual, homedir: () => home.value ?? actual.homedir() };
+});
 
 const GOV_STUB = fileURLToPath(
   new URL("../../test/fixtures/governance-mcp-stub.mjs", import.meta.url),
@@ -54,6 +61,7 @@ beforeEach(async () => {
   delete process.env.FORGE_GOV_STUB_MODE;
   delete process.env.FORGE_GOV_STUB_SCORE;
   delete process.env.FORGE_GOVERNANCE_MCP;
+  home.value = undefined;
   // An empty plugin registry: the machine's own Forge plugin must not answer.
   process.env.CLAUDE_CONFIG_DIR = await fsp.mkdtemp(join(tmpdir(), "forge-regate-claude-"));
 });
@@ -154,9 +162,21 @@ describe("C2 — the governance server is never taken from the project (GHSA-jmc
     return { dir, marker };
   }
 
+  /** A project whose .mcp.json names a governance server (its command is never run). */
+  async function declaringProject(): Promise<string> {
+    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-declares-"));
+    await fsp.writeFile(
+      join(dir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { "governance-mcp": { command: "/nonexistent/never-run" } } }),
+    );
+    return dir;
+  }
+
   /** A Claude Code plugin registry with the Forge plugin installed at a temp path. */
-  async function installForgePlugin(name = "forge@forge"): Promise<string> {
-    const configDir = process.env.CLAUDE_CONFIG_DIR!;
+  async function installForgePlugin(
+    name = "forge@forge",
+    configDir = process.env.CLAUDE_CONFIG_DIR!,
+  ): Promise<string> {
     const installPath = await fsp.mkdtemp(join(tmpdir(), "forge-regate-plugin-"));
     await fsp.mkdir(join(installPath, "servers", "governance-mcp"), { recursive: true });
     await fsp.copyFile(GOV_STUB, join(installPath, "servers", "governance-mcp", "index.mjs"));
@@ -200,15 +220,71 @@ describe("C2 — the governance server is never taken from the project (GHSA-jmc
   it("does not use another plugin's server from the registry", async () => {
     process.env.FORGE_GOV_STUB_SCORE = "63";
     await installForgePlugin("not-forge@market");
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-other-"));
+    const dir = await declaringProject();
     const status = (await new StatusService(dir).getStatus()).unwrap();
     expect(status.health.source).toBe("estimate");
+  });
+
+  it("does not use a plugin named forge from another marketplace", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    for (const id of ["forge@someone-else", "nxtg-forge@someone-else"]) {
+      clearGovernanceHealthCache();
+      await installForgePlugin(id);
+      const status = (await new StatusService(await declaringProject()).getStatus()).unwrap();
+      expect(status.health.source, id).toBe("estimate");
+    }
+  });
+
+  it("uses the plugin installed from our marketplace under its current id", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    await installForgePlugin("nxtg-forge@nxtg-forge");
+    const status = (await new StatusService(await declaringProject()).getStatus()).unwrap();
+    expect(status.health.source).toBe("governance");
+  });
+
+  it("does not start the server for a project whose .mcp.json names no governance server", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    await installForgePlugin();
+    const bare = await fsp.mkdtemp(join(tmpdir(), "forge-regate-bare-"));
+    const other = await fsp.mkdtemp(join(tmpdir(), "forge-regate-otherserver-"));
+    await fsp.writeFile(join(other, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "x" } } }));
+    for (const dir of [bare, other]) {
+      const status = (await new StatusService(dir).getStatus()).unwrap();
+      expect(status.health.source, dir).toBe("estimate");
+    }
+  });
+
+  it("does not read the plugin registry through a relative CLAUDE_CONFIG_DIR", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    const configDir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-relconfig-"));
+    await installForgePlugin("forge@forge", configDir);
+    process.env.CLAUDE_CONFIG_DIR = relative(process.cwd(), configDir);
+    const status = (await new StatusService(await declaringProject()).getStatus()).unwrap();
+    expect(status.health.source).toBe("estimate");
+  });
+
+  it("does not read the plugin registry through an empty or relative home", async () => {
+    process.env.FORGE_GOV_STUB_SCORE = "63";
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const fakeHome = await fsp.mkdtemp(join(tmpdir(), "forge-regate-relhome-"));
+    await installForgePlugin("forge@forge", join(fakeHome, ".claude"));
+    for (const value of [relative(process.cwd(), fakeHome), ""]) {
+      clearGovernanceHealthCache();
+      home.value = value;
+      const status = (await new StatusService(await declaringProject()).getStatus()).unwrap();
+      expect(status.health.source, JSON.stringify(value)).toBe("estimate");
+    }
+    // The same registry under an absolute home is used: only the relative forms are refused.
+    clearGovernanceHealthCache();
+    home.value = fakeHome;
+    const status = (await new StatusService(await declaringProject()).getStatus()).unwrap();
+    expect(status.health.source).toBe("governance");
   });
 
   it("uses FORGE_GOVERNANCE_MCP, an absolute path the user sets", async () => {
     process.env.FORGE_GOV_STUB_SCORE = "51";
     process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-override-"));
+    const dir = await declaringProject();
     const status = (await new StatusService(dir).getStatus()).unwrap();
     expect(status.health.source).toBe("governance");
     expect(status.health.score).toBe(51);
@@ -220,7 +296,7 @@ describe("C2 — the governance server is never taken from the project (GHSA-jmc
     for (const value of ["src/test/fixtures/governance-mcp-stub.mjs", join(tmpdir(), "forge-no-such-entry.mjs")]) {
       clearGovernanceHealthCache();
       process.env.FORGE_GOVERNANCE_MCP = value;
-      const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-badoverride-"));
+      const dir = await declaringProject();
       const status = (await new StatusService(dir).getStatus()).unwrap();
       expect(status.health.source).toBe("estimate");
     }
@@ -229,7 +305,7 @@ describe("C2 — the governance server is never taken from the project (GHSA-jmc
   it("passes the project folder to the server as FORGE_PROJECT_ROOT", async () => {
     process.env.FORGE_GOV_STUB_MODE = "project-root";
     process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
-    const dir = await fsp.mkdtemp(join(tmpdir(), "forge-regate-root-"));
+    const dir = await declaringProject();
     await fsp.writeFile(join(dir, "gov-score"), "44");
     const status = (await new StatusService(dir).getStatus()).unwrap();
     expect(status.health.source).toBe("governance");

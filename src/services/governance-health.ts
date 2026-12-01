@@ -22,12 +22,17 @@
  * declares would run their code (GHSA-jmcp-cmq9-5h5m). Without an installed
  * plugin there is no tier 2, and health falls through to a labeled estimate.
  *
+ * Tier 2 still runs only for a project whose `.mcp.json` names a governance
+ * server, as before: only the NAME is read, never its command. The server runs
+ * the project's git and npm audit, so it is not started for every folder opened.
+ *
  * Server-side only: spawns a subprocess, so it is imported lazily by callers.
  */
 
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import * as path from "node:path";
+import { readInside } from "./contained-fs";
 import { reapChild } from "./orchestrator-health";
 
 /** How long the governance server gets to answer before we give up. */
@@ -66,8 +71,15 @@ interface McpServerSpec {
   env: Record<string, string>;
 }
 
-/** Plugin registry names under which the Forge plugin is installed. */
-const FORGE_PLUGIN_NAMES = new Set(["forge", "nxtg-forge"]);
+/**
+ * Plugin registry ids (`<plugin>@<marketplace>`) of the Forge plugin from our
+ * marketplace, under its current and its earlier name. A plugin of the same name
+ * from any other marketplace is not ours and is never run.
+ */
+const FORGE_PLUGIN_IDS = new Set(["nxtg-forge@nxtg-forge", "forge@forge"]);
+
+/** Largest project `.mcp.json` read to look for a governance server's name. */
+const MCP_JSON_MAX_BYTES = 256 * 1024;
 
 /** The governance server's entry file inside an installed Forge plugin. */
 const GOVERNANCE_ENTRY = ["servers", "governance-mcp", "index.mjs"];
@@ -78,7 +90,8 @@ const GOVERNANCE_ENTRY = ["servers", "governance-mcp", "index.mjs"];
  * Accepts the registry with or without its `{ version, plugins }` wrapper.
  */
 async function installedPluginEntry(): Promise<string | null> {
-  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude");
+  const configDir = claudeConfigDir();
+  if (!configDir) return null;
   let registry: unknown;
   try {
     registry = JSON.parse(
@@ -92,7 +105,7 @@ async function installedPluginEntry(): Promise<string | null> {
   if (!plugins || typeof plugins !== "object") return null;
 
   for (const [key, installs] of Object.entries(plugins)) {
-    if (!FORGE_PLUGIN_NAMES.has(key.split("@")[0])) continue;
+    if (!FORGE_PLUGIN_IDS.has(key)) continue;
     for (const install of Array.isArray(installs) ? installs : []) {
       const installPath = (install as { installPath?: unknown } | null)?.installPath;
       if (typeof installPath !== "string" || !path.isAbsolute(installPath)) continue;
@@ -101,6 +114,41 @@ async function installedPluginEntry(): Promise<string | null> {
     }
   }
   return null;
+}
+
+/**
+ * Claude Code's config folder: CLAUDE_CONFIG_DIR when set, else ~/.claude. Null
+ * when the one that applies is not an absolute path (a relative CLAUDE_CONFIG_DIR,
+ * or an empty or relative home), which would resolve inside the working folder.
+ */
+function claudeConfigDir(): string | null {
+  const configured = process.env.CLAUDE_CONFIG_DIR;
+  if (configured) return path.isAbsolute(configured) ? configured : null;
+  const home = homedir();
+  return home && path.isAbsolute(home) ? path.join(home, ".claude") : null;
+}
+
+/**
+ * Whether the project's `.mcp.json` names a governance server. Reads the server
+ * names only; a declared command is never used. A missing, unreadable, oversized
+ * or non-regular `.mcp.json` names none.
+ */
+async function projectDeclaresGovernance(projectRoot: string): Promise<boolean> {
+  let raw: string | null;
+  try {
+    raw = await readInside(projectRoot, ".mcp.json", { maxBytes: MCP_JSON_MAX_BYTES });
+  } catch {
+    return false; // a symlink, a folder or an oversized file: no tier 2
+  }
+  if (raw === null) return false;
+  let servers: unknown;
+  try {
+    servers = (JSON.parse(raw) as { mcpServers?: unknown } | null)?.mcpServers;
+  } catch {
+    return false;
+  }
+  if (!servers || typeof servers !== "object") return false;
+  return Object.keys(servers).some((name) => /governance/i.test(name));
 }
 
 async function isFile(file: string): Promise<boolean> {
@@ -112,18 +160,20 @@ async function isFile(file: string): Promise<boolean> {
 }
 
 /**
- * Locate the governance server. Sources, in order:
+ * Locate the governance server, for a project whose `.mcp.json` names one.
+ * Sources, in order:
  * 1. FORGE_GOVERNANCE_MCP, an absolute path to the server's entry file that the
  *    user sets (a relative or missing path makes the tier unavailable);
  * 2. the Forge plugin Claude Code installed.
  *
  * The server runs on this process's own Node binary, with the project folder
- * passed as FORGE_PROJECT_ROOT (what the plugin's launcher sets). Nothing here
- * reads the project: its `.mcp.json` never chooses a command.
+ * passed as FORGE_PROJECT_ROOT (what the plugin's launcher sets). The project's
+ * `.mcp.json` decides only whether tier 2 runs, never which command.
  */
 async function findGovernanceServer(
   projectRoot: string,
 ): Promise<McpServerSpec | null> {
+  if (!(await projectDeclaresGovernance(projectRoot))) return null;
   const override = process.env.FORGE_GOVERNANCE_MCP;
   let entry: string | null;
   if (override) {
