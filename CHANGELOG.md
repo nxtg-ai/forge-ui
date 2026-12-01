@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- In production mode the server writes its log files to `~/.forge/logs` (or an absolute `FORGE_LOG_DIR`) instead of a `logs/` folder in the working folder, so a project's own `logs/` entries are never written.
+- In production mode the server writes its log files to `~/.forge/logs` (or an absolute `FORGE_LOG_DIR`) instead of a `logs/` folder in the working folder, so a project's own `logs/` entries are never written. Without an absolute home folder the log goes to the console only, and new log files are created readable by their owner only (0600).
 - The test that fails the build on a direct file write outside `src/services/contained-fs.ts` now also covers `createRequire`, re-exports, `process.binding`, casts, read calls with a write flag, fs objects passed around as values, and winston file transports.
 - Project status no longer runs a command from the project's `.mcp.json`. Governance health comes from the governance server of the Forge plugin installed in Claude Code (`installed_plugins.json`), or from an absolute server file path the user names in `FORGE_GOVERNANCE_MCP`; without either, the dashboard shows the labeled estimate. Only the Forge plugin from its own marketplace is used, a relative `CLAUDE_CONFIG_DIR` or home folder is ignored, and the server still starts only for a project whose `.mcp.json` names a governance server (the name is read, never the command).
 

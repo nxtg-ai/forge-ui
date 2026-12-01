@@ -10,12 +10,25 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as os from "node:os";
 import * as path from "node:path";
 
+// os.homedir() ignores a worker thread's process.env.HOME, so a test sets the home here. The
+// logger imports "os"; both specifiers get the same stand-in.
+const { home, withHome } = vi.hoisted(() => {
+  const home = { value: undefined as string | undefined };
+  const withHome = async (importOriginal: () => Promise<typeof import("node:os")>) => {
+    const actual = await importOriginal();
+    return { ...actual, homedir: () => home.value ?? actual.homedir() };
+  };
+  return { home, withHome };
+});
+vi.mock("os", withHome);
+vi.mock("node:os", withHome);
+
 vi.unmock("fs");
 vi.unmock("node:fs");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 const SENTINEL = "# keep-intact\n";
-const saved = { NODE_ENV: process.env.NODE_ENV, FORGE_LOG_DIR: process.env.FORGE_LOG_DIR, HOME: process.env.HOME };
+const saved = { NODE_ENV: process.env.NODE_ENV, FORGE_LOG_DIR: process.env.FORGE_LOG_DIR };
 
 let projectDir: string;
 let outsideDir: string;
@@ -31,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  home.value = undefined;
   for (const [k, v] of Object.entries(saved)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
@@ -73,12 +87,30 @@ describe("production log files stay out of the project (GHSA-mf79-4w78-hr8j)", (
   });
 
   it("defaults to ~/.forge/logs and ignores a relative FORGE_LOG_DIR", async () => {
-    process.env.HOME = logDir;
+    home.value = logDir;
     const { logDirectory } = await import("../../utils/logger");
     delete process.env.FORGE_LOG_DIR;
-    expect(logDirectory()).toBe(path.join(os.homedir(), ".forge", "logs"));
+    expect(logDirectory()).toBe(path.join(logDir, ".forge", "logs"));
     process.env.FORGE_LOG_DIR = "logs";
-    expect(logDirectory()).toBe(path.join(os.homedir(), ".forge", "logs"));
-    expect(logDirectory().startsWith(projectDir)).toBe(false);
+    expect(logDirectory()).toBe(path.join(logDir, ".forge", "logs"));
+  });
+
+  it("creates the log files readable by their owner only", async () => {
+    process.env.FORGE_LOG_DIR = logDir;
+    await logInProduction("private");
+    for (const name of ["combined.log", "error.log"]) {
+      expect(fs.statSync(path.join(logDir, name)).mode & 0o777, name).toBe(0o600);
+    }
+  });
+
+  it("writes no log file when the home folder is relative or empty", async () => {
+    delete process.env.FORGE_LOG_DIR;
+    home.value = path.relative(process.cwd(), outsideDir);
+    await logInProduction("relative-home");
+    expect(fs.readdirSync(outsideDir)).toEqual(["target"]);
+    const { logDirectory } = await import("../../utils/logger");
+    expect(logDirectory()).toBeNull();
+    home.value = "";
+    expect(logDirectory()).toBeNull();
   });
 });
