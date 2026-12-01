@@ -9,8 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.11] - 2026-11-30
+
+forge-ui is a **Public preview**. This release stops project status from running a command named in a project's `.mcp.json`, moves the production log files out of the project folder, and widens the test that fails the build on a direct file write. **Upgrade from v3.5.10.**
+
+### Security
+
+- In production mode the server writes its log files to `~/.forge/logs` (or an absolute `FORGE_LOG_DIR`) instead of a `logs/` folder in the working folder, so a project's own `logs/` entries are never written. Without an absolute home folder the log goes to the console only, and new log files are created readable by their owner only (0600) (GHSA-mf79-4w78-hr8j).
+- The test that fails the build on a direct file write outside `src/services/contained-fs.ts` now also covers `createRequire`, re-exports, `process.binding`, casts, read calls with a write flag, fs objects passed around as values, and winston file transports.
+- Project status no longer runs a command from the project's `.mcp.json`. Governance health comes from the governance server of the Forge plugin installed in Claude Code (`installed_plugins.json`), or from an absolute server file path the user names in `FORGE_GOVERNANCE_MCP`; without either, the dashboard shows the labeled estimate. Only the Forge plugin from its own marketplace is used, a relative `CLAUDE_CONFIG_DIR` or home folder is ignored, and the server still starts only for a project whose `.mcp.json` names a governance server (the name is read, never the command) (GHSA-jmcp-cmq9-5h5m).
+
 ### Changed
 
+- Dependencies: `cross-spawn` 7.0.6 → 7.1.2 (GHSA-ghv9-86vm-4v8m). forge-ui does not run Windows `.bat` or `.cmd` files with arguments from a user or a project.
 - Contributing: the CLA is retired (`CLA.md` and `.github/cla-signatures.json` removed). Commits are now signed off under the Developer Certificate of Origin (`git commit -s`), and a `DCO` check fails a pull request with an unsigned commit (bot authors exempt).
 - CONTRIBUTING.md adds an AI-assisted contributions policy and a "Your first PR" path; the PR template asks for DCO sign-off, AI tools used and tests run; the issue chooser links Discussions.
 
