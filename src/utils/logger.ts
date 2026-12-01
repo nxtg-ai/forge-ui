@@ -4,6 +4,7 @@
  */
 
 import winston from "winston";
+import * as os from "os";
 import * as path from "path";
 
 // Log levels
@@ -20,6 +21,16 @@ interface LogContext {
   module: string;
   timestamp: Date;
   [key: string]: unknown;
+}
+
+/**
+ * Where production log files go: FORGE_LOG_DIR when it is an absolute path, otherwise
+ * ~/.forge/logs. Never derived from the working folder.
+ */
+export function logDirectory(): string {
+  const configured = process.env.FORGE_LOG_DIR;
+  if (configured && path.isAbsolute(configured)) return configured;
+  return path.join(os.homedir(), ".forge", "logs");
 }
 
 export class Logger {
@@ -47,17 +58,20 @@ export class Logger {
       ],
     });
 
-    // Add file transport in production
+    // Add file transports in production. The files live in the user's own log folder, never in
+    // the working folder: that is the project, which may be someone else's repository, and a
+    // logs/ entry there could point anywhere (GHSA-mf79-4w78-hr8j).
     if (process.env.NODE_ENV === "production") {
+      const dir = logDirectory();
       Logger.defaultLogger.add(
         new winston.transports.File({
-          filename: path.join(process.cwd(), "logs", "error.log"),
+          filename: path.join(dir, "error.log"),
           level: "error",
         }),
       );
       Logger.defaultLogger.add(
         new winston.transports.File({
-          filename: path.join(process.cwd(), "logs", "combined.log"),
+          filename: path.join(dir, "combined.log"),
         }),
       );
     }

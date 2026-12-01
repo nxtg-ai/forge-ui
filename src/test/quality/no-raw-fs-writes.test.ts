@@ -10,7 +10,14 @@
  * How the scan works:
  * - Each file is parsed with the TypeScript compiler, not matched with a regex. It follows every way
  *   a module can be bound: default, namespace and named imports (with aliases), `promises`,
- *   require(), import(), destructuring, `x.promises`, and `fs["name"]`.
+ *   require(), createRequire(...)(), import(), destructuring, `x.promises`, `fs["name"]`, and casts
+ *   such as `(fs as any)`, `<any>fs` and `fs!`.
+ * - An fs module object may only be used to reach a member or to declare a tracked alias. Passing
+ *   it anywhere else (an argument, a spread, an assignment, a class field, a return, an export)
+ *   counts as a write, since the scan cannot follow it. Re-exporting an fs module and
+ *   `process.binding` count too.
+ * - A read member opened with a write flag (`readFileSync(p, { flag: "w" })`) counts as a write.
+ * - Library file writers count too: winston's `transports.File` and `DailyRotateFile`.
  * - Deny by default: a member not on READ_MEMBERS is a write. That covers writeFile, mkdir, rename,
  *   copyFile, cp, appendFile, createWriteStream, symlink, link, truncate, rm, unlink, rmdir, chmod,
  *   utimes, their Sync forms, the fs-extra helpers, and anything Node adds later.
@@ -27,8 +34,8 @@
  * - Writes made by child processes. git, npm, the claude CLI and agent workers run with a working
  *   folder inside the project and write what those tools write. This gate covers forge-ui's own
  *   file calls; it does not and cannot sandbox another program.
- * - An fs module object passed into a function as a parameter, or reached through a library that
- *   wraps fs. Neither exists in src/ today.
+ * - Libraries other than winston that write files internally. None is used in src/ today; add
+ *   its constructor here when one is.
  *
  * NEXUS: DIRECTIVE-NXTG-20261130-03 round 4 (forge-pm seat 3, NEXUS 20278f7), PRM-NXTG-20261130-13.
  */
@@ -91,35 +98,89 @@ export interface Violation {
   line: number;
 }
 
-function moduleOf(expr: ts.Expression | undefined): string | null {
-  if (!expr) return null;
-  let e: ts.Expression = expr;
-  while (ts.isAwaitExpression(e) || ts.isParenthesizedExpression(e)) e = e.expression;
-  if (ts.isCallExpression(e) && e.arguments.length === 1 && ts.isStringLiteralLike(e.arguments[0])) {
-    const isRequire = ts.isIdentifier(e.expression) && e.expression.text === "require";
-    const isImport = e.expression.kind === ts.SyntaxKind.ImportKeyword;
-    if ((isRequire || isImport) && FS_MODULES.has(e.arguments[0].text)) return e.arguments[0].text;
+/** Strip wrappers that do not change the value: await, parentheses, `as`, `<T>`, `!`, `satisfies`. */
+function unwrap(expr: ts.Expression): ts.Expression {
+  let e = expr;
+  while (
+    ts.isAwaitExpression(e) ||
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isTypeAssertionExpression(e) ||
+    ts.isNonNullExpression(e) ||
+    ts.isSatisfiesExpression(e)
+  ) {
+    e = e.expression;
   }
-  return null;
+  return e;
 }
+
+/** The outermost wrapper around node (see unwrap), so its parent is the real context. */
+function outermost(node: ts.Expression): ts.Expression {
+  let n: ts.Expression = node;
+  while (
+    n.parent &&
+    (ts.isAwaitExpression(n.parent) ||
+      ts.isParenthesizedExpression(n.parent) ||
+      ts.isAsExpression(n.parent) ||
+      ts.isTypeAssertionExpression(n.parent) ||
+      ts.isNonNullExpression(n.parent) ||
+      ts.isSatisfiesExpression(n.parent))
+  ) {
+    n = n.parent;
+  }
+  return n;
+}
+
+const isCreateRequire = (callee: ts.Expression): boolean => {
+  const c = unwrap(callee);
+  return (ts.isIdentifier(c) && c.text === "createRequire") || (ts.isPropertyAccessExpression(c) && c.name.text === "createRequire");
+};
 
 /** Scan one source text. Exported shape is what the evasion fixtures below exercise. */
 export function scanSource(fileName: string, text: string): Violation[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, fileName.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const namespaces = new Set<string>();
   const named = new Map<string, string>(); // local name -> fs member
+  const requires = new Set<string>(["require"]); // require and createRequire(...) results
   const bindingNodes = new Set<ts.Node>();
   const violations: Violation[] = [];
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
+  /** require("fs"), createRequire(x)("fs"), a createRequire result called with "fs", or import("fs"). */
+  const moduleOf = (expr: ts.Expression | undefined): string | null => {
+    if (!expr) return null;
+    const e = unwrap(expr);
+    if (ts.isCallExpression(e) && e.arguments.length === 1 && ts.isStringLiteralLike(e.arguments[0])) {
+      const callee = unwrap(e.expression);
+      const isRequire =
+        (ts.isIdentifier(callee) && requires.has(callee.text)) || (ts.isCallExpression(callee) && isCreateRequire(callee.expression));
+      const isImport = e.expression.kind === ts.SyntaxKind.ImportKeyword;
+      if ((isRequire || isImport) && FS_MODULES.has(e.arguments[0].text)) return e.arguments[0].text;
+    }
+    return null;
+  };
+
   const isNamespaceExpr = (e: ts.Expression): boolean => {
-    let x: ts.Expression = e;
-    while (ts.isAwaitExpression(x) || ts.isParenthesizedExpression(x)) x = x.expression;
+    const x = unwrap(e);
     if (moduleOf(x)) return true;
     if (ts.isIdentifier(x)) return namespaces.has(x.text);
-    if (ts.isPropertyAccessExpression(x) && x.name.text === "promises") return isNamespaceExpr(x.expression);
-    if (ts.isPropertyAccessExpression(x) && x.name.text === "default") return isNamespaceExpr(x.expression);
+    if (ts.isPropertyAccessExpression(x) && (x.name.text === "promises" || x.name.text === "default")) return isNamespaceExpr(x.expression);
     return false;
+  };
+
+  /**
+   * An fs module object may be used only to reach a member (fs.x, fs["x"]) or to declare a tracked
+   * alias (const p = fs). Anywhere else (a call argument, a spread, an assignment, a class field,
+   * a return, an export) it escapes the scan, so it counts as a write.
+   */
+  const escapes = (node: ts.Expression): boolean => {
+    const top = outermost(node);
+    const parent = top.parent;
+    if (!parent) return false;
+    if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === top) return false;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === top) return false;
+    if (ts.isTypeQueryNode(parent) || ts.isQualifiedName(parent)) return false;
+    return true;
   };
 
   const bindName = (name: ts.BindingName, member: string | null) => {
@@ -169,6 +230,10 @@ export function scanSource(fileName: string, text: string): Violation[] {
         namespaces.add(node.name.text);
       }
     }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
+      const init = unwrap(node.initializer);
+      if (ts.isCallExpression(init) && isCreateRequire(init.expression)) requires.add(node.name.text);
+    }
     if (ts.isVariableDeclaration(node) && node.initializer && isNamespaceExpr(node.initializer)) {
       bindName(node.name, null);
     }
@@ -189,10 +254,28 @@ export function scanSource(fileName: string, text: string): Violation[] {
 
   const check = (member: string, node: ts.Node, call?: ts.CallExpression) => {
     if (member === "promises" || member === "default") return;
-    if (READ_MEMBERS.has(member)) return;
     if (OPEN_MEMBERS.has(member) && call) {
       const flags = call.arguments[1];
       if (!flags || (ts.isStringLiteralLike(flags) && READ_FLAGS.has(flags.text))) return;
+    }
+    if (READ_MEMBERS.has(member)) {
+      // A read member opened with a write flag ({ flag: "w" }) writes. A spread may hide one.
+      const options = call?.arguments[1];
+      if (options && ts.isObjectLiteralExpression(options)) {
+        for (const prop of options.properties) {
+          if (ts.isSpreadAssignment(prop)) {
+            violations.push({ member: `${member}{...}`, line: lineOf(node) });
+            return;
+          }
+          const key = prop.name && (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) ? prop.name.text : null;
+          if (key !== "flag" && key !== "flags") continue;
+          const value = ts.isPropertyAssignment(prop) ? prop.initializer : undefined;
+          if (!value || !ts.isStringLiteralLike(value) || !READ_FLAGS.has(value.text)) {
+            violations.push({ member: `${member}{flag}`, line: lineOf(node) });
+          }
+        }
+      }
+      return;
     }
     violations.push({ member, line: lineOf(node) });
   };
@@ -201,6 +284,49 @@ export function scanSource(fileName: string, text: string): Violation[] {
 
   // Pass 2: uses.
   const visit = (node: ts.Node) => {
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && FS_MODULES.has(node.moduleSpecifier.text)) {
+      violations.push({ member: "[re-export]", line: lineOf(node) });
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(unwrap(node.expression)) &&
+      (unwrap(node.expression) as ts.Identifier).text === "process" &&
+      (node.name.text === "binding" || node.name.text === "_linkedBinding")
+    ) {
+      violations.push({ member: "[process.binding]", line: lineOf(node) });
+    }
+    if (ts.isNewExpression(node)) {
+      // Library file writers: winston's File transport and winston-daily-rotate-file.
+      const ctor = unwrap(node.expression);
+      const isWinstonFile =
+        ts.isPropertyAccessExpression(ctor) &&
+        ctor.name.text === "File" &&
+        ts.isPropertyAccessExpression(unwrap(ctor.expression)) &&
+        (unwrap(ctor.expression) as ts.PropertyAccessExpression).name.text === "transports";
+      const isRotate = ts.isIdentifier(ctor) && /DailyRotateFile/.test(ctor.text);
+      if (isWinstonFile) violations.push({ member: "transports.File", line: lineOf(node) });
+      if (isRotate) violations.push({ member: "DailyRotateFile", line: lineOf(node) });
+    }
+    // An fs module object that escapes into a value position.
+    if (ts.isIdentifier(node) && namespaces.has(node.text) && !bindingNodes.has(node)) {
+      const parent = node.parent;
+      const isName =
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node) ||
+        ((ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertySignature(parent) || ts.isMethodSignature(parent)) &&
+          parent.name === node) ||
+        ts.isImportSpecifier(parent) ||
+        ts.isImportClause(parent) ||
+        ts.isNamespaceImport(parent) ||
+        ts.isBindingElement(parent);
+      if (!isName && escapes(node)) violations.push({ member: "[alias]", line: lineOf(node) });
+    }
+    if (ts.isPropertyAccessExpression(node) && (node.name.text === "promises" || node.name.text === "default") && isNamespaceExpr(node) && escapes(node)) {
+      violations.push({ member: "[alias]", line: lineOf(node) });
+    }
+    if (ts.isCallExpression(node) && moduleOf(node) && escapes(node)) {
+      violations.push({ member: "[alias]", line: lineOf(node) });
+    }
     if (ts.isPropertyAccessExpression(node) && isNamespaceExpr(node.expression)) {
       check(node.name.text, node, callOf(node));
     } else if (ts.isElementAccessExpression(node) && isNamespaceExpr(node.expression)) {
@@ -262,6 +388,10 @@ const ALLOWLIST: Record<string, { members: Record<string, number>; reason: strin
   "src/core/runspace-manager.ts": {
     members: { mkdir: 3, writeFile: 1 },
     reason: "~/.forge, ~/.forge/cache, ~/.forge/logs and ~/.forge/projects.json in the user's home folder; project files use contained-fs",
+  },
+  "src/utils/logger.ts": {
+    members: { "transports.File": 2 },
+    reason: "production log files in FORGE_LOG_DIR or ~/.forge/logs, never the working folder (logDirectory())",
   },
   "src/orchestration/mcp-suggestion-engine.ts": {
     members: { mkdtemp: 1, rm: 1 },
@@ -333,6 +463,34 @@ describe("the scanner catches every way to reach a write", () => {
     ['import * as fs from "fs/promises"; await fs.readFile("a"); await fs.stat("a"); await fs.readdir("b");', []],
     ['import type { Stats } from "fs"; let s: Stats;', []],
     ['const adapter = { writeFile: async () => {} }; await adapter.writeFile();', []],
+    // Seat-4 gaps (GHSA-mf79-4w78-hr8j): each must be caught.
+    ['import { createRequire } from "module"; const req = createRequire(import.meta.url); req("fs").writeFileSync("a", "b");', ["writeFileSync"]],
+    ['import { createRequire } from "node:module"; createRequire(import.meta.url)("fs").mkdirSync("a");', ["mkdirSync"]],
+    ['import { createRequire } from "module"; const r = createRequire(import.meta.url); const fs = r("node:fs"); fs.renameSync("a", "b");', ["renameSync"]],
+    ['export * from "fs";', ["[re-export]"]],
+    ['export { writeFile } from "fs/promises";', ["[re-export]"]],
+    ['const b = process.binding("fs"); b.writeString(1, "x");', ["[process.binding]"]],
+    ['import * as fs from "fs"; (fs as any).writeFileSync("a", "b");', ["writeFileSync"]],
+    ['import * as fs from "fs"; (<any>fs).appendFileSync("a", "b");', ["appendFileSync"]],
+    ['import * as fs from "fs"; fs!.truncateSync("a");', ["truncateSync"]],
+    ['import * as fs from "fs"; fs.readFileSync("a", { flag: "w" });', ["readFileSync{flag}"]],
+    ['import * as fs from "fs/promises"; await fs.readFile("a", { encoding: "utf-8", flag: "a+" });', ["readFile{flag}"]],
+    ['import * as fs from "fs"; fs.createReadStream("a", { flags: "w" });', ["createReadStream{flag}"]],
+    ['import * as fs from "fs"; const o = { flag: "w" }; fs.readFileSync("a", { ...o });', ["readFileSync{...}"]],
+    ['import * as fs from "fs"; const x = { ...fs };', ["[alias]"]],
+    ['import * as fs from "fs"; let x: unknown; x = fs;', ["[alias]"]],
+    ['import * as fs from "fs"; class A { f = fs; }', ["[alias]"]],
+    ['import * as fs from "fs"; function g(m: unknown) { return m; } g(fs);', ["[alias]"]],
+    ['import * as fs from "fs"; export { fs };', ["[alias]"]],
+    ['import * as fs from "fs"; const o = { fs };', ["[alias]"]],
+    ['import * as fs from "fs"; function g(m: unknown) { return m; } g(fs.promises);', ["[alias]"]],
+    ['function g(m: unknown) { return m; } g(require("fs"));', ["[alias]"]],
+    ['import winston from "winston"; new winston.transports.File({ filename: "x.log" });', ["transports.File"]],
+    ['import DailyRotateFile from "winston-daily-rotate-file"; new DailyRotateFile({ filename: "x" });', ["DailyRotateFile"]],
+    // Legitimate reads stay clean.
+    ['import * as fs from "fs"; fs.readFileSync("a", "utf-8"); fs.readFileSync("a", { encoding: "utf-8", flag: "r" });', []],
+    ['import * as fs from "fs"; const { constants } = fs; const p = fs.promises; await p.readFile("a");', []],
+    ['import * as fs from "fs"; type T = typeof fs; let t: typeof fs.promises;', []],
   ] as const)("%s", (src, expected) => {
     expect(members(src)).toEqual(expected);
   });
