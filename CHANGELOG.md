@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributing: the CLA is retired (`CLA.md` and `.github/cla-signatures.json` removed). Commits are now signed off under the Developer Certificate of Origin (`git commit -s`), and a `DCO` check fails a pull request with an unsigned commit (bot authors exempt).
 - CONTRIBUTING.md adds an AI-assisted contributions policy and a "Your first PR" path; the PR template asks for DCO sign-off, AI tools used and tests run; the issue chooser links Discussions.
 
+### Fixed
+
+- CI: the `pr-summary` check no longer fails on pull requests from forks. A fork's token cannot post comments, so the summary table goes to the run summary instead.
+
 ## [3.5.10] - 2026-11-30
 
 forge-ui is a **Public preview**. This release keeps the files forge-ui writes, creates and deletes inside the project folder, even when the project contains symlinks or hard links, and adds a test that fails the build on a direct file write outside the shared helper. **Upgrade from v3.5.9.**
