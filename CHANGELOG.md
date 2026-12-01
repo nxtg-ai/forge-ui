@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The test that fails the build on a direct file write outside `src/services/contained-fs.ts` now also catches loading a module by a name it cannot read, `createRequire` under another name, `(0, require)`, `module.require` and `process.mainModule.require`, `process["binding"]`, readFile or createReadStream options held in a variable, and winston's File transport imported or destructured by name. No shipped file needed a change.
+
 ## [3.5.11] - 2026-11-30
 
 forge-ui is a **Public preview**. This release stops project status from running a command named in a project's `.mcp.json`, moves the production log files out of the project folder, and widens the test that fails the build on a direct file write. **Upgrade from v3.5.10.**
