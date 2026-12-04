@@ -7,6 +7,7 @@ import { ChildProcess, fork, spawn } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
 import * as fs from "fs/promises";
+import { fileURLToPath } from "node:url";
 import { ensureDirInside, relInside } from "../../services/contained-fs";
 import {
   WorkerStatus,
@@ -26,6 +27,7 @@ import type { SpawnConfig } from "../../adapters/backend";
 import { getLogger } from "../../utils/logger";
 
 const logger = getLogger('agent-worker');
+const workerDir = path.dirname(fileURLToPath(import.meta.url));
 
 export class AgentWorker extends EventEmitter {
   readonly id: string;
@@ -158,7 +160,7 @@ export class AgentWorker extends EventEmitter {
     } else {
       // Fork mode — either from SpawnConfig or original default behavior
       const scriptCommand = this.spawnConfig?.command;
-      const workerScript = scriptCommand || path.join(__dirname, "worker-process.js");
+      const workerScript = scriptCommand || path.join(workerDir, "worker-process.js");
 
       const scriptExists = await fs
         .access(workerScript)
@@ -175,7 +177,7 @@ export class AgentWorker extends EventEmitter {
         // Development mode - use tsx
         const tsScript = scriptCommand
           ? scriptCommand.replace(/\.js$/, ".ts")
-          : path.join(__dirname, "worker-process.ts");
+          : path.join(workerDir, "worker-process.ts");
         this.process = fork(tsScript, this.spawnConfig?.args || [], {
           cwd: this.context.workingDirectory,
           env: workerEnv,

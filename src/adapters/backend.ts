@@ -15,7 +15,10 @@
 import { execSync } from "child_process";
 import * as path from "path";
 import * as fs from "fs";
+import { fileURLToPath } from "node:url";
 import { getLogger } from "../utils/logger";
+
+const adapterDir = path.dirname(fileURLToPath(import.meta.url));
 
 const logger = getLogger("agent-backend");
 
@@ -89,7 +92,7 @@ export class ClaudeCodeBackend implements AgentBackend {
   getSpawnConfig(): SpawnConfig {
     return {
       mode: "fork",
-      command: path.join(__dirname, "../server/workers/worker-process"),
+      command: path.join(adapterDir, "../server/workers/worker-process"),
       args: [],
       communicationProtocol: "ipc",
     };
@@ -161,7 +164,7 @@ export class NodeWorkerBackend implements AgentBackend {
   getSpawnConfig(): SpawnConfig {
     return {
       mode: "fork",
-      command: path.join(__dirname, "../server/workers/worker-process"),
+      command: path.join(adapterDir, "../server/workers/worker-process"),
       args: [],
       communicationProtocol: "ipc",
     };
