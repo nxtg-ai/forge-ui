@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dependencies: `ws` 8.21.1 → 8.23.1 (GHSA-37g9-w4hg-h9qr, a memory-exhaustion DoS in automatic pong replies; `ws` serves the dashboard's WebSocket and terminal connections) and the dev-only `minimatch` 11.0.4 → 11.0.10 (GHSA-cf2h-pxjq-68xw).
 - The test that fails the build on a direct file write outside `src/services/contained-fs.ts` now also catches loading a module by a name it cannot read, `createRequire` under another name, `(0, require)`, `module.require` and `process.mainModule.require`, `process["binding"]`, readFile or createReadStream options held in a variable, and winston's File transport imported or destructured by name. No shipped file needed a change.
 
 ## [3.5.11] - 2026-11-30
