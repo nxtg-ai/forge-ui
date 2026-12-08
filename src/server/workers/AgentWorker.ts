@@ -181,7 +181,7 @@ export class AgentWorker extends EventEmitter {
         this.process = fork(tsScript, this.spawnConfig?.args || [], {
           cwd: this.context.workingDirectory,
           env: workerEnv,
-          execArgv: ["--import", "tsx"],
+          execArgv: ["--import", import.meta.resolve("tsx")],
           stdio: ["pipe", "pipe", "pipe", "ipc"],
         });
       }

@@ -92,7 +92,7 @@ export class ClaudeCodeBackend implements AgentBackend {
   getSpawnConfig(): SpawnConfig {
     return {
       mode: "fork",
-      command: path.join(adapterDir, "../server/workers/worker-process"),
+      command: path.join(adapterDir, "../server/workers/worker-process.js"),
       args: [],
       communicationProtocol: "ipc",
     };
@@ -164,7 +164,7 @@ export class NodeWorkerBackend implements AgentBackend {
   getSpawnConfig(): SpawnConfig {
     return {
       mode: "fork",
-      command: path.join(adapterDir, "../server/workers/worker-process"),
+      command: path.join(adapterDir, "../server/workers/worker-process.js"),
       args: [],
       communicationProtocol: "ipc",
     };
