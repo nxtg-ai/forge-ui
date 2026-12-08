@@ -9,9 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [3.5.12] - 2026-12-08
+
+forge-ui is a **Public preview**. The only change to the shipped app is a security update to `ws`, which serves the dashboard's WebSocket and terminal connections; the other changes are tests. **Upgrade from v3.5.11.**
+
+### Security
 
 - Dependencies: `ws` 8.21.1 → 8.23.1 (GHSA-37g9-w4hg-h9qr, a memory-exhaustion DoS in automatic pong replies; `ws` serves the dashboard's WebSocket and terminal connections) and the dev-only `minimatch` 11.0.4 → 11.0.10 (GHSA-cf2h-pxjq-68xw).
+
+### Changed
+
 - The test that fails the build on a direct file write outside `src/services/contained-fs.ts` now also catches loading a module by a name it cannot read, `createRequire` under another name, `(0, require)`, `module.require` and `process.mainModule.require`, `process["binding"]`, readFile or createReadStream options held in a variable, and winston's File transport imported or destructured by name. No shipped file needed a change.
 
 ## [3.5.11] - 2026-11-30

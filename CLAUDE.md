@@ -41,9 +41,9 @@ Remote Device → http://<your-lan-ip>:5050/api/* → Vite Proxy → localhost:5
 
 | Port | Service | Binding |
 |------|---------|---------|
-| 5050 | Vite UI Dev Server | 0.0.0.0 |
-| 5051 | API Server + WebSocket | 0.0.0.0 |
-| 8003 | Reserved | 0.0.0.0 |
+| 5050 | Vite UI Dev Server | 127.0.0.1 (`FORGE_UI_HOST` to opt in to network access) |
+| 5051 | API Server + WebSocket | 127.0.0.1 (`FORGE_UI_HOST` to opt in to network access) |
+| 8003 | Reserved | n/a |
 
 ### Core Principles
 
