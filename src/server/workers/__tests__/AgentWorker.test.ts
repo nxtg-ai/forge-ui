@@ -367,7 +367,8 @@ describe("AgentWorker", () => {
         expect.stringContaining("worker-process.ts"),
         [],
         expect.objectContaining({
-          execArgv: ["--import", "tsx"],
+          // tsx by its resolved URL: a bare "tsx" would resolve from the user's project.
+          execArgv: ["--import", expect.stringMatching(/^file:.*\/tsx\//)],
         }),
       );
     });

@@ -196,7 +196,7 @@ describe("NodeWorkerBackend", () => {
     );
     const config = JSON.parse(stdout.trim()) as { command: string };
     expect(config.command).toBe(
-      path.resolve(process.cwd(), "src", "server", "workers", "worker-process"),
+      path.resolve(process.cwd(), "src", "server", "workers", "worker-process.js"),
     );
   });
 });
