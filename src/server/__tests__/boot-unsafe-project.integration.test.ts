@@ -82,14 +82,20 @@ async function boot(projectDir: string): Promise<{ answered: boolean; exitCode: 
     }
     await new Promise((r) => setTimeout(r, 300));
   }
-  if (child.pid && !exited) {
+  const stop = (signal: NodeJS.Signals) => {
+    if (!child.pid || exited) return;
     try {
-      process.kill(-child.pid, "SIGTERM");
+      process.kill(-child.pid, signal);
     } catch {
-      child.kill("SIGTERM");
+      child.kill(signal);
     }
-  }
-  fs.rmSync(work, { recursive: true, force: true });
+  };
+  // Wait for the server to exit before removing its HOME: it may still be writing ~/.forge, and
+  // removing a folder that is being written fails with ENOTEMPTY.
+  stop("SIGTERM");
+  for (const until = Date.now() + 10_000; !exited && Date.now() < until; ) await new Promise((r) => setTimeout(r, 100));
+  stop("SIGKILL");
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   return { answered, exitCode, log };
 }
 

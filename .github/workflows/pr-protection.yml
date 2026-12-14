@@ -107,6 +107,15 @@ jobs:
             const icon = s => s === 'success' ? ':white_check_mark:' : ':x:';
             const rows = Object.entries(jobs).map(([k,v]) => `| ${icon(v)} | ${k} | ${v} |`).join('\n');
             const body = `## PR Protection Summary\n| | Check | Result |\n|---|---|---|\n${rows}\n`;
+            // A fork PR's GITHUB_TOKEN is read-only, so createComment fails with "Resource not
+            // accessible by integration". Write the table to the run summary instead. Comparing
+            // full_name (not .fork) also covers a fork of a fork. Same pattern as forge-plugin #158.
+            const head = context.payload.pull_request?.head?.repo?.full_name;
+            if (head !== `${context.repo.owner}/${context.repo.repo}`) {
+              await core.summary.addRaw(body).write();
+              core.info('fork PR: summary in the run summary (read-only token)');
+              return;
+            }
             await github.rest.issues.createComment({
               owner: context.repo.owner, repo: context.repo.repo,
               issue_number: context.issue.number, body

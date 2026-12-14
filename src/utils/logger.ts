@@ -4,6 +4,7 @@
  */
 
 import winston from "winston";
+import * as os from "os";
 import * as path from "path";
 
 // Log levels
@@ -21,6 +22,21 @@ interface LogContext {
   timestamp: Date;
   [key: string]: unknown;
 }
+
+/**
+ * Where production log files go: FORGE_LOG_DIR when it is an absolute path, otherwise
+ * ~/.forge/logs. Null when neither is absolute (an empty or relative home folder), so no log
+ * file is written: a relative folder would resolve inside the working folder.
+ */
+export function logDirectory(): string | null {
+  const configured = process.env.FORGE_LOG_DIR;
+  if (configured && path.isAbsolute(configured)) return configured;
+  const home = os.homedir();
+  return home && path.isAbsolute(home) ? path.join(home, ".forge", "logs") : null;
+}
+
+/** New log files are created readable and writable by their owner only. */
+const LOG_FILE_STREAM = { flags: "a", mode: 0o600 };
 
 export class Logger {
   private winston: winston.Logger;
@@ -47,17 +63,23 @@ export class Logger {
       ],
     });
 
-    // Add file transport in production
-    if (process.env.NODE_ENV === "production") {
+    // Add file transports in production. The files live in the user's own log folder, never in
+    // the working folder: that is the project, which may be someone else's repository, and a
+    // logs/ entry there could point anywhere (GHSA-mf79-4w78-hr8j). Without an absolute log
+    // folder the log goes to the console only.
+    const dir = process.env.NODE_ENV === "production" ? logDirectory() : null;
+    if (dir) {
       Logger.defaultLogger.add(
         new winston.transports.File({
-          filename: path.join(process.cwd(), "logs", "error.log"),
+          filename: path.join(dir, "error.log"),
           level: "error",
+          options: LOG_FILE_STREAM,
         }),
       );
       Logger.defaultLogger.add(
         new winston.transports.File({
-          filename: path.join(process.cwd(), "logs", "combined.log"),
+          filename: path.join(dir, "combined.log"),
+          options: LOG_FILE_STREAM,
         }),
       );
     }

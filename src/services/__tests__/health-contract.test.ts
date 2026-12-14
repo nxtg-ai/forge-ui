@@ -34,6 +34,8 @@ const originalBin = process.env.FORGE_BIN;
 const originalMode = process.env.FORGE_STUB_MODE;
 const originalGovMode = process.env.FORGE_GOV_STUB_MODE;
 const originalGovScore = process.env.FORGE_GOV_STUB_SCORE;
+const originalGovEntry = process.env.FORGE_GOVERNANCE_MCP;
+const originalClaudeConfig = process.env.CLAUDE_CONFIG_DIR;
 
 // The global setup mocks `fs`; these tests build real fixture dirs on disk.
 let fsp: typeof import("node:fs/promises");
@@ -56,6 +58,10 @@ beforeEach(async () => {
   delete process.env.FORGE_STUB_MODE;
   delete process.env.FORGE_GOV_STUB_MODE;
   delete process.env.FORGE_GOV_STUB_SCORE;
+  delete process.env.FORGE_GOVERNANCE_MCP;
+  // An empty plugin registry, so a Forge plugin installed on the machine
+  // running the tests cannot answer for the governance tier.
+  process.env.CLAUDE_CONFIG_DIR = await fsp.mkdtemp(join(tmpdir(), "forge-health-claude-"));
 });
 
 afterAll(() => {
@@ -65,6 +71,8 @@ afterAll(() => {
   restore("FORGE_STUB_MODE", originalMode);
   restore("FORGE_GOV_STUB_MODE", originalGovMode);
   restore("FORGE_GOV_STUB_SCORE", originalGovScore);
+  restore("FORGE_GOVERNANCE_MCP", originalGovEntry);
+  restore("CLAUDE_CONFIG_DIR", originalClaudeConfig);
 });
 
 /** A project dir, optionally carrying forge state and/or a governance server. */
@@ -83,13 +91,12 @@ async function makeFixture(opts: {
   }
 
   if (opts.governance) {
+    // The governance server the user configured, never one the project declares. The
+    // project's .mcp.json only names one, which is what turns the governance tier on.
+    process.env.FORGE_GOVERNANCE_MCP = GOV_STUB;
     await fsp.writeFile(
       join(dir, ".mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          "governance-mcp": { type: "stdio", command: "node", args: [GOV_STUB] },
-        },
-      }),
+      JSON.stringify({ mcpServers: { "governance-mcp": { command: "/nonexistent/never-run" } } }),
     );
   }
 
@@ -155,7 +162,7 @@ describe("health source precedence", () => {
   it("labels a local estimate when no MCP surface answers", async () => {
     process.env.FORGE_BIN = "/nonexistent/definitely-not-a-real-binary";
 
-    const dir = await makeFixture({}); // no .mcp.json → no governance tier
+    const dir = await makeFixture({}); // no governance server configured → no governance tier
     const status = (await new StatusService(dir).getStatus()).unwrap();
 
     // The DoD's hard FAIL condition is rendering a local number as canonical.
