@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.13] - 2026-12-22
+
+forge-ui is a **Public preview**. This release updates two dependencies with published advisories and fixes the worker pool's start-up path. **Upgrade from v3.5.12.**
+
+### Security
+
+- Dependencies: `vite` 7.3.7 → 7.3.8 ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), critical) and `semver` 6.3.1 → 6.3.2 ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6), moderate).
+
+### Fixed
+
+- Workers start from an ES module build: the worker script is found through `import.meta.url` instead of `__dirname`, by @Hashemsharaf90 (#125, #127). In development the worker's script path and its `tsx` loader now resolve from forge-ui, not from the project folder.
+- Docs: the README and the port guide now say which requests need the access token. Every API and WebSocket request does; the dev server's own page and source files do not.
+
 ## [3.5.12] - 2026-12-08
 
 forge-ui is a **Public preview**. The only change to the shipped app is a security update to `ws`, which serves the dashboard's WebSocket and terminal connections; the other changes are tests. **Upgrade from v3.5.11.**
