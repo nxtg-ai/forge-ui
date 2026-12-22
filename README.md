@@ -8,7 +8,7 @@
 
 **Stage: Public preview.** The Forge plugin and orchestrator are in alpha. This dashboard, forge-ui, was not part of the pre-registered core-job test behind that stage and is still a public preview.
 
-[![Quality Gates](https://github.com/nxtg-ai/forge-ui/actions/workflows/quality-gates.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/quality-gates.yml) [![Terminal E2E](https://github.com/nxtg-ai/forge-ui/actions/workflows/terminal-e2e.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/terminal-e2e.yml) [![Security Scan](https://github.com/nxtg-ai/forge-ui/actions/workflows/security-scan.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/security-scan.yml) [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE.md) [![Release](https://img.shields.io/badge/release-v3.5.12-orange)](https://github.com/nxtg-ai/forge-ui/releases/tag/v3.5.12) [![Node >=22.12](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](package.json)
+[![Quality Gates](https://github.com/nxtg-ai/forge-ui/actions/workflows/quality-gates.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/quality-gates.yml) [![Terminal E2E](https://github.com/nxtg-ai/forge-ui/actions/workflows/terminal-e2e.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/terminal-e2e.yml) [![Security Scan](https://github.com/nxtg-ai/forge-ui/actions/workflows/security-scan.yml/badge.svg)](https://github.com/nxtg-ai/forge-ui/actions/workflows/security-scan.yml) [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE.md) [![Release](https://img.shields.io/badge/release-v3.5.13-orange)](https://github.com/nxtg-ai/forge-ui/releases/tag/v3.5.13) [![Node >=22.12](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](package.json)
 
 **NXTG-Forge UI (L3: Ship Lord)** is an open-source, local-first browser dashboard and persistent terminal (**Infinity Terminal**) for AI-assisted coding workflows — built with React 19, Express 5, `xterm.js` 6, and `node-pty`.
 
@@ -58,7 +58,7 @@ When you run long-lived AI coding sessions across a workstation, WSL2, or a seco
 ### Install & Run Standalone
 
 ```bash
-git clone --branch v3.5.12 https://github.com/nxtg-ai/forge-ui
+git clone --branch v3.5.13 https://github.com/nxtg-ai/forge-ui
 cd forge-ui
 npm install
 npm run dev
@@ -88,7 +88,7 @@ ALLOWED_ORIGINS=http://localhost:5050,http://127.0.0.1:5050,http://192.0.2.10:50
 npm run dev
 ```
 
-`ALLOWED_ORIGINS` replaces the defaults, so include the local origins you still use. Every HTTP and WebSocket request still requires the access token.
+`ALLOWED_ORIGINS` replaces the defaults, so include the local origins you still use. Every API and WebSocket request still requires the access token. The dev server's own page and source files do not.
 
 ## How It Fits the NXTG-Forge Suite
 
@@ -107,7 +107,7 @@ Each level works independently — adopt only what solves a real bottleneck.
 | **Infinity Terminal** | Browser shell (`xterm.js` 6 + WebSocket + `node-pty`) on a shared PTY that survives closed tabs and network drops (5-minute retention, ~100 KB replay; server restart ends the shell) |
 | **Governance HUD** | Real-time 0–100 health score and `.claude/governance.json` state for the active workspace (orchestrator → plugin → labeled local estimate) |
 | **Command Center** | Runs project status, tests, type-check/build pre-flight, and gap analysis from the browser |
-| **Multi-Device Access** | Explicit opt-in LAN/WSL2 access via `FORGE_UI_HOST` + `ALLOWED_ORIGINS`, still token-gated on every request |
+| **Multi-Device Access** | Explicit opt-in LAN/WSL2 access via `FORGE_UI_HOST` + `ALLOWED_ORIGINS`, with every API and WebSocket request still token-gated |
 | **Security & E2E Gates** | Loopback default, `0600` secret file, single-use login codes, CodeQL + Semgrep + Gitleaks CI, and real Chromium Playwright terminal round-trip E2E |
 
 ## Contributing

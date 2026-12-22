@@ -23,7 +23,7 @@ npm run dev
 
 - The API prints a warning when it binds beyond loopback.
 - `ALLOWED_ORIGINS` replaces the default list (the 5050 and 5051 origins on `localhost` and `127.0.0.1`). Include every origin you will open the dashboard from. Requests from other origins get 403.
-- Every request still needs the access token; see [LOCAL-CLIENT-AUTH.md](../api/LOCAL-CLIENT-AUTH.md).
+- Every API and WebSocket request still needs the access token (the dev server's own page and source files do not); see [LOCAL-CLIENT-AUTH.md](../api/LOCAL-CLIENT-AUTH.md).
 
 ## Changing the ports
 
