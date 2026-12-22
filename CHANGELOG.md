@@ -15,6 +15,7 @@ forge-ui is a **Public preview**. This release updates two dependencies with pub
 
 ### Security
 
+- **Who should upgrade first:** anyone who sets `FORGE_UI_HOST` to open the dashboard from another device (LAN or WSL2 access). The Vite advisory applies to dev servers exposed to the network. The default setup listens on `127.0.0.1` only and does not meet that condition. If you cannot upgrade yet, unset `FORGE_UI_HOST`.
 - Dependencies: `vite` 7.3.7 → 7.3.8 ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), critical) and `semver` 6.3.1 → 6.3.2 ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6), moderate).
 
 ### Fixed
