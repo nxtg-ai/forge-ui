@@ -193,3 +193,7 @@ CLAUDE.local.md
 .claude/session-log.txt
 .claude/USER-CRITICAL-INSTRUCTIONS.md
 .claude/scripts/seed-memory.js
+
+# Release counts (written by .github/scripts/counts.mjs, attached to the release)
+/counts.json
+/test-results.json

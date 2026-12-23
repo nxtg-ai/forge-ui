@@ -54,7 +54,21 @@ jobs:
         run: npm run lint
 
       - name: Run tests
-        run: npm run test -- --run
+        run: npm run test -- --run --reporter=default --reporter=json --outputFile.json=test-results.json
+
+      # The numbers other pages may state about this release, from the run above.
+      - name: Write counts.json
+        run: |
+          node .github/scripts/counts.mjs test-results.json > counts.json
+          cat counts.json
+
+      - name: Upload counts.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-counts
+          path: counts.json
+          if-no-files-found: error
+          retention-days: 5
 
       - name: Type safety validation
         run: npx vitest run src/test/quality/type-safety.test.ts
@@ -182,6 +196,11 @@ jobs:
         with:
           name: release-artifacts
 
+      - name: Download counts.json
+        uses: actions/download-artifact@v4
+        with:
+          name: release-counts
+
       - name: Generate changelog
         id: changelog
         env:
@@ -203,6 +222,8 @@ jobs:
             nxtg-forge-v*.tar.gz
             nxtg-forge-v*.zip
             nxtg-forge-v*.sha256
+            counts.json
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

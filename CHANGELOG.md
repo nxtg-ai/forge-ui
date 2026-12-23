@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Each release carries a `counts.json` with the number of tests that passed on the released code, written by a script, so no page has to type it by hand. The README no longer states the Forge plugin's numbers.
+
 ## [3.5.14] - 2026-12-23
 
 forge-ui is a **Public preview**. This release fixes a server startup that could stall for up to an hour, and puts the current changelog into the app's build. **Upgrade from v3.5.13.**

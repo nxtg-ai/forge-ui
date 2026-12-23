@@ -94,7 +94,7 @@ npm run dev
 
 | Level | Repository | Role | License |
 | :--- | :--- | :--- | :--- |
-| **L1: Vibe Coder** | [nxtg-ai/forge-plugin](https://github.com/nxtg-ai/forge-plugin) | Claude Code governance hooks, 24 commands, 33 agents, 27 skills | Open source (MIT) |
+| **L1: Vibe Coder** | [nxtg-ai/forge-plugin](https://github.com/nxtg-ai/forge-plugin) | Claude Code governance hooks, commands, agents, and skills | Open source (MIT) |
 | **L2: Pro Builder** | [nxtg-ai/forge-orchestrator](https://github.com/nxtg-ai/forge-orchestrator) | Single-binary Rust MCP orchestrator (file locking, task board, knowledge flywheel, drift detection) | Open source (Apache-2.0) |
 | **L3: Ship Lord** | **nxtg-ai/forge-ui** *(this repo)* | React 19 browser dashboard, Infinity Terminal, and Governance HUD | Open source (Apache-2.0) |
 
