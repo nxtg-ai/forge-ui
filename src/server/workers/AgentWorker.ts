@@ -38,6 +38,11 @@ export class AgentWorker extends EventEmitter {
    * (DIRECTIVE-NXTG-20261014-15, forge-pm F1).
    */
   private plannedExits = new WeakSet<ChildProcess>();
+  /**
+   * Processes that have reported ready. One that ends before that never started, so spawn()
+   * rejects and the caller deals with it; "crashed" is for a worker that was running (#130).
+   */
+  private readyProcesses = new WeakSet<ChildProcess>();
   private _status: WorkerStatus = "idle";
   private _currentTask: AgentTask | null = null;
   private _metrics: WorkerMetrics;
@@ -191,7 +196,19 @@ export class AgentWorker extends EventEmitter {
     this.setupProcessHandlers();
 
     // Wait for ready signal
-    await this.waitForReady();
+    const proc = this.process;
+    try {
+      await this.waitForReady(proc);
+    } catch (error) {
+      // Do not leave a worker nobody tracks: stop it if it is still alive.
+      this.plannedExits.add(proc);
+      proc.kill("SIGKILL");
+      this.process = null;
+      this._status = "error";
+      this.emit("status", this._status);
+      throw error;
+    }
+    this.readyProcesses.add(proc);
 
     this._status = "idle";
     this.emit("status", this._status);
@@ -415,7 +432,7 @@ export class AgentWorker extends EventEmitter {
     const proc = this.process;
     this.process.on("exit", (code, signal) => {
       logger.info(`Worker ${this.id} exited: code=${code}, signal=${signal}`);
-      if (this.plannedExits.has(proc)) return;
+      if (this.plannedExits.has(proc) || !this.readyProcesses.has(proc)) return;
       this._status = "crashed";
       this.emit("status", this._status);
       this.emit("crashed", { code, signal });
@@ -521,16 +538,30 @@ export class AgentWorker extends EventEmitter {
     }
   }
 
-  private async waitForReady(): Promise<void> {
+  /** Resolves on "ready"; rejects at once if the process ends or cannot be started first (#130). */
+  private async waitForReady(proc: ChildProcess): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error(`Worker ${this.id} failed to start within timeout`));
-      }, this.context.resourceLimits.timeoutMs);
-
-      this.once("ready", () => {
+      const settle = (finish: () => void) => {
         clearTimeout(timeout);
-        resolve();
-      });
+        this.off("ready", onReady);
+        proc.off("exit", onExit);
+        proc.off("error", onError);
+        finish();
+      };
+      const onReady = () => settle(resolve);
+      const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+        settle(() =>
+          reject(new Error(`Worker ${this.id} exited before it was ready (code=${code}, signal=${signal})`)),
+        );
+      const onError = (error: Error) => settle(() => reject(error));
+      const timeout = setTimeout(
+        () => settle(() => reject(new Error(`Worker ${this.id} failed to start within timeout`))),
+        this.context.resourceLimits.timeoutMs,
+      );
+
+      this.once("ready", onReady);
+      proc.once("exit", onExit);
+      proc.once("error", onError);
     });
   }
 

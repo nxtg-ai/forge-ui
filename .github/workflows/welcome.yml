@@ -18,4 +18,4 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           issue-message: >
             Thanks for opening your first issue! A maintainer will review it shortly.
-            Please check our [contributing guidelines](CONTRIBUTING.md) in the meantime.
+            Please check our [contributing guidelines](https://github.com/nxtg-ai/forge-ui/blob/main/CONTRIBUTING.md) in the meantime.

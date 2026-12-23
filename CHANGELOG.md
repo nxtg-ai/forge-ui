@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `/CHANGELOG.md`, which the in-app changelog dialog reads, now serves the repository's own changelog in dev and in the build, by @MikeiasYuri (#142, #145). It was a separate copy that stopped at 3.0.0.
+- A worker that exits before it reports ready no longer holds up server startup for up to an hour. The worker pool now reports it at once and reads as degraded instead of `starting`, and the server finishes starting without waiting for the pool (#130).
 
 ## [3.5.13] - 2026-12-22
 

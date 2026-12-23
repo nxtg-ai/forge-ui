@@ -37,6 +37,18 @@ process.stdout.write(${JSON.stringify(READY + "\n")});
 setTimeout(() => process.exit(2), 50);
 `;
 
+// Exits before it ever reports ready.
+const NEVER_READY_WORKER = `process.exit(2);`;
+
+// Ready the first time each worker folder is used; every later start exits before ready.
+const FAILS_TO_RESTART_WORKER = `
+const fs = require("fs");
+if (fs.existsSync("started")) process.exit(2);
+fs.writeFileSync("started", "");
+process.stdout.write(${JSON.stringify(READY + "\n")});
+setTimeout(() => process.exit(2), 50);
+`;
+
 let dir: string;
 let pool: AgentWorkerPool | null = null;
 
@@ -44,6 +56,8 @@ beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-pool-crash-"));
   fs.writeFileSync(path.join(dir, "steady.cjs"), STEADY_WORKER);
   fs.writeFileSync(path.join(dir, "crashing.cjs"), CRASHING_WORKER);
+  fs.writeFileSync(path.join(dir, "never-ready.cjs"), NEVER_READY_WORKER);
+  fs.writeFileSync(path.join(dir, "fails-to-restart.cjs"), FAILS_TO_RESTART_WORKER);
 });
 
 afterAll(() => {
@@ -114,5 +128,36 @@ describe("worker pool crash accounting (real processes)", () => {
     // The pool status itself settles at its health tick.
     await (pool as unknown as { checkHealth(): Promise<void> }).checkHealth();
     expect(pool.getStatus().status).toBe("degraded");
+  }, 30_000);
+
+  // #130: initialize() used to wait up to an hour for a worker that had already exited.
+  it("finishes starting, degraded, when every worker exits before it is ready", async () => {
+    pool = makePool("never-ready.cjs", 3);
+    await pool.initialize();
+
+    expect(pool.getMetrics().totalWorkers).toBe(0);
+    expect(pool.getMetrics().recentCrashes).toBe(3);
+    expect(pool.getStatus().status).toBe("degraded");
+    expect(await healthStatus(pool)).toBe("unhealthy");
+  }, 30_000);
+
+  it("finishes starting when the worker command does not exist", async () => {
+    pool = makePool("never-ready.cjs", 1);
+    pool["config"].spawnConfig!.command = path.join(dir, "no-such-command");
+    await pool.initialize();
+
+    expect(pool.getMetrics().totalWorkers).toBe(0);
+    expect(pool.getStatus().status).toBe("degraded");
+  }, 30_000);
+
+  it("drops a worker whose restart exits before it is ready, and counts both exits", async () => {
+    pool = makePool("fails-to-restart.cjs", 1);
+    pool["config"].minWorkers = 0;
+    await pool.initialize();
+    expect(pool.getMetrics().totalWorkers).toBe(1);
+
+    // The restart after a crash first waits up to 5 s for the dead process.
+    await waitFor(() => pool!.getMetrics().totalWorkers === 0, 20_000);
+    expect(pool.getMetrics().recentCrashes).toBe(2);
   }, 30_000);
 });

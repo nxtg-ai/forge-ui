@@ -592,14 +592,13 @@ server.listen(PORT, HOST, async () => {
     });
   }
 
-  // Initialize worker pool with auto-detected backend
-  try {
-    await initializeWorkerPool();
-  } catch (err: unknown) {
+  // Initialize worker pool with auto-detected backend. Not awaited: the pool waits
+  // for its workers to report ready, and nothing below depends on it (#130).
+  initializeWorkerPool().catch((err: unknown) => {
     logger.warn("Worker pool initialization failed (non-fatal):", {
       error: err instanceof Error ? err.message : String(err),
     });
-  }
+  });
 
   // Post startup sentinel log with live context
   try {

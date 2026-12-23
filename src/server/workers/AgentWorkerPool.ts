@@ -82,7 +82,14 @@ export class AgentWorkerPool extends EventEmitter {
 
     await Promise.all(spawnPromises);
 
-    this._status = "running";
+    // shutdown() ran while the workers were starting: do not bring the pool back.
+    if (this.isStopped()) {
+      await this.terminateAll();
+      return;
+    }
+
+    // Workers that never started must not read as a running pool (#130).
+    this._status = this.settledStatus();
     this.emitEvent({ type: "pool.status", status: this.getStatus() });
 
     // Start background processes
@@ -102,13 +109,7 @@ export class AgentWorkerPool extends EventEmitter {
     this._status = "stopped";
     this.stopTimers();
 
-    // Terminate all workers
-    const terminatePromises = Array.from(this.workers.values()).map((w) =>
-      w.terminate(),
-    );
-    await Promise.all(terminatePromises);
-
-    this.workers.clear();
+    await this.terminateAll();
     this.taskQueue.clear();
     this.taskAssignments.clear();
     this.runningTasks.clear();
@@ -307,6 +308,15 @@ export class AgentWorkerPool extends EventEmitter {
 
   // Private methods
 
+  private isStopped(): boolean {
+    return this._status === "stopped";
+  }
+
+  private async terminateAll(): Promise<void> {
+    await Promise.all(Array.from(this.workers.values()).map((w) => w.terminate()));
+    this.workers.clear();
+  }
+
   private async spawnWorker(): Promise<void> {
     const workerId = `worker-${uuidv4().slice(0, 8)}`;
     const worker = new AgentWorker(workerId, DEFAULT_RESOURCE_LIMITS, this.config.spawnConfig);
@@ -341,6 +351,7 @@ export class AgentWorkerPool extends EventEmitter {
         `[WorkerPool] Worker ${workerId} spawned (pid: ${worker.pid})`,
       );
     } catch (error) {
+      this.crashTimes.push(Date.now());
       logger.error(`[WorkerPool] Failed to spawn worker ${workerId}:`, error);
     }
   }
@@ -478,6 +489,7 @@ export class AgentWorkerPool extends EventEmitter {
         await worker.restart();
         this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
       } catch (error) {
+        this.crashTimes.push(Date.now());
         logger.error(
           `[WorkerPool] Failed to respawn worker ${workerId}:`,
           error,
