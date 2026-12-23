@@ -31,6 +31,7 @@ const { mockProcess, mockFork, mockMkdir, mockEnsureDir, mockAccess, globalEvent
   const mockProcess: any = {
     on: vi.fn(),
     once: vi.fn(),
+    off: vi.fn(),
     emit: vi.fn(),
     removeAllListeners: vi.fn(),
     send: vi.fn(),
@@ -168,14 +169,24 @@ describe("AgentWorker", () => {
           if (index > -1) handlers.splice(index, 1);
         }
       };
+      // Like Node: off() finds a once() listener by the function it wraps.
+      onceWrapper.listener = handler;
       globalEventHandlers.get(event)!.push(onceWrapper);
       return mockProcess;
     });
 
+    mockProcess.off.mockImplementation((event: string, handler: Function) => {
+      const handlers = globalEventHandlers.get(event);
+      const index = handlers?.findIndex((h) => h === handler || (h as { listener?: Function }).listener === handler) ?? -1;
+      if (index > -1) handlers!.splice(index, 1);
+      return mockProcess;
+    });
+
     mockProcess.emit.mockImplementation((event: string, ...args: any[]) => {
+      // Copied first, like Node: a listener may remove itself or another while they run.
       const handlers = globalEventHandlers.get(event);
       if (handlers) {
-        handlers.forEach(h => h(...args));
+        [...handlers].forEach(h => h(...args));
       }
       return true;
     });
