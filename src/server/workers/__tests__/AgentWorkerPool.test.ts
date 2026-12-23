@@ -1009,10 +1009,16 @@ describe("AgentWorkerPool", () => {
       worker.restart.mockRejectedValue(new Error("Restart failed"));
 
       const spawnSpy = vi.spyOn(pool as any, "spawnWorker");
+      // The last worker: dropping it empties the pool until the replacement is up.
+      for (const id of Array.from(pool["workers"].keys())) if (id !== workerId) pool["workers"].delete(id);
+      const statusWhenStopped: string[] = [];
+      pool.on("worker.stopped", () => statusWhenStopped.push(pool.getStatus().status));
 
       await pool["handleWorkerCrash"](workerId);
 
       expect(spawnSpy).toHaveBeenCalled();
+      expect(statusWhenStopped).toEqual(["degraded"]);
+      expect(pool.getStatus().status).toBe("running");
     });
   });
 
