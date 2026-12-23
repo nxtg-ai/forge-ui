@@ -9,11 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.14] - 2026-12-23
+
+forge-ui is a **Public preview**. This release fixes a server startup that could stall for up to an hour, and puts the current changelog into the app's build. **Upgrade from v3.5.13.**
+
+**Who was affected by the startup stall:** anyone whose worker backend exits before it is ready, for example the Codex backend. The server never finished starting: the worker pool stayed at `starting` with no workers, and the entry the server logs at the end of startup was missing. The API still answered, and live updates were not lost. With Claude Code the worker pool is off, so that setup was not affected.
+
 ### Fixed
 
-- `/CHANGELOG.md`, which the in-app changelog dialog reads, now serves the repository's own changelog in dev and in the build, by @MikeiasYuri (#142, #145). It was a separate copy that stopped at 3.0.0.
-- A worker that exits before it reports ready no longer holds up server startup for up to an hour. The worker pool now reports it at once and reads as degraded instead of `starting`, and the server finishes starting without waiting for the pool (#130).
-- Stopping the worker pool or the server also stops workers that are still starting or restarting; none is started or left running afterwards (#130).
+- A worker that exits before it reports ready no longer holds up server startup for up to an hour. The worker pool now reports it at once and reads as `degraded` instead of `starting`, and the server finishes starting without waiting for the pool (#130, #149).
+- A worker that fails again while it is being restarted is dropped, with one replacement try if the pool is below its minimum. It used to be retried without end.
+- Stopping the worker pool or the server also stops workers that are still starting or restarting; none is started or left running afterwards (#149).
+- `/CHANGELOG.md`, which the in-app changelog dialog reads, now serves the repository's own changelog in dev and in the build. It was a separate copy that stopped at 3.0.0. No button opens that dialog yet (#146). Thank you to @MikeiasYuri for this fix (#142, #145).
+
+### Known issues
+
+- The Codex backend still gets no workers, because `codex --agent` exits at once (#148). The server now finishes starting and reports the pool as `degraded`. To get working workers, set `FORGE_BACKEND=node-worker`.
+- Three older worker pool defects are open in #150: a worker can be restarted twice at once, a task sent while the pool is starting can wait beside an idle worker, and scaling up reports success when no worker started.
 
 ## [3.5.13] - 2026-12-22
 
