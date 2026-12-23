@@ -357,6 +357,8 @@ export class AgentWorkerPool extends EventEmitter {
       }
       this.workers.set(workerId, worker);
       this.lastStartFailed = false;
+      // A replacement ends "degraded" at once; "starting" and "scaling" settle by themselves.
+      if (this._status === "running" || this._status === "degraded") this._status = this.settledStatus();
       this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
       logger.info(
         `[WorkerPool] Worker ${workerId} spawned (pid: ${worker.pid})`,
@@ -518,13 +520,13 @@ export class AgentWorkerPool extends EventEmitter {
           error,
         );
         this.workers.delete(workerId);
+        // Do not leave an empty pool "running" until the next health tick.
+        if (this._status === "running") this._status = this.settledStatus();
         this.emitEvent({
           type: "worker.stopped",
           workerId,
           reason: "respawn_failed",
         });
-        // Do not leave an empty pool "running" until the next health tick.
-        if (this._status === "running") this._status = this.settledStatus();
 
         // Spawn replacement if below minimum
         if (this.workers.size < this.config.minWorkers) {
