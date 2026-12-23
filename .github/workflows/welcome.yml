@@ -1,14 +1,13 @@
 name: Welcome
 
+# Issues only: GitHub blocks pull_request_target on public repositories by default
+# (since 2026-12-02), and a maintainer replies to every outside pull request in person.
 on:
   issues:
-    types: [opened]
-  pull_request_target:
     types: [opened]
 
 permissions:
   issues: write
-  pull-requests: write
 
 jobs:
   welcome:
@@ -20,6 +19,3 @@ jobs:
           issue-message: >
             Thanks for opening your first issue! A maintainer will review it shortly.
             Please check our [contributing guidelines](CONTRIBUTING.md) in the meantime.
-          pr-message: >
-            Thanks for your first pull request! A maintainer will review it shortly.
-            Please ensure CI passes and you've read our [contributing guidelines](CONTRIBUTING.md).

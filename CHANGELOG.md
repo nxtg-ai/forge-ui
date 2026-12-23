@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `/CHANGELOG.md`, which the in-app changelog dialog reads, now serves the repository's own changelog in dev and in the build, by @MikeiasYuri (#142, #145). It was a separate copy that stopped at 3.0.0.
+
 ## [3.5.13] - 2026-12-22
 
 forge-ui is a **Public preview**. This release updates two dependencies with published advisories and fixes the worker pool's start-up path. **Upgrade from v3.5.12.**
