@@ -43,6 +43,11 @@ export class AgentWorker extends EventEmitter {
    * rejects and the caller deals with it; "crashed" is for a worker that was running (#130).
    */
   private readyProcesses = new WeakSet<ChildProcess>();
+  /**
+   * Set by terminate(), for good. A spawn or restart that is between processes at that moment
+   * must not start one afterwards.
+   */
+  private terminated = false;
   private _status: WorkerStatus = "idle";
   private _currentTask: AgentTask | null = null;
   private _metrics: WorkerMetrics;
@@ -139,6 +144,7 @@ export class AgentWorker extends EventEmitter {
     if (this.process) {
       throw new Error(`Worker ${this.id} already spawned`);
     }
+    this.assertNotTerminated();
 
     this._status = "starting";
     this.emit("status", this._status);
@@ -147,6 +153,7 @@ export class AgentWorker extends EventEmitter {
     // .claude/agent-workers is refused, not followed (GHSA-c6cm-5wpm-gx44). The pool catches
     // the error and the server keeps running.
     await ensureDirInside(process.cwd(), relInside(process.cwd(), this.context.workingDirectory));
+    this.assertNotTerminated();
 
     const workerEnv = {
       ...this.context.environmentVariables,
@@ -171,6 +178,7 @@ export class AgentWorker extends EventEmitter {
         .access(workerScript)
         .then(() => true)
         .catch(() => false);
+      this.assertNotTerminated();
 
       if (scriptExists) {
         this.process = fork(workerScript, this.spawnConfig?.args || [], {
@@ -216,17 +224,28 @@ export class AgentWorker extends EventEmitter {
   }
 
   /**
-   * Terminate worker process
+   * Terminate the worker for good: it cannot be spawned or restarted afterwards.
    */
   async terminate(): Promise<void> {
+    this.terminated = true;
+    await this.stopProcess();
+  }
+
+  private assertNotTerminated(): void {
+    if (this.terminated) throw new Error(`Worker ${this.id} was terminated`);
+  }
+
+  /** Stop the current process, if any. */
+  private async stopProcess(): Promise<void> {
     this._status = "stopping";
     this.emit("status", this._status);
 
     this.stopHeartbeat();
     this.clearTaskTimeout();
 
-    if (this.process) {
-      this.plannedExits.add(this.process);
+    const proc = this.process;
+    if (proc) {
+      this.plannedExits.add(proc);
       // Send graceful shutdown signal
       this.sendMessage({
         type: "control",
@@ -238,11 +257,11 @@ export class AgentWorker extends EventEmitter {
       // Wait for graceful exit or force kill
       await new Promise<void>((resolve) => {
         const timeout = setTimeout(() => {
-          this.process?.kill("SIGKILL");
+          proc.kill("SIGKILL");
           resolve();
         }, 5000);
 
-        this.process?.once("exit", () => {
+        proc.once("exit", () => {
           clearTimeout(timeout);
           resolve();
         });
@@ -258,7 +277,7 @@ export class AgentWorker extends EventEmitter {
    * Restart worker process
    */
   async restart(): Promise<void> {
-    await this.terminate();
+    await this.stopProcess();
     await this.spawn();
   }
 

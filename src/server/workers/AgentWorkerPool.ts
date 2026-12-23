@@ -31,6 +31,10 @@ export const CRASH_LOOP_THRESHOLD = 3;
 export class AgentWorkerPool extends EventEmitter {
   private config: PoolConfig;
   private workers: Map<string, AgentWorker> = new Map();
+  /** Workers whose first start has not finished. Not counted as workers, but shutdown stops them. */
+  private startingWorkers: Set<AgentWorker> = new Set();
+  /** The newest start or restart failed, so an empty pool is a fault, not a choice. */
+  private lastStartFailed = false;
   private taskQueue: TaskQueue;
   private taskAssignments: Map<string, TaskAssignment> = new Map();
   private runningTasks: Map<
@@ -83,10 +87,7 @@ export class AgentWorkerPool extends EventEmitter {
     await Promise.all(spawnPromises);
 
     // shutdown() ran while the workers were starting: do not bring the pool back.
-    if (this.isStopped()) {
-      await this.terminateAll();
-      return;
-    }
+    if (this.isStopped()) return;
 
     // Workers that never started must not read as a running pool (#130).
     this._status = this.settledStatus();
@@ -109,7 +110,12 @@ export class AgentWorkerPool extends EventEmitter {
     this._status = "stopped";
     this.stopTimers();
 
-    await this.terminateAll();
+    // Terminate all workers, those still starting included
+    await Promise.all(
+      [...this.workers.values(), ...this.startingWorkers].map((w) => w.terminate()),
+    );
+
+    this.workers.clear();
     this.taskQueue.clear();
     this.taskAssignments.clear();
     this.runningTasks.clear();
@@ -258,6 +264,7 @@ export class AgentWorkerPool extends EventEmitter {
     }
 
     await Promise.all(promises);
+    if (this.isStopped()) return;
 
     this.lastScaleOperation = {
       direction: "up",
@@ -291,6 +298,7 @@ export class AgentWorkerPool extends EventEmitter {
       await worker.terminate();
       this.workers.delete(worker.id);
     }
+    if (this.isStopped()) return;
 
     this.lastScaleOperation = {
       direction: "down",
@@ -312,12 +320,9 @@ export class AgentWorkerPool extends EventEmitter {
     return this._status === "stopped";
   }
 
-  private async terminateAll(): Promise<void> {
-    await Promise.all(Array.from(this.workers.values()).map((w) => w.terminate()));
-    this.workers.clear();
-  }
-
   private async spawnWorker(): Promise<void> {
+    if (this.isStopped()) return;
+
     const workerId = `worker-${uuidv4().slice(0, 8)}`;
     const worker = new AgentWorker(workerId, DEFAULT_RESOURCE_LIMITS, this.config.spawnConfig);
 
@@ -343,16 +348,26 @@ export class AgentWorkerPool extends EventEmitter {
       this.emitEvent({ type: "worker.error", workerId, error: String(error) });
     });
 
+    this.startingWorkers.add(worker);
     try {
       await worker.spawn();
+      if (this.isStopped()) {
+        await worker.terminate();
+        return;
+      }
       this.workers.set(workerId, worker);
+      this.lastStartFailed = false;
       this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
       logger.info(
         `[WorkerPool] Worker ${workerId} spawned (pid: ${worker.pid})`,
       );
     } catch (error) {
-      this.crashTimes.push(Date.now());
+      // shutdown() ended it on purpose.
+      if (this.isStopped()) return;
+      this.recordFailedStart();
       logger.error(`[WorkerPool] Failed to spawn worker ${workerId}:`, error);
+    } finally {
+      this.startingWorkers.delete(worker);
     }
   }
 
@@ -458,8 +473,13 @@ export class AgentWorkerPool extends EventEmitter {
   /** "degraded" during a crash loop or with an empty pool; otherwise "running". */
   private settledStatus(): PoolStatus["status"] {
     const crashLoop = this.recentCrashCount() >= CRASH_LOOP_THRESHOLD;
-    const empty = this.workers.size === 0 && this.config.minWorkers > 0;
+    const empty = this.workers.size === 0 && (this.config.minWorkers > 0 || this.lastStartFailed);
     return crashLoop || empty ? "degraded" : "running";
+  }
+
+  private recordFailedStart(): void {
+    this.crashTimes.push(Date.now());
+    this.lastStartFailed = true;
   }
 
   /** Crashes inside the window; older entries are dropped. */
@@ -487,9 +507,12 @@ export class AgentWorkerPool extends EventEmitter {
       // Respawn worker
       try {
         await worker.restart();
+        this.lastStartFailed = false;
         this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
       } catch (error) {
-        this.crashTimes.push(Date.now());
+        // shutdown() interrupted the restart: no crash, and no replacement.
+        if (this.isStopped()) return;
+        this.recordFailedStart();
         logger.error(
           `[WorkerPool] Failed to respawn worker ${workerId}:`,
           error,
@@ -500,6 +523,8 @@ export class AgentWorkerPool extends EventEmitter {
           workerId,
           reason: "respawn_failed",
         });
+        // Do not leave an empty pool "running" until the next health tick.
+        if (this._status === "running") this._status = this.settledStatus();
 
         // Spawn replacement if below minimum
         if (this.workers.size < this.config.minWorkers) {
@@ -558,6 +583,9 @@ export class AgentWorkerPool extends EventEmitter {
         }
       }
     }
+
+    // shutdown() may have run during the checks above.
+    if (this.isStopped()) return;
 
     // Check for degraded state
     const errorCount = Array.from(this.workers.values()).filter(
