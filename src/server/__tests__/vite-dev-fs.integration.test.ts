@@ -107,10 +107,11 @@ describe("Vite dev server file exposure", () => {
     const client = await fetch(`${base}/@vite/client`, { headers: { Accept: "*/*", "Sec-Fetch-Dest": "script" } });
     expect(client.status).toBe(200);
 
-    // public/CHANGELOG.md is fetched by the in-app changelog dialog.
+    // Root CHANGELOG.md is served by rootChangelogPlugin for the in-app changelog dialog.
     const changelog = await get("/CHANGELOG.md");
     expect(changelog.status).toBe(200);
-    expect(await changelog.text()).toMatch(/^# /m);
+    expect(await changelog.text()).toBe(fs.readFileSync(path.join(REPO_ROOT, "CHANGELOG.md"), "utf-8"));
+    expect(fs.existsSync(path.join(REPO_ROOT, "public/CHANGELOG.md"))).toBe(false);
   });
 });
 

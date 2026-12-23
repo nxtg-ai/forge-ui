@@ -1,7 +1,42 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'fs';
 import path from 'path';
+
+/**
+ * Serves the repository root CHANGELOG.md at /CHANGELOG.md in dev and emits
+ * it into the build output without widening server.fs.allow to the repo root.
+ */
+export function rootChangelogPlugin(changelogPath = path.resolve(__dirname, 'CHANGELOG.md')): Plugin {
+  return {
+    name: 'root-changelog',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = req.url?.split('?')[0];
+        if (pathname !== '/CHANGELOG.md' || (req.method !== 'GET' && req.method !== 'HEAD')) {
+          next();
+          return;
+        }
+        const content = fs.readFileSync(changelogPath, 'utf-8');
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        res.end(content);
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'CHANGELOG.md',
+        source: fs.readFileSync(changelogPath, 'utf-8'),
+      });
+    },
+  };
+}
 
 /**
  * A literal filesystem path as a glob prefix. Every glob character is put in
@@ -14,7 +49,7 @@ export function literalGlobPath(p: string): string {
 }
 
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), rootChangelogPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
