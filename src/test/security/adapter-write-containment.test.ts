@@ -144,7 +144,8 @@ describe("VisionService writes stay inside the project", () => {
       validateOnSave: false,
       ...config,
     });
-    await service.initialize(); // builds the default vision in memory; nothing on disk yet
+    await service.initialize();
+    await service.updateVision({ mission: "Ours", goals: ["One"] }); // in memory; nothing on disk yet
     const vision = service.getVision();
     if (vision.isErr()) throw vision.error;
     return { service, vision: vision.value };

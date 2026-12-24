@@ -46,7 +46,7 @@ describe("Runspace Routes", () => {
       visionSystem: {
         setProjectRoot: vi.fn(),
         initialize: vi.fn().mockResolvedValue(undefined),
-        getCurrentVision: vi.fn().mockReturnValue(null),
+        getVisionForClient: vi.fn().mockReturnValue(null),
       } as any,
       stateManager: {} as any,
       coordinationService: {} as any,

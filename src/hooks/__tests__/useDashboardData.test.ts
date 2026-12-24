@@ -221,7 +221,7 @@ describe("useDashboardData", () => {
     });
 
     expect(result.current.projectState.phase).toBe("planning");
-    expect(result.current.visionData.mission).toBe("Building innovative solutions");
+    expect(result.current.visionData.mission).toBe("");
   });
 
   it("should subscribe to wsManager events", async () => {

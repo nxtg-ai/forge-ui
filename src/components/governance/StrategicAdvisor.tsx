@@ -302,7 +302,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
       reasoning: [
         "No active workstreams detected",
         "System idle - no value being created",
-        "Constitution confidence: " + constitution.confidence + "%",
+        ...(typeof constitution.confidence === "number" ? [`Constitution confidence: ${constitution.confidence}%`] : []),
       ],
       impact: "Medium - Activate value creation",
       confidence: 82,

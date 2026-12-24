@@ -1,11 +1,60 @@
-import React from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, Activity } from "lucide-react";
+import { isSampleConstitution } from "../../core/sample-texts";
 import type { Constitution } from "../../types/governance.types";
+import { apiFetch } from "../../utils/api-fetch";
 
 interface ConstitutionCardProps {
   constitution: Constitution;
 }
+
+/** Asks for the project's directive and saves it. The card then gets the new state from the server. */
+const WriteDirective: React.FC = () => {
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await apiFetch("/api/governance/directive", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ directive: text }),
+      });
+      if (!response.ok) setError(((await response.json()) as { error?: string }).error ?? "Not saved");
+    } catch {
+      setError("Not saved: the server did not answer");
+    }
+    setSaving(false);
+  };
+
+  return (
+    <form onSubmit={save} className="mt-2 flex gap-2">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={2000}
+        aria-label="Your directive"
+        placeholder="What is this project for?"
+        className="flex-1 min-w-0 px-2 py-1 bg-gray-900 border border-gray-700 rounded text-xs text-gray-200"
+        data-testid="constitution-directive-input"
+      />
+      <button
+        type="submit"
+        disabled={saving || !text.trim()}
+        className="px-2 py-1 rounded text-xs bg-purple-500/20 text-purple-300 border border-purple-500/30 disabled:opacity-50"
+        data-testid="constitution-directive-save"
+      >
+        Save
+      </button>
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+    </form>
+  );
+};
 
 /** Governance panel card displaying the active constitution directive, strategic vision points, and confidence score.
  * @param props - {@link ConstitutionCardProps}
@@ -13,6 +62,9 @@ interface ConstitutionCardProps {
 export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
   constitution,
 }) => {
+  const isSample = isSampleConstitution(constitution);
+  const vision = constitution.vision ?? [];
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case "PLANNING":
@@ -41,25 +93,34 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
           <Shield className="w-5 h-5 text-purple-400" />
           <h3 className="font-semibold text-sm">Constitution</h3>
         </div>
-        <div
-          className={`px-2 py-0.5 rounded text-xs border ${getStatusColor(constitution.status)}`}
-        >
-          {constitution.status}
-        </div>
+        {constitution.status && (
+          <div
+            className={`px-2 py-0.5 rounded text-xs border ${getStatusColor(constitution.status)}`}
+          >
+            {constitution.status}
+          </div>
+        )}
       </div>
 
       {/* Directive */}
       <div className="mb-4 p-3 bg-gray-950/50 rounded-md border-l-2 border-purple-500">
         <p className="text-xs text-gray-400 mb-1">Current Directive</p>
         <p className="text-sm font-medium text-gray-200">
-          {constitution.directive}
+          {constitution.directive || "No directive yet"}
         </p>
+        {isSample && (
+          <p className="mt-2 text-xs text-amber-400" data-testid="constitution-sample-notice">
+            This card shows old sample text about forge-ui, not about your project. An earlier version
+            wrote it to .claude/governance.json. Save your own directive to replace all of it.
+          </p>
+        )}
+        {(isSample || !constitution.directive) && <WriteDirective />}
       </div>
 
       {/* Vision Points */}
-      <div className="space-y-2 mb-4">
+      {vision.length > 0 && <div className="space-y-2 mb-4">
         <p className="text-xs text-gray-500 mb-2">Strategic Vision</p>
-        {constitution.vision.map((item, idx) => (
+        {vision.map((item, idx) => (
           <motion.div
             key={idx}
             initial={{ x: -20, opacity: 0 }}
@@ -72,23 +133,23 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
             <span className="text-xs text-gray-300">{item}</span>
           </motion.div>
         ))}
-      </div>
+      </div>}
 
       {/* Confidence Meter */}
-      <div>
+      {typeof constitution.confidence === "number" && <div>
         <div className="flex justify-between text-xs mb-1">
           <span className="text-gray-500">Confidence</span>
-          <span className="text-purple-400">{constitution.confidence ?? 0}%</span>
+          <span className="text-purple-400">{constitution.confidence}%</span>
         </div>
         <div className="h-1 bg-gray-800 rounded-full overflow-hidden">
           <motion.div
             className="h-full bg-gradient-to-r from-purple-500 to-blue-500"
             initial={{ width: 0 }}
-            animate={{ width: `${constitution.confidence ?? 0}%` }}
+            animate={{ width: `${constitution.confidence}%` }}
             transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
           />
         </div>
-      </div>
+      </div>}
     </motion.div>
   );
 };

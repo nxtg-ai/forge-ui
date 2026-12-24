@@ -6,6 +6,7 @@
 import * as crypto from "crypto";
 import { Logger } from "../utils/logger";
 import { ensureDirInside, readInside, writeInside } from "../services/contained-fs";
+import { isSampleVision } from "./sample-texts";
 import { sanitizeVision } from "./vision/sanitize";
 
 const MAX_VISION_FILE_BYTES = 128 * 1024;
@@ -41,14 +42,19 @@ import {
 } from "./vision/parser";
 import {
   visionToMarkdown,
-  createDefaultVision as createDefaultVisionData,
+  emptyVision,
 } from "./vision/serializer";
 
 const logger = new Logger("VisionManager");
 
 export class VisionManager {
   private projectRoot: string;
+  /** Null while the project has no vision, or none was loaded yet (see `loaded`). */
   private currentVision: CanonicalVision | null = null;
+  /** Whether the vision file was read, also when there is none. False after a file that could not be read. */
+  private loaded = false;
+  /** The vision is the text that older versions of forge-ui put there, unchanged. */
+  private sample = false;
   private events: VisionEvent[] = [];
   private subscribers: Set<(vision: CanonicalVision) => void> = new Set();
   // True when vision-events.json exists but could not be loaded. Saving would
@@ -63,6 +69,8 @@ export class VisionManager {
   setProjectRoot(newRoot: string): void {
     this.projectRoot = newRoot;
     this.currentVision = null;
+    this.loaded = false;
+    this.sample = false;
     this.events = [];
     this.eventsLoadFailed = false;
   }
@@ -74,8 +82,8 @@ export class VisionManager {
     // Ensure .claude is a real folder inside the project
     await ensureDirInside(this.projectRoot, ".claude");
 
-    // Load event history first: creating a default vision records an event,
-    // and that save must add to the history on disk, not replace it.
+    // Load event history first: the first save of a vision records an event,
+    // and that must add to the history on disk, not replace it.
     let eventsError: unknown;
     try {
       await this.loadEvents();
@@ -83,7 +91,7 @@ export class VisionManager {
       eventsError = error;
     }
 
-    // Load or create vision
+    // A project without a vision stays without one: nothing is written for looking at it.
     await this.loadVision();
 
     if (eventsError !== undefined) {
@@ -94,13 +102,17 @@ export class VisionManager {
   }
 
   /**
-   * Load vision from file
+   * Load vision from file. Null when the project has none.
    */
-  async loadVision(): Promise<CanonicalVision> {
+  async loadVision(): Promise<CanonicalVision | null> {
+    this.loaded = false;
+    this.currentVision = null;
+    this.sample = false;
     const content = await readInside(this.projectRoot, VISION_FILE, { maxBytes: MAX_VISION_FILE_BYTES });
     if (content === null) {
-      logger.info("No vision file found, creating default");
-      return await this.createDefaultVision();
+      logger.info("The project has no vision yet");
+      this.loaded = true;
+      return null;
     }
     {
       const visionFile = parseVisionFile(content);
@@ -110,6 +122,8 @@ export class VisionManager {
 
       // Validate with schema
       this.currentVision = CanonicalVisionSchema.parse(vision);
+      this.sample = isSampleVision(content);
+      this.loaded = true;
 
       logger.info("Vision loaded successfully", {
         version: this.currentVision.version,
@@ -121,56 +135,37 @@ export class VisionManager {
 
 
   /**
-   * Create default vision
-   */
-  private async createDefaultVision(): Promise<CanonicalVision> {
-    const vision = await this.saveVision(createDefaultVisionData());
-    this.currentVision = vision;
-
-    // Record creation event
-    await this.recordEvent({
-      id: crypto.randomBytes(8).toString("hex"),
-      timestamp: new Date(),
-      type: "created",
-      actor: "system",
-      data: vision,
-      newVersion: vision.version,
-    });
-
-    return vision;
-  }
-
-  /**
    * Clean every field, check the size cap, and write VISION.md inside the
    * project. Returns the cleaned vision; nothing in memory changes here, so a
    * refused save leaves the current vision unchanged.
    */
-  private async saveVision(vision: CanonicalVision): Promise<CanonicalVision> {
+  private async saveVision(vision: CanonicalVision, mode: "create" | "replace"): Promise<CanonicalVision> {
     const sanitizedVision = sanitizeVision(vision);
     const markdown = visionToMarkdown(sanitizedVision);
     if (Buffer.byteLength(markdown, "utf-8") > MAX_VISION_FILE_BYTES) {
       throw new Error("Vision document exceeds maximum allowed size");
     }
-    await writeInside(this.projectRoot, VISION_FILE, markdown, { maxBytes: MAX_VISION_FILE_BYTES });
+    await writeInside(this.projectRoot, VISION_FILE, markdown, { mode, maxBytes: MAX_VISION_FILE_BYTES });
     logger.info("Vision saved to file");
     return sanitizedVision;
   }
 
   /**
-   * Update vision with changes
+   * Update vision with changes, or write the first one. Our old sample text is replaced as a whole:
+   * its goals must not stay behind a mission that the person wrote.
    */
-  async updateVision(updates: VisionUpdate): Promise<void> {
-    if (!this.currentVision) {
-      throw new Error("No vision loaded");
-    }
-
-    const previousVersion = this.currentVision.version;
+  async updateVision(updates: VisionUpdate): Promise<CanonicalVision> {
+    // The file may have come or changed since it was read, for example with a git pull. One that
+    // cannot be read throws here, so it is never written over.
+    if (!this.currentVision || this.sample) await this.loadVision();
+    const previous = this.currentVision;
+    const base = previous && !this.sample ? previous : emptyVision();
 
     // Create a candidate vision with updates applied
     const candidateVision: CanonicalVision = {
-      ...this.currentVision,
+      ...base,
       updated: new Date(),
-      version: this.incrementVersion(this.currentVision.version),
+      version: previous ? this.incrementVersion(previous.version) : "1.0",
     };
 
     // Apply updates to candidate
@@ -200,30 +195,33 @@ export class VisionManager {
     }
 
     // Save first; the in-memory vision changes only once the file is written.
-    this.currentVision = await this.saveVision(validationResult.data);
+    const saved = await this.saveVision(validationResult.data, previous ? "replace" : "create");
+    this.currentVision = saved;
+    this.sample = false;
 
     // The event keeps the cleaned values of the fields this update set, never
     // the request body (which can carry unknown keys).
     const data: Partial<CanonicalVision> = {};
     for (const field of UPDATE_FIELDS) {
       if (updates[field] !== undefined) {
-        Object.assign(data, { [field]: this.currentVision[field] });
+        Object.assign(data, { [field]: saved[field] });
       }
     }
     await this.recordEvent({
       id: crypto.randomBytes(8).toString("hex"),
       timestamp: new Date(),
-      type: "updated",
+      type: previous ? "updated" : "created",
       actor: "user",
       data,
-      previousVersion,
-      newVersion: this.currentVision.version,
+      ...(previous ? { previousVersion: previous.version } : {}),
+      newVersion: saved.version,
     });
 
     // Propagate to subscribers
-    await this.propagateVisionUpdate(this.currentVision);
+    await this.propagateVisionUpdate(saved);
 
-    logger.info("Vision updated", { version: this.currentVision.version });
+    logger.info("Vision updated", { version: saved.version });
+    return saved;
   }
 
   /**
@@ -539,11 +537,16 @@ export class VisionManager {
   }
 
   // API compatibility methods
-  async getVision(): Promise<CanonicalVision> {
-    if (!this.currentVision) {
+  async getVision(): Promise<CanonicalVision | null> {
+    if (!this.loaded) {
       await this.loadVision();
     }
-    return this.currentVision!;
+    return this.currentVision;
+  }
+
+  /** What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none. */
+  getVisionForClient(): (CanonicalVision & { isSample: boolean }) | null {
+    return this.currentVision && { ...this.currentVision, isSample: this.sample };
   }
 
   async captureVision(text: string): Promise<CanonicalVision> {
@@ -552,12 +555,11 @@ export class VisionManager {
       mission: text,
       currentFocus: text,
     };
-    await this.updateVision(updates);
-    return this.currentVision!;
+    return this.updateVision(updates);
   }
 
   isHealthy(): boolean {
-    return this.currentVision !== null;
+    return this.loaded;
   }
 }
 

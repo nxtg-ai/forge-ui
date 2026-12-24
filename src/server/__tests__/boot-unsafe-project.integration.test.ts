@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
-import { createDefaultVision, visionToMarkdown } from "../../core/vision/serializer";
+import { emptyVision, visionToMarkdown } from "../../core/vision/serializer";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const SERVER_ENTRY = path.join(REPO_ROOT, "src/server/api-server.ts");
@@ -122,7 +122,7 @@ describe.sequential("server boot in a project it cannot write safely (GHSA-c6cm-
   it("boots with a vision events file over 1 MiB and keeps its history", async () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-boot-proj-"));
     fs.mkdirSync(path.join(projectDir, ".claude"));
-    fs.writeFileSync(path.join(projectDir, ".claude/VISION.md"), visionToMarkdown(createDefaultVision()));
+    fs.writeFileSync(path.join(projectDir, ".claude/VISION.md"), visionToMarkdown({ ...emptyVision(), mission: "Ours" }));
     const events = Array.from({ length: 300 }, (_, i) => ({
       id: `e${i}`,
       timestamp: new Date(2026, 0, 1, 0, i).toISOString(),

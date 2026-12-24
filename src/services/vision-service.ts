@@ -134,11 +134,9 @@ export class VisionService extends BaseService {
     // Load canonical vision
     const loadResult = await this.loadCanonicalVision();
     if (loadResult.isErr()) {
-      if (loadResult.error.code === "FILE_NOT_FOUND") {
-        // Create default vision if none exists
-        await this.createDefaultVision();
-      } else {
-        // The file is there but was not loaded: a default would replace what it holds.
+      // Without a file the project has no vision yet, and none is made up. One that is there but was
+      // not loaded is left as it is.
+      if (loadResult.error.code !== "FILE_NOT_FOUND") {
         logger.error(`${loadResult.error.message}. The file is left as it is.`);
       }
     }
@@ -199,7 +197,8 @@ export class VisionService extends BaseService {
   ): Promise<Result<VisionData, IntegrationError>> {
     try {
       // It may have been repaired since. Without what the file holds, a partial update would drop the rest.
-      if (this.notLoaded) await this.loadCanonicalVision();
+      // And one may have come since, where there was none.
+      if (this.notLoaded || !this.visionData) await this.loadCanonicalVision();
       if (this.notLoaded) throw new Error("the vision file could not be loaded, so it is left as it is");
 
       // Merge with existing vision
@@ -245,12 +244,9 @@ export class VisionService extends BaseService {
       }
 
       // Update canonical vision
-      if (this.canonicalVision) {
-        this.canonicalVision = updateCanonicalFromVisionData(
-          this.canonicalVision,
-          newVision,
-        );
-      }
+      this.canonicalVision = this.canonicalVision
+        ? updateCanonicalFromVisionData(this.canonicalVision, newVision)
+        : createCanonicalFromVisionData(newVision);
 
       return Result.ok(newVision);
     } catch (error) {
@@ -510,54 +506,6 @@ export class VisionService extends BaseService {
    */
   getHistory(limit?: number): VisionUpdateEvent[] {
     return limit ? this.visionHistory.slice(-limit) : this.visionHistory;
-  }
-
-  /**
-   * Create default vision
-   */
-  private async createDefaultVision(): Promise<void> {
-    this.visionData = {
-      mission: "Build exceptional software with AI-powered orchestration",
-      goals: [
-        "Maximize development velocity",
-        "Ensure code quality and maintainability",
-        "Automate repetitive tasks",
-        "Enable seamless team collaboration",
-      ],
-      constraints: [
-        "Maintain backward compatibility",
-        "Ensure security best practices",
-        "Follow SOLID principles",
-        "Write comprehensive tests",
-      ],
-      successMetrics: [
-        "Code coverage > 80%",
-        "Build time < 5 minutes",
-        "Zero critical security issues",
-        "Developer satisfaction > 90%",
-      ],
-      timeframe: "6 months",
-      engagementMode: "builder",
-      createdAt: new Date(),
-      lastUpdated: new Date(),
-      version: 1,
-    };
-
-    this.canonicalVision = createCanonicalFromVisionData(this.visionData);
-
-    // Auto-save default vision
-    const config = this.config as VisionServiceConfig;
-    if (config.autoSave) {
-      const saved = await this.saveVision(this.visionData, "create");
-      if (saved.isErr()) {
-        // Someone else may have created the file since it was looked for: theirs counts.
-        await this.loadCanonicalVision();
-        if (this.notLoaded) {
-          this.visionData = null;
-          this.canonicalVision = null;
-        }
-      }
-    }
   }
 
   /**

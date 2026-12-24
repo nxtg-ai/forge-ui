@@ -78,8 +78,22 @@ export const VisionContent: React.FC<VisionContentProps> = ({
           )}
         </div>
 
+        {vision.isSample && (
+          <div className="mb-4 p-3 rounded-lg bg-amber-900/10 border border-amber-500/20 text-sm text-amber-300" data-testid="vision-sample-notice">
+            <p>
+              This is old sample text about forge-ui, not about your project. An earlier version wrote it
+              to .claude/VISION.md. Save your own mission to replace all of it, or delete the file.
+            </p>
+            {!isEditing && (
+              <button onClick={onStartEdit} className="mt-2 underline" data-testid="vision-sample-replace">
+                Replace it with your vision
+              </button>
+            )}
+          </div>
+        )}
+
         <EditableMission
-          mission={vision.mission || ""}
+          mission={isEditing && vision.isSample ? "" : vision.mission || ""}
           isEditing={isEditing}
           onSave={onMissionSave}
           onCancel={onCancelEdit}

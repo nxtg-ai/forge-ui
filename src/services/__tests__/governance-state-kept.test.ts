@@ -16,6 +16,7 @@ const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 import { replaceInside } from "../contained-fs";
 import { GovernanceStateManager } from "../governance-state-manager";
+import { StatusService } from "../status-service";
 import type { SentinelEntry } from "../../types/governance.types";
 
 const STATE = ".claude/governance.json";
@@ -455,13 +456,14 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
 
 describe("the runtime file", () => {
   it("keeps its log when governance.json is missing", async () => {
+    put(STATE, JSON.stringify(OWN));
     await start();
     await manager.appendSentinelLog({ ...entry, message: "before" });
     fs.rmSync(p(STATE));
     expect((await start()).found).toBe("part");
     await manager.appendSentinelLog(entry);
     expect(messages()).toEqual(["before", "new entry"]);
-    expect(fs.existsSync(p(STATE))).toBe(true);
+    expect(fs.existsSync(p(STATE))).toBe(false);
   });
 
   it.each([
@@ -531,9 +533,72 @@ it("a file that is to be set aside stays in place when the new one cannot be wri
   expect(kept()).toEqual([]);
 });
 
-it("a project with neither file still gets a new state", async () => {
-  const { state, found } = await start();
-  expect(found).toBe("none");
-  expect(JSON.parse(read(STATE)).constitution).toEqual(state.constitution);
-  expect((await manager.loadOrCreateState()).found).toBe("whole");
+describe("a project with neither file", () => {
+  const SAMPLE = {
+    directive: "Build and ship NXTG-Forge — AI-powered development governance",
+    vision: ["Multi-agent orchestration via MCP", "Real-time governance dashboard", "Quality gates that guide, not block"],
+    status: "EXECUTION",
+    confidence: 75,
+  };
+
+  it("works without a governance.json, and gets none for being looked at", async () => {
+    const { state, found } = await start();
+    expect(found).toBe("none");
+    expect(state).toMatchObject({ constitution: {}, workstreams: [] });
+    await manager.appendSentinelLog(entry);
+    expect((await manager.readState()).constitution).toEqual({});
+    expect(messages()).toEqual(["new entry"]);
+    expect(fs.existsSync(p(".claude"))).toBe(false);
+    expect(fs.readdirSync(p(".forge")).sort()).toEqual([".gitignore", "governance-runtime.json"]);
+  });
+
+  it("gets one with only what was given, once there is something to keep", async () => {
+    await start();
+    expect(await manager.setDirective("Sell shoes")).toBe(true);
+    const written = JSON.parse(read(STATE)) as { constitution: Record<string, unknown> };
+    expect(Object.keys(written)).toEqual(["version", "constitution", "workstreams"]);
+    expect(written.constitution).toEqual({ directive: "Sell shoes", updatedBy: "dashboard", updatedAt: expect.any(String) });
+    expect(await manager.setDirective("Something else")).toBe(false);
+    expect(JSON.parse(read(STATE))).toEqual(written);
+  });
+
+  it("our old sample text stays until a person replaces it, then goes as a whole", async () => {
+    const old = JSON.stringify({ version: 1, constitution: SAMPLE, workstreams: [] }, null, 2) + "\n";
+    put(STATE, old);
+    await start();
+    await manager.appendSentinelLog(entry);
+    expect(read(STATE)).toBe(old);
+    expect(await manager.setDirective("Sell shoes")).toBe(true);
+    expect(read(STATE)).not.toMatch(/NXTG|orchestration|EXECUTION|75/);
+  });
+
+  it("the numbers of our sample do not count for the health score, those of a person do", async () => {
+    const governanceFactor = async (constitution: object) => {
+      put(STATE, JSON.stringify({ ...OWN, constitution }));
+      return (await new StatusService(dir).getLiveContext()).health.factors.find((f) => f.label === "Governance")?.value;
+    };
+    vi.stubEnv("FORGE_BIN", "/nonexistent/forge");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", dir);
+    expect(await governanceFactor(SAMPLE)).toBeUndefined();
+    expect(await governanceFactor({})).toBeUndefined();
+    expect(await governanceFactor({ ...SAMPLE, directive: "Sell shoes" })).toBe(20);
+    vi.unstubAllEnvs();
+  }, 30_000);
+
+  it("does not touch a constitution with one word changed, or one of another product", async () => {
+    put(STATE, JSON.stringify({ ...OWN, constitution: { ...SAMPLE, confidence: 80 } }));
+    expect(await manager.setDirective("Sell shoes")).toBe(false);
+    put(STATE, JSON.stringify({ version: "1.0.0", constitution: { principles: ["p"], constraints: [] } }));
+    expect(await manager.setDirective("Sell shoes")).toBe(true);
+    expect(JSON.parse(read(STATE))).toMatchObject({ version: "1.0.0", constitution: { principles: ["p"], directive: "Sell shoes" } });
+    put(STATE, "<<<<<<< HEAD");
+    await expect(manager.setDirective("Sell shoes")).rejects.toThrow(/left as it is/);
+    expect(read(STATE)).toBe("<<<<<<< HEAD");
+  });
+
+  it("leaves a .gitignore of somebody else alone", async () => {
+    put(".forge/.gitignore", "worktrees/\n");
+    await start();
+    expect(read(".forge/.gitignore")).toBe("worktrees/\n");
+  });
 });

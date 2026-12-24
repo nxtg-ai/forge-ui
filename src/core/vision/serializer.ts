@@ -65,63 +65,17 @@ export function visionToMarkdown(vision: CanonicalVision): string {
   return lines.join("\n");
 }
 
-/**
- * Create default vision
- */
-export function createDefaultVision(): CanonicalVision {
+/** A vision with nothing in it yet. It is never written to a project as it is. */
+export function emptyVision(): CanonicalVision {
   return {
     version: "1.0",
     created: new Date(),
     updated: new Date(),
-    mission:
-      "Build the Ultimate Chief of Staff for Developers - an AI-orchestrated system that amplifies developer productivity 10x",
-    principles: [
-      "Developer Experience First - Every feature must delight developers",
-      "Intelligence at Scale - Smart automation that learns and adapts",
-      "Enterprise Grade - Production-ready, secure, and reliable",
-      "Open and Extensible - Plugin architecture for infinite possibilities",
-      "Speed is a Feature - Sub-second responses, instant feedback",
-    ],
-    strategicGoals: [
-      {
-        id: "goal-1",
-        title: "Launch NXTG-Forge v3.0",
-        description: "Complete core infrastructure and orchestration engine",
-        priority: Priority.CRITICAL,
-        deadline: new Date("2026-02-01"),
-        status: "in-progress",
-        progress: 30,
-        metrics: [
-          "Bootstrap time < 30s",
-          "10+ parallel agents",
-          "Zero data loss",
-        ],
-      },
-      {
-        id: "goal-2",
-        title: "Build AI Agent Ecosystem",
-        description:
-          "Create 20+ specialized agents for different development tasks",
-        priority: Priority.HIGH,
-        deadline: new Date("2026-03-01"),
-        status: "not-started",
-        progress: 0,
-        metrics: ["20+ agents", "95% task success rate", "Agent marketplace"],
-      },
-    ],
-    currentFocus:
-      "Building core infrastructure and orchestration engine for v3.0 launch",
-    successMetrics: {
-      "Bootstrap Time": "< 30 seconds",
-      "Parallel Agents": "10+",
-      "State Recovery": "< 2 seconds",
-      "User Satisfaction": "> 90%",
-      "Code Coverage": "> 80%",
-    },
-    metadata: {
-      generator: "VisionManager",
-      environment: "development",
-    },
+    mission: "",
+    principles: [],
+    strategicGoals: [],
+    currentFocus: "",
+    successMetrics: {},
   };
 }
 

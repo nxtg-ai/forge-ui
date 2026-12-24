@@ -17,7 +17,9 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import type { RouteContext } from "../route-context";
 import { readCapped } from "../../services/contained-fs";
+import { MAX_DIRECTIVE_LENGTH, sanitizeInitText } from "../../services/init/types";
 import { getLogger } from "../../utils/logger";
+import { rateLimit, writeLimiter } from "../middleware";
 import type { GovernanceState } from "../../types/governance.types";
 
 const logger = getLogger("governance-routes");
@@ -51,6 +53,24 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       }
+    }
+  });
+
+  // PUT /directive - Write the project's directive, the first one or in place of our old sample text
+  router.put("/directive", rateLimit(writeLimiter), async (req, res) => {
+    const timestamp = new Date().toISOString();
+    try {
+      const given: unknown = (req.body as { directive?: unknown } | undefined)?.directive;
+      const directive = typeof given === "string" ? sanitizeInitText(given, MAX_DIRECTIVE_LENGTH).trim() : "";
+      if (!directive) return res.status(400).json({ success: false, error: "A directive needs some text", timestamp });
+      if (!(await ctx.governanceStateManager.setDirective(directive))) {
+        return res.status(409).json({ success: false, error: "This project has a directive of its own. Change it in .claude/governance.json", timestamp });
+      }
+      const state = await ctx.governanceStateManager.readState();
+      ctx.broadcast("governance.update", state);
+      res.json({ success: true, data: state.constitution, timestamp });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error instanceof Error ? error.message : "Unknown error", timestamp });
     }
   });
 

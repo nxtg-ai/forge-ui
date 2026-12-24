@@ -27,6 +27,7 @@ interface BackendVision {
   created?: string;
   updated?: string;
   version?: string | number;
+  isSample?: boolean;
 }
 
 /**
@@ -55,6 +56,7 @@ function mapBackendVisionToFrontend(backendData: BackendVision | null): VisionDa
       ? new Date(backendData.updated)
       : new Date(),
     version: typeof backendData.version === "string" ? 1 : backendData.version,
+    isSample: backendData.isSample === true,
   };
 }
 
@@ -71,9 +73,9 @@ export function useVision() {
 
     const response = await apiClient.getVision();
 
-    if (response.success && response.data) {
-      const mappedVision = mapBackendVisionToFrontend(response.data);
-      setVision(mappedVision);
+    if (response.success) {
+      // No data: the project has no vision yet, which is not an error.
+      setVision(mapBackendVisionToFrontend(response.data ?? null));
     } else {
       setError(response.error || "Failed to fetch vision");
     }

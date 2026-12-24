@@ -8,6 +8,8 @@ import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
 import { ContainedPathError, ensureDirInside, readCapped, readCappedBytes, removeInside, replaceInside, writeInside } from "./contained-fs";
+import { isSampleConstitution } from "../core/sample-texts";
+import { hideFromGit } from "./hide-from-git";
 import { canonicalStringify, mergeLists } from "./merge-lists";
 
 const logger = getLogger("governance-state-manager");
@@ -176,24 +178,15 @@ export class GovernanceStateManager {
   }
 
   /**
-   * Create a valid initial governance state with sensible defaults.
-   * Used to seed governance.json when it's missing or empty.
+   * A valid state with nothing in it. The directive, the vision and the confidence are the project's
+   * to write: what is not recorded is left out, never made up.
    */
   createInitialState(): GovernanceState {
     const now = new Date().toISOString();
     return {
       version: 1,
       timestamp: now,
-      constitution: {
-        directive: "Build and ship NXTG-Forge — AI-powered development governance",
-        vision: [
-          "Multi-agent orchestration via MCP",
-          "Real-time governance dashboard",
-          "Quality gates that guide, not block",
-        ],
-        status: "EXECUTION",
-        confidence: 75,
-      },
+      constitution: {},
       workstreams: [],
       sentinelLog: [],
       metadata: {
@@ -290,6 +283,12 @@ export class GovernanceStateManager {
         (error as NodeJS.ErrnoException).code === "ENOENT" ||
         (error instanceof Error && error.message === "Governance state not found")
       ) {
+        // A project with nothing of its own to say has only forge-ui's own half.
+        const runtime = await this.readRuntimeState();
+        if (Object.keys(runtime).length > 0) {
+          const state = this.normalizeForeignState(this.mergeHalves({}, runtime));
+          if (this.isValidState(state)) return this.asRead(state);
+        }
         throw new Error("Governance state not found");
       }
       throw error;
@@ -467,6 +466,7 @@ export class GovernanceStateManager {
 
     // Runtime half → untracked path. Atomic write via temp file. One that cannot be read whole is
     // kept under another name, as it is.
+    await hideFromGit(this.projectRoot, ".forge", [".gitignore", "governance-runtime.json*", "checkpoints/"]);
     const keptAs = await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...this.splitState(rotatedState).runtime }, null, 2), {
       maxBytes: MAX_STATE_BYTES,
       keepOld: runtimeOnDisk.status === "broken",
@@ -476,7 +476,7 @@ export class GovernanceStateManager {
 
     // Create backup if enabled. Not of a state that stands in for an unreadable file: enough of
     // those would push the last good backup out.
-    if (config.stateManagement.backupEnabled && onDisk.status !== "broken") {
+    if (config.stateManagement.backupEnabled && onDisk.status !== "broken" && (onDisk.status === "ok" || this.hasContent(this.splitState(rotatedState).versioned))) {
       await this.createBackup(rotatedState);
     }
   }
@@ -502,6 +502,7 @@ export class GovernanceStateManager {
       return;
     }
     const { versioned } = this.splitState(state);
+    if (onDisk.status === "missing" && !this.hasContent(versioned)) return;
     if (onDisk.status === "ok") {
       if (!Object.hasOwn(onDisk.data, "workstreams") && state.workstreams.length === 0) delete versioned.workstreams;
       if (!Object.hasOwn(onDisk.data, "version") && state.version === 1) delete versioned.version;
@@ -515,6 +516,28 @@ export class GovernanceStateManager {
     await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(ordered, null, 2) + "\n", {
       maxBytes: MAX_STATE_BYTES,
     });
+  }
+
+  /** Whether there is anything in a versioned half that is worth a file in the project. */
+  private hasContent({ version: _version, constitution, workstreams, ...others }: Record<string, unknown>): boolean {
+    const empty = (value: unknown) => value === undefined || value === null || Object.keys(value).length === 0;
+    return !empty(constitution) || !empty(workstreams) || Object.keys(others).length > 0;
+  }
+
+  /**
+   * Write the project's directive. Our old sample text is replaced as a whole. A constitution that
+   * somebody wrote is not changed from here: false.
+   */
+  async setDirective(directive: string): Promise<boolean> {
+    if ((await this.readHalf(this.statePath)).status === "broken") {
+      throw new Error(`${STATE_FILE} could not be read whole, so it is left as it is until it is repaired`);
+    }
+    const { state } = await this.loadOrCreateState();
+    if (state.constitution.directive && !isSampleConstitution(state.constitution)) return false;
+    const own = isSampleConstitution(state.constitution) ? {} : state.constitution;
+    state.constitution = { ...own, directive, updatedBy: "dashboard", updatedAt: new Date().toISOString() };
+    await this.writeState(state);
+    return true;
   }
 
   /**
@@ -575,6 +598,7 @@ export class GovernanceStateManager {
         .toISOString()
         .replace(/:/g, "-")
         .split(".")[0];
+      await hideFromGit(this.projectRoot, BACKUP_DIR);
       // Write backup (creates the backup folder inside the project if needed)
       await writeInside(this.projectRoot, `${BACKUP_DIR}/state-${timestamp}.json`, JSON.stringify(state, null, 2), {
         maxBytes: MAX_STATE_BYTES,

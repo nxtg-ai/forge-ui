@@ -122,7 +122,8 @@ async function startServer(stubBody: string): Promise<Running> {
   const project = path.join(root, "project");
   const bin = path.join(root, "bin");
   const launches = path.join(root, "launches.log");
-  fs.mkdirSync(project);
+  fs.mkdirSync(path.join(project, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(project, ".claude/governance.json"), JSON.stringify({ version: 1, constitution: { directive: "Ours", confidence: 40 }, workstreams: [] }));
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh\necho $$ >> '${launches}'\n${stubBody}\n`, { mode: 0o755 });
 

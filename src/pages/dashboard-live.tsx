@@ -88,7 +88,7 @@ const DASHBOARD_SHORTCUTS: KeyboardShortcut[] = [
 ];
 
 // Dashboard with real-time integration
-const LiveDashboard: React.FC = () => {
+const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }) => {
   const { toast } = useToast();
   const { mode: engagementMode, setMode } = useEngagement();
 
@@ -491,6 +491,7 @@ const LiveDashboard: React.FC = () => {
                 agentActivity={[]}
                 onModeChange={setMode}
                 currentMode={engagementMode}
+                onOpenVision={onOpenVision}
               />
             </motion.div>
           )}
@@ -567,11 +568,11 @@ const LiveDashboard: React.FC = () => {
 };
 
 // Wrap with providers
-const DashboardPage: React.FC = () => {
+const DashboardPage: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }) => {
   return (
     <EngagementProvider>
       <ToastProvider>
-        <LiveDashboard />
+        <LiveDashboard onOpenVision={onOpenVision} />
       </ToastProvider>
     </EngagementProvider>
   );

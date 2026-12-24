@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { promises as fs } from "fs";
 import * as path from "path";
 import { VisionManager } from "../vision";
+import { visionToMarkdown } from "../vision/serializer";
 import {
   Priority,
   CanonicalVision,
@@ -68,6 +69,12 @@ describe("VisionManager", () => {
     },
   });
 
+  /** A project that has a vision of its own, as a person wrote it. */
+  const writeOwnVision = async () => {
+    await fs.mkdir(path.join(testProjectPath, ".claude"), { recursive: true });
+    await fs.writeFile(path.join(testProjectPath, ".claude", "VISION.md"), visionToMarkdown(createTestVision()));
+  };
+
   describe("initialize", () => {
     it("should create vision directory", async () => {
       await manager.initialize();
@@ -76,16 +83,18 @@ describe("VisionManager", () => {
       expect(stats.isDirectory()).toBe(true);
     });
 
-    it("should create default vision when none exists", async () => {
+    it("writes nothing and makes no vision up when the project has none", async () => {
       await manager.initialize();
-      const vision = manager.getCurrentVision();
-      expect(vision).not.toBeNull();
-      expect(vision?.mission).toBeTruthy();
-      expect(vision?.principles.length).toBeGreaterThan(0);
+      expect(await manager.getVision()).toBeNull();
+      expect(manager.getVisionForClient()).toBeNull();
+      expect(await manager.getVisionHistory()).toEqual([]);
+      expect(manager.isHealthy()).toBe(true);
+      expect(await fs.readdir(path.join(testProjectPath, ".claude"))).toEqual([]);
     });
 
     it("should load existing vision file", async () => {
       // Create a vision file first
+      await writeOwnVision();
       await manager.initialize();
       const originalVision = manager.getCurrentVision();
 
@@ -293,6 +302,7 @@ Test
 
   describe("updateVision", () => {
     beforeEach(async () => {
+      await writeOwnVision();
       await manager.initialize();
     });
 
@@ -370,13 +380,30 @@ Test
       expect(updateEvents.length).toBeGreaterThan(0);
     });
 
-    it("should throw error when no vision loaded", async () => {
-      const emptyManager = new VisionManager(
-        path.join(testProjectPath, "empty"),
-      );
-      await expect(
-        emptyManager.updateVision({ mission: "Test" })
-      ).rejects.toThrow("No vision loaded");
+    it("writes the first vision of a project, with nothing in it that was not given", async () => {
+      const first = new VisionManager(path.join(testProjectPath, "empty"));
+      await fs.mkdir(path.join(testProjectPath, "empty"));
+      await first.initialize();
+      const vision = await first.updateVision({ mission: "Sell shoes" });
+      expect(vision).toMatchObject({ version: "1.0", mission: "Sell shoes", principles: [], strategicGoals: [], currentFocus: "", successMetrics: {} });
+      expect((await first.getVisionHistory()).map((e) => [e.type, e.actor, e.newVersion])).toEqual([["created", "user", "1.0"]]);
+      expect(first.getVisionForClient()).toMatchObject({ mission: "Sell shoes", isSample: false });
+    });
+
+    it("does not write over a vision that came after the project was opened without one", async () => {
+      const late = new VisionManager(path.join(testProjectPath, "late"));
+      await fs.mkdir(path.join(testProjectPath, "late"));
+      await late.initialize();
+      const pulled = visionToMarkdown({ ...createTestVision(), currentFocus: "From a colleague" });
+      await fs.writeFile(path.join(testProjectPath, "late", ".claude", "VISION.md"), pulled);
+      expect(await late.updateVision({ mission: "Mine" })).toMatchObject({ mission: "Mine", currentFocus: "From a colleague" });
+
+      const broken = new VisionManager(path.join(testProjectPath, "late"));
+      await fs.writeFile(path.join(testProjectPath, "late", ".claude", "VISION.md"), "x".repeat(200 * 1024));
+      await expect(broken.initialize()).rejects.toThrow();
+      expect(broken.isHealthy()).toBe(false);
+      await expect(broken.updateVision({ mission: "Mine" })).rejects.toThrow();
+      expect((await fs.stat(path.join(testProjectPath, "late", ".claude", "VISION.md"))).size).toBe(200 * 1024);
     });
 
     it("should accept empty values in schema", async () => {
@@ -443,6 +470,7 @@ Test
 
   describe("checkAlignment", () => {
     beforeEach(async () => {
+      await writeOwnVision();
       await manager.initialize();
     });
 
@@ -575,6 +603,7 @@ Test
   describe("getVisionHistory", () => {
     beforeEach(async () => {
       await manager.initialize();
+      await manager.updateVision({ mission: "First" });
     });
 
     it("should return vision event history", async () => {
@@ -587,7 +616,7 @@ Test
       const history = await manager.getVisionHistory();
       const createdEvent = history.find(e => e.type === "created");
       expect(createdEvent).toBeDefined();
-      expect(createdEvent?.actor).toBe("system");
+      expect(createdEvent?.actor).toBe("user");
     });
 
     it("should record update events", async () => {
@@ -704,10 +733,11 @@ Test
 
   describe("API compatibility methods", () => {
     it("should getVision when vision exists", async () => {
+      await writeOwnVision();
       await manager.initialize();
       const vision = await manager.getVision();
       expect(vision).toBeDefined();
-      expect(vision.mission).toBeTruthy();
+      expect(vision?.mission).toBe("Build amazing software");
     });
 
     it("should load vision if not loaded", async () => {
@@ -745,6 +775,7 @@ Test
     });
 
     it("should return vision after initialization", async () => {
+      await writeOwnVision();
       await manager.initialize();
       const vision = manager.getCurrentVision();
       expect(vision).not.toBeNull();
@@ -754,6 +785,7 @@ Test
 
   describe("version increment", () => {
     beforeEach(async () => {
+      await writeOwnVision();
       await manager.initialize();
     });
 
@@ -937,8 +969,7 @@ Test
       await manager.initialize();
       const history = await manager.getVisionHistory();
 
-      // Should have created event even though file was empty
-      expect(history.length).toBeGreaterThan(0);
+      expect(history).toEqual([]);
     });
   });
 

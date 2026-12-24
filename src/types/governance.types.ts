@@ -79,13 +79,13 @@ export interface WorkerSummary {
  */
 export interface Constitution {
   /** Primary directive statement */
-  directive: string;
+  directive?: string;
   /** Vision points defining success criteria */
-  vision: string[];
+  vision?: string[];
   /** Current execution phase */
-  status: ConstitutionStatus;
+  status?: ConstitutionStatus;
   /** Confidence level (0-100) in current approach */
-  confidence: number;
+  confidence?: number;
   /** Agent or user who last updated constitution */
   updatedBy?: string;
   /** ISO 8601 timestamp of last update */

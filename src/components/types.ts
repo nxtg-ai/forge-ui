@@ -12,6 +12,8 @@ export interface VisionData {
   createdAt?: Date;
   lastUpdated?: Date;
   version?: number;
+  /** The text that an older forge-ui wrote into projects without a vision, unchanged */
+  isSample?: boolean;
 }
 
 export interface Goal {

@@ -347,7 +347,7 @@ describe("StatusService", () => {
       expect(result.isOk()).toBe(true);
       if (result.isOk()) {
         expect(result.value.governance.status).toBe("unknown");
-        expect(result.value.governance.confidence).toBe(0);
+        expect(result.value.governance.confidence).toBeNull();
       }
     });
 

@@ -3,6 +3,7 @@
  * Gathers comprehensive project state for /frg-status command
  */
 
+import { isSampleConstitution } from "../core/sample-texts";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { readCapped } from "./contained-fs";
@@ -65,7 +66,8 @@ export interface BuildStatus {
 
 export interface GovernanceHealth {
   status: "active" | "blocked" | "pending" | "unknown";
-  confidence: number;
+  /** Null when the project has recorded none. */
+  confidence: number | null;
   workstreamsActive: number;
   workstreamsBlocked: number;
   tasksPending: number;
@@ -377,6 +379,9 @@ export class StatusService {
       const data = await readCapped(governancePath);
       const governance: GovernanceState = JSON.parse(data);
 
+      // The numbers in our old sample text were never measured.
+      const constitution = isSampleConstitution(governance.constitution) ? undefined : governance.constitution;
+
       const workstreams = governance.workstreams || [];
       const activeWorkstreams = workstreams.filter(
         (ws) => ws.status === "active" || ws.status === "completed",
@@ -400,12 +405,12 @@ export class StatusService {
       }
 
       return {
-        status: governance.constitution?.status?.toLowerCase() as
+        status: (constitution?.status?.toLowerCase() ?? "unknown") as
           | "active"
           | "blocked"
           | "pending"
           | "unknown",
-        confidence: governance.constitution?.confidence || 0,
+        confidence: constitution?.confidence ?? null,
         workstreamsActive: activeWorkstreams.length,
         workstreamsBlocked: blockedWorkstreams.length,
         tasksPending,
@@ -414,7 +419,7 @@ export class StatusService {
     } catch (error) {
       return {
         status: "unknown",
-        confidence: 0,
+        confidence: null,
         workstreamsActive: 0,
         workstreamsBlocked: 0,
         tasksPending: 0,
@@ -652,20 +657,24 @@ export class StatusService {
       totalTests > 0 ? Math.round((tests.passing / totalTests) * 30) : 15;
     factors.push({ label: "Test health", value: testScore, max: 30 });
 
-    // Governance (20 pts): based on confidence and blocked workstreams
-    const govScore = Math.round(governance.confidence * 20) -
-      governance.workstreamsBlocked * 5;
-    factors.push({
-      label: "Governance",
-      value: Math.max(0, Math.min(20, govScore)),
-      max: 20,
-    });
+    // Governance (20 pts): based on confidence and blocked workstreams. Without a recorded
+    // confidence there is nothing to rate, and the score counts what the other factors give.
+    if (governance.confidence !== null) {
+      const govScore = Math.round(governance.confidence * 20) -
+        governance.workstreamsBlocked * 5;
+      factors.push({
+        label: "Governance",
+        value: Math.max(0, Math.min(20, govScore)),
+        max: 20,
+      });
+    }
 
     // Sync status (20 pts): lose points if behind remote
     const syncScore = Math.max(0, 20 - git.behind * 5);
     factors.push({ label: "Sync status", value: syncScore, max: 20 });
 
-    const score = factors.reduce((sum, f) => sum + f.value, 0);
+    const possible = factors.reduce((sum, f) => sum + f.max, 0);
+    const score = Math.round((factors.reduce((sum, f) => sum + f.value, 0) / possible) * 100);
     return { score: Math.min(100, Math.max(0, score)), factors };
   }
 

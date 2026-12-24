@@ -18,7 +18,8 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
 
   router.get("/", async (req, res) => {
     try {
-      const vision = await ctx.visionSystem.getVision();
+      await ctx.visionSystem.getVision();
+      const vision = ctx.visionSystem.getVisionForClient();
       res.json({
         success: true,
         data: vision,
@@ -40,9 +41,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     async (req, res) => {
       try {
         // The parsed body: only the schema's fields, never unknown request keys.
-        const vision = await ctx.visionSystem.updateVision(
+        await ctx.visionSystem.updateVision(
           visionUpdateSchema.parse(req.body) as unknown as VisionUpdate,
         );
+        const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({
           success: true,
@@ -66,7 +68,8 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     async (req, res) => {
       try {
         const { text } = visionCaptureSchema.parse(req.body);
-        const vision = await ctx.visionSystem.captureVision(text);
+        await ctx.visionSystem.captureVision(text);
+        const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({
           success: true,

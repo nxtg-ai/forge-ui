@@ -44,6 +44,7 @@ describe("Feature Routes", () => {
       } as any,
       visionSystem: {
         getVision: vi.fn(),
+        getVisionForClient: vi.fn(),
         updateVision: vi.fn(),
         captureVision: vi.fn(),
         getVisionHistory: vi.fn(),
@@ -129,7 +130,7 @@ describe("Feature Routes", () => {
         mission: "Test mission",
         goals: ["Goal 1", "Goal 2"],
       };
-      vi.mocked(mockCtx.visionSystem.getVision).mockResolvedValue(mockVision);
+      vi.mocked(mockCtx.visionSystem.getVisionForClient).mockReturnValue(mockVision as never);
 
       const res = await request(app)
         .get("/api/vision")
@@ -139,6 +140,12 @@ describe("Feature Routes", () => {
       expect(res.body.data).toEqual(mockVision);
       expect(res.body.timestamp).toBeDefined();
       expect(mockCtx.visionSystem.getVision).toHaveBeenCalledOnce();
+    });
+
+    it("answers null, not an error, for a project without a vision", async () => {
+      vi.mocked(mockCtx.visionSystem.getVisionForClient).mockReturnValue(null);
+      const res = await request(app).get("/api/vision").expect(200);
+      expect(res.body).toMatchObject({ success: true, data: null });
     });
 
     it("handles errors gracefully", async () => {
@@ -160,7 +167,7 @@ describe("Feature Routes", () => {
         mission: "Updated mission",
         goals: ["New goal"],
       };
-      vi.mocked(mockCtx.visionSystem.updateVision).mockResolvedValue(updatedVision);
+      vi.mocked(mockCtx.visionSystem.getVisionForClient).mockReturnValue(updatedVision as never);
 
       const res = await request(app)
         .put("/api/vision")
@@ -192,7 +199,7 @@ describe("Feature Routes", () => {
         mission: "Captured from text",
         goals: [],
       };
-      vi.mocked(mockCtx.visionSystem.captureVision).mockResolvedValue(capturedVision);
+      vi.mocked(mockCtx.visionSystem.getVisionForClient).mockReturnValue(capturedVision as never);
 
       const res = await request(app)
         .post("/api/vision/capture")

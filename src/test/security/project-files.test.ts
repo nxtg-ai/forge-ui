@@ -178,6 +178,7 @@ describe("the vision history survives an update too large to keep", () => {
   it("keeps the earlier events and records the large one without its data", async () => {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
+    await manager.updateVision({ mission: "zero" });
     await manager.updateVision({ mission: "one" });
     await manager.updateVision({ mission: "two" });
     // Goal metrics are not part of VISION.md, so this passes that file's own limit.
@@ -220,6 +221,8 @@ describe("the vision history survives an update too large to keep", () => {
 
 describe("governance and status files are read with a limit", () => {
   const manager = () => new GovernanceStateManager(projectDir);
+  /** A state that is worth a governance.json. */
+  const ownState = () => ({ ...manager().createInitialState(), constitution: { directive: "Ours", status: "EXECUTION" as const } });
   const entry = { type: "INFO", severity: "low", source: "test", message: "m" } as Parameters<GovernanceStateManager["appendSentinelLog"]>[0];
 
   it.runIf(process.platform === "linux")("does not read a device behind governance.json", async () => {
@@ -231,7 +234,7 @@ describe("governance and status files are read with a limit", () => {
   });
 
   it.runIf(process.platform === "linux")("treats a device behind the runtime file like a missing one", async () => {
-    await manager().writeState(manager().createInitialState());
+    await manager().writeState(ownState());
     const outcome = () => manager().readState().then(() => "read", (e: Error) => e.message);
     fs.rmSync(p(".forge/governance-runtime.json"));
     const missing = await outcome();
@@ -255,26 +258,26 @@ describe("governance and status files are read with a limit", () => {
   });
 
   it("still reads a state file that is a link to a regular file", async () => {
-    await manager().writeState(manager().createInitialState());
+    await manager().writeState(ownState());
     fs.renameSync(p(".claude/governance.json"), p("elsewhere.json"));
     fs.symlinkSync(p("elsewhere.json"), p(".claude/governance.json"));
     expect((await manager().readState()).constitution.status).toBe("EXECUTION");
   });
 
   it.each([17, 65])("does not write a new state while the runtime file is %i MiB and governance.json is missing", async (mib) => {
-    await manager().writeState(manager().createInitialState());
+    await manager().writeState(ownState());
     fs.rmSync(p(".claude/governance.json"));
     const size = mib * 1024 * 1024;
     // Valid JSON of that size: the file's own content and spaces.
     fs.writeFileSync(p(".forge/governance-runtime.json"), fs.readFileSync(p(".forge/governance-runtime.json"), "utf-8").padEnd(size));
-    await expect(manager().writeState(manager().createInitialState())).rejects.toThrow(/over the/);
+    await expect(manager().writeState(ownState())).rejects.toThrow(/over the/);
     await expect(manager().appendSentinelLog(entry)).rejects.toThrow(/over the/);
     expect(fs.statSync(p(".forge/governance-runtime.json")).size).toBe(size);
     expect(fs.existsSync(p(".claude/governance.json"))).toBe(false);
   });
 
   it.each([".claude/governance.json", ".forge/governance-runtime.json"])("never replaces an oversized %s with a new state", async (file) => {
-    await manager().writeState(manager().createInitialState());
+    await manager().writeState(ownState());
     const size = 65 * 1024 * 1024;
     fs.truncateSync(p(file), size); // sparse: takes no space
     await expect(manager().appendSentinelLog(entry)).rejects.toThrow(/over the/);

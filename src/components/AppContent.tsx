@@ -245,7 +245,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
 
       {/* Full-width AppShell views - rendered outside constrained main */}
       <Suspense fallback={<LazyLoadFallback />}>
-        {currentView === "dashboard" && <DashboardLive />}
+        {currentView === "dashboard" && <DashboardLive onOpenVision={() => setCurrentView("vision-display")} />}
         {currentView === "vision-display" && <VisionPage />}
         {currentView === "command" && <CommandPage />}
         {currentView === "architect" && <ArchitectPage />}

@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.20] - 2026-12-24
+
+forge-ui is a **Public preview**. This release stops forge-ui from writing its own sample text into your projects. **Upgrade from v3.5.19.**
+
+**What happened:** when you opened a project that had no vision, forge-ui wrote one for you, about forge-ui itself: "Build the Ultimate Chief of Staff for Developers", with our goals and principles. It also wrote a `governance.json` with our directive and a confidence of 75 % that nobody had measured. The dashboard showed all of it as if it were yours. Versions up to 3.5.19 did this.
+
+**How to find and remove it:** open the project in this version. If the text is still ours, word for word, the Dashboard, the Vision view and the Constitution card say so and offer to replace it. forge-ui never changes or removes these files by itself. By hand:
+
+- Look at `.claude/VISION.md`. If it is about "NXTG-Forge" or a "Chief of Staff" and you did not write that, delete it. Delete `.claude/vision-events.json` too, unless it has changes of your own.
+- Look at `constitution` in `.claude/governance.json`. If the directive is "Build and ship NXTG-Forge" and you did not write that, replace the value of `constitution` with `{}`. Keep the rest of the file.
+- If you had committed these files, commit the change.
+
+### Fixed
+
+- A project without a vision stays without one until you write it. The Dashboard and the Vision view say so and offer to write it. Saving your own mission replaces our sample as a whole, with its goals.
+- Opening a project no longer shows up in `git status`. forge-ui writes `governance.json` once there is something of yours to keep in it, and `data/feedback.json` with the first feedback. The files it keeps for itself in `.claude/state`, `.claude/governance/backups` and `.forge` are hidden by a `.gitignore` beside them, unless you have one there already.
+- The health estimate leaves out governance when no confidence is recorded, and scales the other parts to 100. Before, it gave our made-up 75 % full points. Your score can change.
+- The Constitution card also works with the `governance.json` that `forge init` writes, which has no directive.
+- "Check Alignment" no longer shows a made-up score of 75 % when the check failed.
+- A vision that came with a `git pull` into a project you had opened without one is not written over.
+
+### Known issues
+
+- When `forge init` runs after forge-ui, it writes its own `.forge/.gitignore`, and `.forge/governance-runtime.json` shows up in `git status` again.
+- Some values on the dashboard are still fixed and not measured, for example "Velocity". We are working on them.
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- forge-ui looks for `MEMORY.md` only in a few folders, not in that of the open project, so in most projects an agent's prompt gets no notes yet. It can also take the notes of another project of yours, when that folder has `nxtg-forge` in its name.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.19] - 2026-12-24
 
 forge-ui is a **Public preview**. This release keeps the workstreams of both sides when a pull and forge-ui changed them at the same time. **Upgrade from v3.5.18.**
