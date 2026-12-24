@@ -208,6 +208,18 @@ describe("useDashboardData", () => {
     expect(result.current.visionData.successMetrics).toContain("Simple metric");
   });
 
+  // NEXUS: GoPMO 1.18.7.7.22
+  it.each([
+    ["no vision", { ok: true, status: 200, json: async () => ({ success: true, data: null }) }, false],
+    ["a vision that the server cannot read", { ok: false, status: 500, json: async () => ({ success: false, error: "Invalid" }) }, true],
+  ])("tells %s apart", async (_name, answer, notRead) => {
+    const others = createFetchMock();
+    global.fetch = vi.fn(async (url: string) => (url.includes("/api/vision") ? answer : others(url))) as unknown as typeof fetch;
+    const { result } = renderHook(() => useDashboardData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.visionData).toMatchObject({ mission: "", notRead });
+  });
+
   it("should use fallback data when API returns null", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
