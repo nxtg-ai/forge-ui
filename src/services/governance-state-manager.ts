@@ -7,7 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
-import { ContainedPathError, ensureDirInside, readCapped, removeInside, replaceInside, writeInside } from "./contained-fs";
+import { ContainedPathError, ensureDirInside, readCapped, removeInside, replaceInside, setAsideInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -25,11 +25,11 @@ const BACKUP_DIR = ".claude/governance/backups";
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
 
 /**
- * Whether the state could not be read because of what is on disk (a device, a file over the limit)
- * and not because it is missing or broken. Nothing may be written in its place then. A state file
- * reached through a link is still read, as it always was; only writes refuse links.
+ * Whether a file could not be read because of what is on disk (a device, a file over the limit) and
+ * not because it is missing or broken. A file reached through a link is still read, as it always
+ * was; only writes refuse links.
  */
-export function isRefusedState(error: unknown): boolean {
+function isRefused(error: unknown): boolean {
   return error instanceof ContainedPathError;
 }
 
@@ -49,6 +49,7 @@ export class GovernanceStateManager {
   private runtimePath: string;
   private configPath: string;
   private backupDir: string;
+  private brokenStateReported = false;
 
   constructor(projectRoot: string) {
     this.projectRoot = projectRoot;
@@ -154,6 +155,7 @@ export class GovernanceStateManager {
   /** Switch to a different project root (for multi-project support) */
   setProjectRoot(newRoot: string): void {
     this.projectRoot = newRoot;
+    this.brokenStateReported = false;
     this.statePath = path.join(newRoot, ".claude/governance.json");
     this.runtimePath = path.join(newRoot, ".forge/governance-runtime.json");
     this.configPath = path.join(newRoot, ".claude/governance/config.json");
@@ -172,7 +174,12 @@ export class GovernanceStateManager {
         throw new Error("Governance state not found");
       }
 
-      const parsed = JSON.parse(data) as Record<string, unknown>;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(data) as Record<string, unknown>;
+      } catch (error) {
+        throw new Error(`${STATE_FILE} is not valid JSON, so it is left as it is until it is repaired: ${error instanceof Error ? error.message : error}`);
+      }
 
       // Overlay runtime state from the untracked file. When it is absent we
       // fall back to whatever the versioned file still carries, which
@@ -216,27 +223,70 @@ export class GovernanceStateManager {
   }
 
   /**
-   * True when the versioned half differs from what is on disk — including the
-   * legacy case where the tracked file still carries runtime fields that this
-   * write will strip (a one-time migration).
+   * The state to start from: everything both files hold, and defaults only for what is missing.
+   * - `whole`: both halves were there (or one file from before the split that holds everything).
+   * - `part`: something was missing or unreadable and is a default in `state`.
+   * - `none`: neither file exists.
+   *
+   * Throws when a file cannot be looked at (over the limit, no permission): nothing may be written
+   * then. A fresh clone has only governance.json, because .forge/ is not committed (#153).
    */
-  private async versionedStateChanged(
-    versioned: Record<string, unknown>,
-  ): Promise<boolean> {
-    try {
-      const onDisk = await readCapped(this.statePath, { maxBytes: MAX_STATE_BYTES });
-      // Compare CONTENT, not bytes. A raw string compare treats cosmetic
-      // differences — a trailing newline from `jq`, a different key order —
-      // as a change and rewrites the tracked file on every boot, which is the
-      // exact tree-dirtying this split exists to stop.
-      return (
-        this.canonicalStringify(JSON.parse(onDisk)) !==
-        this.canonicalStringify(versioned)
-      );
-    } catch (error) {
-      if (isRefusedState(error)) throw error;
-      return true; // missing, empty, or unparseable — write it
+  async loadOrCreateState(): Promise<{ state: GovernanceState; found: "whole" | "part" | "none" }> {
+    const versioned = await this.readHalf(this.statePath);
+    const runtime = await this.readHalf(this.runtimePath);
+    const kept = { ...versioned.data, ...runtime.data };
+    if (versioned.status === "ok" && runtime.status !== "broken" && this.isValidState(kept)) {
+      return { state: kept, found: "whole" };
     }
+    return {
+      state: { ...this.createInitialState(), ...kept } as GovernanceState,
+      found: versioned.status === "missing" && runtime.status === "missing" ? "none" : "part",
+    };
+  }
+
+  /**
+   * One of the two files, as far as it can be read. `broken` means it holds something that is not
+   * in `data`: it is not a JSON object, or a field forge-ui uses has the wrong type. Such a file
+   * must not be replaced without keeping it. A link to a device or a pipe reads as missing for the
+   * runtime file; the write refuses it.
+   */
+  private async readHalf(filePath: string): Promise<{
+    status: "ok" | "missing" | "broken";
+    data: Record<string, unknown>;
+  }> {
+    let text: string;
+    try {
+      text = await readCapped(filePath, { maxBytes: MAX_STATE_BYTES });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing", data: {} };
+      if (filePath === this.runtimePath && error instanceof ContainedPathError && error.reason !== "too-large") {
+        return { status: "missing", data: {} };
+      }
+      throw error;
+    }
+    if (!text.trim()) return { status: "missing", data: {} };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { status: "broken", data: {} };
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { status: "broken", data: {} };
+
+    const isObject = (v: unknown) => typeof v === "object" && !Array.isArray(v);
+    const usable: Record<string, (v: unknown) => boolean> = {
+      version: (v) => typeof v === "number" || typeof v === "string",
+      timestamp: (v) => typeof v === "string",
+      constitution: isObject,
+      metadata: isObject,
+      workstreams: Array.isArray,
+      sentinelLog: Array.isArray,
+    };
+    const entries = Object.entries(parsed);
+    // null says as much as a missing field: the default takes its place.
+    const data = entries.filter(([key, v]) => !(key in usable) || (v !== null && usable[key](v)));
+    const lost = entries.some(([key, v]) => key in usable && v !== null && !usable[key](v));
+    return { status: lost ? "broken" : "ok", data: Object.fromEntries(data) };
   }
 
   /**
@@ -301,10 +351,16 @@ export class GovernanceStateManager {
 
     const { versioned, runtime } = this.splitState(rotatedState);
 
-    // Both files are looked at before either is written: one that is refused (over the limit, a
-    // device) stays as it is, also when the other half is missing and the state is a new one.
-    await this.readRuntimeState();
-    const versionedChanged = await this.versionedStateChanged(versioned);
+    // Both files are looked at before either is written, so one that cannot be read (over the limit,
+    // no permission, a device) stops the write, whatever state it was called with.
+    const onDisk = await this.readHalf(this.statePath);
+    const runtimeOnDisk = await this.readHalf(this.runtimePath);
+
+    // A runtime file that cannot be read whole is kept under another name, as it is.
+    if (runtimeOnDisk.status === "broken") {
+      const keptAs = await setAsideInside(this.projectRoot, RUNTIME_FILE);
+      logger.warn(`${RUNTIME_FILE} could not be read whole. It is kept as ${keptAs}, and a new one is written.`);
+    }
 
     // Runtime half → untracked path. Atomic write via temp file.
     await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify(runtime, null, 2), {
@@ -313,8 +369,17 @@ export class GovernanceStateManager {
 
     // Versioned half → written ONLY when it actually changed. Runtime activity
     // must never dirty the git tree, so an unchanged constitution is left
-    // byte-identical rather than rewritten with a new timestamp.
-    if (versionedChanged) {
+    // byte-identical rather than rewritten with a new timestamp. The comparison is by CONTENT, not
+    // bytes: a trailing newline from `jq` or another key order is not a change.
+    //
+    // A file that cannot be read whole is the project's own (a merge conflict, say): it is never
+    // written over, and the person who can repair it is told.
+    if (onDisk.status === "broken") {
+      if (!this.brokenStateReported) {
+        this.brokenStateReported = true;
+        logger.warn(`${STATE_FILE} could not be read whole, so it is left as it is. Repair or remove it; until then changes to it are not saved.`);
+      }
+    } else if (onDisk.status === "missing" || this.canonicalStringify(onDisk.data) !== this.canonicalStringify(versioned)) {
       // Trailing newline keeps the file POSIX-clean and stable against tools
       // (jq, editors) that add one.
       await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
@@ -322,8 +387,9 @@ export class GovernanceStateManager {
       });
     }
 
-    // Create backup if enabled
-    if (config.stateManagement.backupEnabled) {
+    // Create backup if enabled. Not of a state that stands in for an unreadable file: enough of
+    // those would push the last good backup out.
+    if (config.stateManagement.backupEnabled && onDisk.status !== "broken") {
       await this.createBackup(rotatedState);
     }
   }
@@ -497,13 +563,11 @@ export class GovernanceStateManager {
   }
 
   /**
-   * True when a parsed file carries FOREIGN product data that a reseed would
-   * destroy — the only case worth migrating rather than reseeding.
+   * True when a parsed file is a governance state, whole or in part, so what
+   * is missing can be filled in.
    *
-   * The test is "would seeding a fresh state lose something another product
-   * owns?", not "does this look governance-ish". A bare `{version: 1}` or a
-   * lone `constitution` carries no foreign identity, so it still falls through
-   * to a fresh seed (which is byte-equivalent anyway). `project`,
+   * A `constitution` is the project's own, and all a fresh clone has (#153). A
+   * bare `{version: 1}` is not enough to read as a state. `project`,
    * `qualityGates`, and `metrics` are governance-mcp-owned; a NON-EMPTY
    * `workstreams` is shared state with real content to keep. NEXUS:
    * DIRECTIVE-NXTG-20260719-18 Leg B.
@@ -512,12 +576,12 @@ export class GovernanceStateManager {
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       return false;
     }
-    const hasForeignField = ["project", "qualityGates", "metrics"].some(
+    const hasOwnField = ["constitution", "project", "qualityGates", "metrics"].some(
       (k) => parsed[k] != null,
     );
     const hasContentWorkstreams =
       Array.isArray(parsed.workstreams) && parsed.workstreams.length > 0;
-    return hasForeignField || hasContentWorkstreams;
+    return hasOwnField || hasContentWorkstreams;
   }
 
   /**
@@ -546,7 +610,7 @@ export class GovernanceStateManager {
       return JSON.parse(data);
     } catch (error) {
       // Refused, not missing: its retention settings are unknown, and the default ones could drop entries.
-      if (isRefusedState(error)) throw error;
+      if (isRefused(error)) throw error;
       // Return default config if file doesn't exist
       const { DEFAULT_GOVERNANCE_CONFIG } =
         await import("../types/governance.types.js");
@@ -560,15 +624,7 @@ export class GovernanceStateManager {
   async appendSentinelLog(
     entry: Omit<SentinelEntry, "id" | "timestamp">,
   ): Promise<void> {
-    let state: GovernanceState;
-    try {
-      state = await this.readState();
-    } catch (error) {
-      if (isRefusedState(error)) throw error;
-      // State missing or corrupt — seed it first
-      logger.info("Governance state not found during appendSentinelLog, seeding initial state");
-      state = this.createInitialState();
-    }
+    const { state } = await this.loadOrCreateState();
 
     const newEntry: SentinelEntry = {
       id: `sentinel-${Date.now()}-${Math.random().toString(36).substring(7)}`,

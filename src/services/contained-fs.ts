@@ -399,6 +399,25 @@ async function replaceInsideNow(root: string, relPath: string, data: string, max
 }
 
 /**
+ * Give a project file another name beside it, "<name>.unreadable-<time>", so a new one can take its
+ * place and nothing in it is lost. Returns the new path, relative to the project.
+ */
+export async function setAsideInside(root: string, relPath: string): Promise<string> {
+  const { relDir, name } = splitFile(relPath);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const moved = await withDirInside(root, relDir, false, async (dir) => {
+    for (let n = 1; ; n++) {
+      const newName = `${name}.unreadable-${stamp}${n > 1 ? `-${n}` : ""}`;
+      if (await assertRegularOrMissing(`${dir.base}/${newName}`, newName)) continue; // taken
+      await fs.rename(`${dir.base}/${name}`, `${dir.base}/${newName}`);
+      return relDir ? `${relDir}/${newName}` : newName;
+    }
+  });
+  if (moved === null) throw Object.assign(new Error(`ENOENT: ${relPath} does not exist`), { code: "ENOENT" });
+  return moved;
+}
+
+/**
  * Read a project file, or null when it or a folder on the way to it does not exist. A symlink, a
  * hard link (it may be a file outside the project) and a file over the cap are refused.
  */

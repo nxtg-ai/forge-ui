@@ -21,7 +21,7 @@ import { CoordinationService } from "../core/coordination";
 import { BootstrapService } from "../core/bootstrap";
 import { MCPSuggestionEngine } from "../orchestration/mcp-suggestion-engine";
 import { RunspaceManager } from "../core/runspace-manager";
-import { GovernanceStateManager, isRefusedState } from "../services/governance-state-manager";
+import { GovernanceStateManager } from "../services/governance-state-manager";
 import type { GovernanceState } from "../types/governance.types";
 import { AgentWorkerPool } from "./workers";
 import { DEFAULT_POOL_CONFIG } from "./workers/types";
@@ -541,30 +541,22 @@ server.listen(PORT, HOST, async () => {
   logger.info(`PTY Bridge initialized at ws://localhost:${PORT}/terminal`);
 
   // Load, migrate, or seed governance state (BEFORE the watcher so the file
-  // exists). readState() now MIGRATES a foreign/partial governance.json in
-  // memory — e.g. governance-mcp's `{project, qualityGates, workstreams}` shape
-  // — instead of letting it fall through to a reseed that would discard the
-  // other product's fields. We then persist UNCONDITIONALLY: writeState's
-  // splitState preserves those foreign fields on disk, and its
-  // versionedStateChanged guard means an already-migrated file is left
-  // byte-identical, so this does not dirty the tree on a normal boot.
-  let governanceState: GovernanceState;
-  let stateRefused: unknown;
+  // exists). Only what is missing is created: a fresh clone has governance.json
+  // but no .forge/, and keeps the project's own directive and vision (#153); a
+  // file of governance-mcp's shape keeps that product's fields. writeState
+  // leaves an unchanged governance.json byte-identical, so a normal boot does
+  // not dirty the tree, and it never writes over one it cannot read whole.
+  let governanceState: GovernanceState = governanceStateManager.createInitialState();
   try {
-    governanceState = await governanceStateManager.readState();
-    logger.info("[Governance] Existing state loaded successfully");
-  } catch (err: unknown) {
-    if (isRefusedState(err)) stateRefused = err;
+    const loaded = await governanceStateManager.loadOrCreateState();
+    governanceState = loaded.state;
+    if (loaded.found === "whole") logger.info("[Governance] Existing state loaded successfully");
+    else if (loaded.found === "part") logger.info("[Governance] Part of the state found, keeping it and creating the rest...");
     else logger.info("[Governance] No valid state found, seeding initial state...");
-    governanceState = governanceStateManager.createInitialState();
-  }
-  try {
-    // A state file that was refused, not missing, stays as it is on disk.
-    if (stateRefused !== undefined) throw stateRefused;
     await governanceStateManager.writeState(governanceState);
     logger.info("[Governance] State persisted (migrated foreign fields / seeded)");
   } catch (err: unknown) {
-    // A refused write (a symlinked .claude or .forge, say) must not stop the
+    // A refused read or write (a symlinked .claude or .forge, say) must not stop the
     // server (GHSA-c6cm-5wpm-gx44 R1/R2). Governance is served from memory.
     logger.warn("[Governance] State not written (non-fatal):", {
       error: err instanceof Error ? err.message : String(err),

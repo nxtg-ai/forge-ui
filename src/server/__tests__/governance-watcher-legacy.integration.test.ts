@@ -335,6 +335,20 @@ describe("governance watchers — legacy single-file startup", () => {
     expect(statSync(constitutionPath).size).toBe(size);
   }, 60_000);
 
+  // NEXUS: GoPMO 1.18.7.7.10, #153. A clone has the committed file and no .forge/.
+  it("starts in a fresh clone and leaves the project's own governance.json byte for byte", async () => {
+    const constitutionPath = path.join(projectDir, ".claude/governance.json");
+    const { version, constitution, workstreams } = JSON.parse(readFileSync(constitutionPath, "utf-8"));
+    const committed = JSON.stringify({ version, constitution, workstreams }, null, 2) + "\n";
+    writeFileSync(constitutionPath, committed);
+
+    const { log } = await runServer(projectDir, 5193, (l) => l.includes("All services initialized successfully"), 55_000);
+
+    expect(log).toContain("All services initialized successfully");
+    expect(readFileSync(constitutionPath, "utf-8")).toBe(committed);
+    expect(existsSync(path.join(projectDir, ".forge/governance-runtime.json"))).toBe(true);
+  }, 60_000);
+
   it("took the legacy read path, not the seed path", async () => {
     const { log } = await runServer(
       projectDir,
