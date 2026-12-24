@@ -16,12 +16,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([
-  ["has no vision", () => reply(200, { success: true, data: null })],
-  ["has a vision without a mission", () => reply(200, { success: true, data: { mission: "", principles: ["Fresh bread"] } })],
-  ["has a vision that cannot be read", () => reply(500, { success: false, error: "Invalid vision" })],
-])("shows the app when the project %s", async (_name, answer) => {
+  ["has no vision", () => reply(200, { success: true, data: null }), "This project has no vision yet.", 1],
+  ["has a vision without a mission", () => reply(200, { success: true, data: { mission: "", principles: ["Fresh bread"] } }), "This project has no vision yet.", 1],
+  ["has a vision that cannot be read", () => reply(500, { success: false, error: "Invalid vision" }), "The vision in .claude/VISION.md could not be read. The file is left as it is.", 0],
+])("shows the app when the project %s", async (_name, answer, text, offers) => {
   vision = answer;
   render(<ToastProvider><App /></ToastProvider>);
   expect(await screen.findByTestId("app-header", {}, { timeout: 8000 })).toBeInTheDocument();
-  expect(screen.queryByText("Skip for Now")).toBeNull();
+  expect(await screen.findByTestId("dashboard-mission-text", {}, { timeout: 8000 })).toHaveTextContent(text);
+  expect(screen.queryAllByTestId("dashboard-write-vision")).toHaveLength(offers);
 }, 20_000);

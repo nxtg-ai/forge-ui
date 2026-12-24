@@ -26,6 +26,8 @@ export interface VisionData {
   timeframe: string;
   /** The text that an older forge-ui wrote into projects without a vision, unchanged */
   isSample?: boolean;
+  /** The server could not read it. That is not the same as having none. */
+  notRead?: boolean;
 }
 
 /**
@@ -51,6 +53,7 @@ export interface DashboardData {
     successMetrics: string[];
     timeframe: string;
     isSample?: boolean;
+    notRead?: boolean;
   };
   forgeStatus: ForgeStatus | null;
   agents: Agent[];
@@ -100,6 +103,7 @@ export function useDashboardData(): DashboardData {
   const fetchEndpoint = async <T,>(
     endpoint: string,
     fallback: T,
+    none: T = fallback,
   ): Promise<T> => {
     try {
       const response = await apiFetch(apiUrl(endpoint));
@@ -109,7 +113,7 @@ export function useDashboardData(): DashboardData {
       }
       const json = await response.json();
       // null is an answer: there is none, for example no vision yet.
-      if (json.data === null) return fallback;
+      if (json.data === null) return none;
       return json.data || json;
     } catch (err) {
       logger.debug(`[Dashboard] Failed to fetch ${endpoint}:`, err);
@@ -145,7 +149,7 @@ export function useDashboardData(): DashboardData {
       const [forgeStatusData, visionDataRaw, stateData, agentsData] =
         await Promise.all([
           fetchEndpoint<ForgeStatus | null>("/api/forge/status", null),
-          fetchEndpoint<VisionData>("/api/vision", DEFAULT_VISION),
+          fetchEndpoint<VisionData>("/api/vision", { ...DEFAULT_VISION, notRead: true }, DEFAULT_VISION),
           fetchEndpoint<Partial<ProjectState> | null>("/api/state", null),
           fetchEndpoint<Agent[]>("/api/agents/active", []),
         ]);
@@ -169,6 +173,7 @@ export function useDashboardData(): DashboardData {
           : [],
         timeframe: visionDataRaw.timeframe || DEFAULT_VISION.timeframe,
         isSample: visionDataRaw.isSample === true,
+        notRead: visionDataRaw.notRead === true,
       });
 
       if (stateData) {
