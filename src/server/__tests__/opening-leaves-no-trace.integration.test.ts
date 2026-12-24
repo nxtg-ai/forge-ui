@@ -75,8 +75,10 @@ it("an empty project stays as it was, until the person writes something", async 
   expect(written).toContain(path.join(".forge", "governance-runtime.json"));
   for (const file of written) expect(fs.readFileSync(path.join(dir, file), "utf-8"), file).not.toMatch(/NXTG|Chief of Staff|amazing software/);
 
+  // A file of the person's own in a folder that forge-ui uses too is not hidden from them.
+  fs.writeFileSync(path.join(dir, ".claude/state/orders.json"), "{}");
   await open();
   expect((await api("/vision", { method: "PUT", body: JSON.stringify({ mission: "Sell shoes" }) })).data).toMatchObject({ mission: "Sell shoes", strategicGoals: [], isSample: false });
   await close();
-  expect(git("status", "--porcelain", "-uall").trim().split("\n")).toEqual(["?? .claude/VISION.md", "?? .claude/vision-events.json"]);
+  expect(git("status", "--porcelain", "-uall").trim().split("\n")).toEqual(["?? .claude/VISION.md", "?? .claude/state/orders.json", "?? .claude/vision-events.json"]);
 }, 150_000);

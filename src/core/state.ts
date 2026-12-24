@@ -88,7 +88,8 @@ export class StateManager extends EventEmitter {
 
     // Ensure the state folder exists, as a real folder inside the project
     await ensureDirInside(this.projectPath, STATE_DIR);
-    await hideFromGit(this.projectPath, STATE_DIR);
+    // Only these: other tools and the person keep files of their own here.
+    await hideFromGit(this.projectPath, STATE_DIR, [".gitignore", "current.json*", "backup.json*", "events.jsonl*", "context-graph.json*"]);
 
     // Initialize checkpoint manager
     await this.checkpointManager.initialize();
