@@ -25,6 +25,7 @@
  * NEXUS: GHSA-c6cm-5wpm-gx44, DIRECTIVE-NXTG-20261130-03.
  */
 
+import { randomBytes } from "node:crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
 
@@ -250,7 +251,7 @@ function tooLarge(relPath: string, maxBytes: number): ContainedPathError {
 }
 
 /** Read an open file, stopping at the cap whatever size it reports. */
-async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBytes: number): Promise<string> {
+async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBytes: number): Promise<Buffer> {
   if (size > maxBytes) throw tooLarge(relPath, maxBytes);
   // One byte more than expected, so the usual file needs one read and one that returns nothing. The
   // size may be wrong or 0, so a buffer is never tiny, and it is filled before the next one is made.
@@ -261,7 +262,7 @@ async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBy
   let used = 0;
   for (;;) {
     const { bytesRead } = await handle.read(buffer, used, Math.min(buffer.length - used, maxBytes - total + 1), null);
-    if (bytesRead === 0) return Buffer.concat([...full, buffer.subarray(0, used)], total).toString("utf-8");
+    if (bytesRead === 0) return Buffer.concat([...full, buffer.subarray(0, used)], total);
     total += bytesRead;
     used += bytesRead;
     if (total > maxBytes) throw tooLarge(relPath, maxBytes);
@@ -348,7 +349,7 @@ async function writeIn(dir: HeldDir, name: string, relPath: string, data: string
 }
 
 /** Pending replaces per target file, so two replaces of one file never share its temp file. */
-const replaceQueues = new Map<string, Promise<void>>();
+const replaceQueues = new Map<string, Promise<unknown>>();
 
 /**
  * Replace a project file atomically: write "<name>.tmp" next to it, then rename it over the file,
@@ -357,32 +358,42 @@ const replaceQueues = new Map<string, Promise<void>>();
  *   never what it points to, and the temp file is then created with O_EXCL.
  * - The file being replaced must be a regular file with one link, or missing, like writeInside.
  * - Replaces of the same file in this process run one after another.
+ * - With keepOld, the file being replaced gets another name beside the new one,
+ *   "<name>.unreadable-<time>-<random>", once the new one is written. Returns that path, relative to
+ *   the project, or null when there was no file. The random part keeps two servers that do this at
+ *   once from taking the same name.
  */
-export async function replaceInside(root: string, relPath: string, data: string, { maxBytes }: { maxBytes: number }): Promise<void> {
+export async function replaceInside(
+  root: string,
+  relPath: string,
+  data: string,
+  { maxBytes, keepOld = false }: { maxBytes: number; keepOld?: boolean },
+): Promise<string | null> {
   const key = path.resolve(root, relPath);
   const previous = replaceQueues.get(key) ?? Promise.resolve();
   // The earlier replace reports its own failure to its own caller; this one runs either way.
-  const run = previous.catch(() => undefined).then(() => replaceInsideNow(root, relPath, data, maxBytes));
+  const run = previous.catch(() => undefined).then(() => replaceInsideNow(root, relPath, data, maxBytes, keepOld));
   replaceQueues.set(key, run);
   try {
-    await run;
+    return await run;
   } finally {
     if (replaceQueues.get(key) === run) replaceQueues.delete(key);
   }
 }
 
-async function replaceInsideNow(root: string, relPath: string, data: string, maxBytes: number): Promise<void> {
+async function replaceInsideNow(root: string, relPath: string, data: string, maxBytes: number, keepOld: boolean): Promise<string | null> {
   const bytes = Buffer.byteLength(data, "utf-8");
   if (bytes > maxBytes) {
     throw new ContainedPathError(relPath, "too-large", `${relPath} would be ${bytes} bytes, over the ${maxBytes}-byte limit.`);
   }
   const { relDir, name } = splitFile(relPath);
-  await withDirInside(root, relDir, true, async (dir) => {
+  return withDirInside(root, relDir, true, async (dir) => {
     const finalPath = `${dir.base}/${name}`;
     const tempName = `${name}.tmp`;
     const tempPath = `${dir.base}/${tempName}`;
 
-    if (await assertRegularOrMissing(finalPath, relPath)) {
+    const exists = await assertRegularOrMissing(finalPath, relPath);
+    if (exists) {
       const stat = await fs.lstat(finalPath);
       if (stat.nlink > 1) throw hardLinked(relPath);
     }
@@ -394,7 +405,13 @@ async function replaceInsideNow(root: string, relPath: string, data: string, max
       if (errnoCode(error) !== "ENOENT") throw error;
     }
     await writeIn(dir, tempName, relDir ? `${relDir}/${tempName}` : tempName, data, "create", maxBytes);
+    let oldName: string | null = null;
+    if (keepOld && exists) {
+      oldName = `${name}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(6).toString("hex")}`;
+      await fs.rename(finalPath, `${dir.base}/${oldName}`);
+    }
     await fs.rename(tempPath, finalPath);
+    return oldName && relDir ? `${relDir}/${oldName}` : oldName;
   });
 }
 
@@ -420,7 +437,7 @@ export async function readInside(root: string, relPath: string, { maxBytes }: { 
       if (!stat.isFile()) throw notRegular(relPath);
       if (stat.nlink > 1) throw hardLinked(relPath);
       await dir.confirm(handle, name, relPath);
-      return await readUpTo(handle, relPath, stat.size, maxBytes);
+      return (await readUpTo(handle, relPath, stat.size, maxBytes)).toString("utf-8");
     } finally {
       await handle.close();
     }
@@ -436,7 +453,12 @@ export const MAX_PROJECT_READ_BYTES = 64 * 1024 * 1024;
  * file and the read stops at the cap, so a link to a device or a pipe cannot hang the server or fill
  * its memory. Throws ENOENT when missing.
  */
-export async function readCapped(filePath: string, { maxBytes = MAX_PROJECT_READ_BYTES } = {}): Promise<string> {
+export async function readCapped(filePath: string, options: { maxBytes?: number } = {}): Promise<string> {
+  return (await readCappedBytes(filePath, options)).toString("utf-8");
+}
+
+/** readCapped, as bytes: for a caller that must know whether the file is valid UTF-8. */
+export async function readCappedBytes(filePath: string, { maxBytes = MAX_PROJECT_READ_BYTES }: { maxBytes?: number } = {}): Promise<Buffer> {
   if (!(await fs.stat(filePath)).isFile()) throw notRegular(filePath);
   const handle = await fs.open(filePath, constants.O_RDONLY | NONBLOCK);
   try {

@@ -225,6 +225,7 @@ describe("Governance Routes", () => {
       runspaceManager: {} as any,
       governanceStateManager: {
         readState: vi.fn().mockResolvedValue(mockGovernanceState),
+        loadOrCreateState: vi.fn().mockResolvedValue({ state: mockGovernanceState, found: "whole" }),
         writeState: vi.fn(),
         readConfig: vi.fn(),
         appendSentinelLog: vi.fn(),

@@ -335,6 +335,46 @@ describe("governance watchers — legacy single-file startup", () => {
     expect(statSync(constitutionPath).size).toBe(size);
   }, 60_000);
 
+  // NEXUS: GoPMO 1.18.7.7.10, #153. A clone has the committed file and no .forge/.
+  it("starts in a fresh clone and leaves the project's own governance.json byte for byte", async () => {
+    const constitutionPath = path.join(projectDir, ".claude/governance.json");
+    const { version, constitution, workstreams } = JSON.parse(readFileSync(constitutionPath, "utf-8"));
+    const committed = JSON.stringify({ version, constitution, workstreams }, null, 2) + "\n";
+    writeFileSync(constitutionPath, committed);
+
+    const { log } = await runServer(projectDir, 5193, (l) => l.includes("All services initialized successfully"), 55_000);
+
+    expect(log).toContain("All services initialized successfully");
+    expect(readFileSync(constitutionPath, "utf-8")).toBe(committed);
+    expect(existsSync(path.join(projectDir, ".forge/governance-runtime.json"))).toBe(true);
+  }, 60_000);
+
+  it("takes a log entry over the API, and broadcasts it, while governance.json has a merge conflict", async () => {
+    const constitutionPath = path.join(projectDir, ".claude/governance.json");
+    const conflict = "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n";
+    writeFileSync(constitutionPath, conflict);
+    const port = 5192;
+    let status = 0;
+
+    const { log, logAtWrite } = await runServer(projectDir, port, () => false, 90_000, {
+      readyMarker: "All services initialized successfully",
+      settleMs: 1_500,
+      afterReady: async () => {
+        const res = await fetch(`http://127.0.0.1:${port}/api/governance/sentinel`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer test-secret-0123456789abcdef0123456789abcdef" },
+          body: JSON.stringify({ type: "INFO", source: "test", message: "during the conflict", severity: "low" }),
+        });
+        status = res.status;
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(countBroadcasts(log)).toBeGreaterThan(countBroadcasts(logAtWrite));
+    expect(readFileSync(constitutionPath, "utf-8")).toBe(conflict);
+    expect(readFileSync(path.join(projectDir, ".forge/governance-runtime.json"), "utf-8")).toContain("during the conflict");
+  }, 100_000);
+
   it("took the legacy read path, not the seed path", async () => {
     const { log } = await runServer(
       projectDir,

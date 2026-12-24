@@ -610,7 +610,7 @@ export class ErrorTracker extends EventEmitter {
     }
 
     this.writeQueue = this.writeQueue
-      .then(() => replaceInside(this.projectRoot, ERRORS_FILE, json, { maxBytes: MAX_JSON_BYTES }))
+      .then(async () => void (await replaceInside(this.projectRoot, ERRORS_FILE, json, { maxBytes: MAX_JSON_BYTES })))
       .catch((error) => {
         logger.error("Failed to persist errors", error);
       });
