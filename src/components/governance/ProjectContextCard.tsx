@@ -39,6 +39,7 @@ interface LiveContext {
     uncommittedCount: number;
     ahead: number;
     behind: number;
+    notMeasured?: string;
   };
   tests: LiveTestResults;
   health: {
@@ -174,7 +175,7 @@ export const ProjectContextCard: React.FC<{ className?: string }> = ({
                 <div className="flex items-center gap-1.5">
                   <GitBranch className="w-3 h-3 text-cyan-400" />
                   <span className="text-xs font-mono text-cyan-300">
-                    {git.branch}
+                    {git.notMeasured ?? git.branch}
                   </span>
                   {(git.ahead > 0 || git.behind > 0) && (
                     <span className="text-[10px] text-gray-500 flex items-center gap-0.5">

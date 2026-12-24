@@ -603,7 +603,9 @@ server.listen(PORT, HOST, async () => {
       type: "INFO",
       severity: "low",
       source: "api-server",
-      message: `Server started on branch ${liveCtx.git.branch}, ${liveCtx.git.uncommittedCount} uncommitted files, health: ${liveCtx.health.score}/100`,
+      message: liveCtx.git.notMeasured
+        ? `Server started. Git: ${liveCtx.git.notMeasured} Health: ${liveCtx.health.score}/100`
+        : `Server started on branch ${liveCtx.git.branch}, ${liveCtx.git.uncommittedCount} uncommitted files, health: ${liveCtx.health.score}/100`,
     });
   } catch (err: unknown) {
     logger.warn("Failed to post startup sentinel log:", {

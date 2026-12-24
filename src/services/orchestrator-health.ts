@@ -159,9 +159,19 @@ async function callHealthTool(
   // import would break this module's "safe to import in a browser-like
   // environment" contract.
   let appVersion: string;
+  let env: NodeJS.ProcessEnv;
+  let binary: string | null;
   try {
     ({ spawn } = await import("child_process"));
     ({ appVersion } = await import("./app-version"));
+    const { gitSwitchEnv, mayStartHelper } = await import("./project-git");
+    const { envWithoutSecret, findProgram, programPath } = await import("./tool-env");
+    // It runs git in the project, and may be an older version: see gitSwitchEnv.
+    if (!(await mayStartHelper(projectRoot))) return null;
+    const named = forgeBinary();
+    binary = /[\\/]/.test(named) ? named : findProgram(projectRoot, named); // never one of the project
+    if (!binary) return null;
+    env = { ...envWithoutSecret(), PATH: programPath(projectRoot), ...gitSwitchEnv() };
   } catch {
     return null; // non-Node runtime — no orchestrator reachable
   }
@@ -170,7 +180,8 @@ async function callHealthTool(
     let child: ReturnType<typeof spawn>;
 
     try {
-      child = spawn(forgeBinary(), ["mcp", "--project", projectRoot], {
+      child = spawn(binary, ["mcp", "--project", projectRoot], {
+        env,
         stdio: ["pipe", "pipe", "ignore"],
       });
     } catch {

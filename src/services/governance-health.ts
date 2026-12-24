@@ -34,6 +34,8 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { readInside } from "./contained-fs";
 import { reapChild } from "./orchestrator-health";
+import { gitSwitchEnv, mayStartHelper } from "./project-git";
+import { toolEnv } from "./tool-env";
 
 /** How long the governance server gets to answer before we give up. */
 const MCP_TIMEOUT_MS = 5_000;
@@ -219,7 +221,7 @@ async function callGovernanceTool(
   projectRoot: string,
 ): Promise<GovernanceMcpHealth | null> {
   const server = await findGovernanceServer(projectRoot);
-  if (!server) return null;
+  if (!server || !(await mayStartHelper(projectRoot))) return null;
 
   let spawn: typeof import("child_process").spawn;
   let appVersion: string;
@@ -236,9 +238,10 @@ async function callGovernanceTool(
     try {
       child = spawn(server.command, server.args, {
         cwd: projectRoot,
-        // FORGE_PROJECT_ROOT layers over the inherited environment, which the
-        // server still needs for PATH and friends.
-        env: { ...process.env, ...server.env },
+        // PATH and friends and FORGE_PROJECT_ROOT, not the whole environment: the
+        // server runs npm in the project, whose settings can send a variable away.
+        // Its own git gets the switches of forge-ui's, whatever version it is.
+        env: toolEnv(projectRoot, ["CLAUDE_CONFIG_DIR"], { ...gitSwitchEnv(), ...server.env }),
         stdio: ["pipe", "pipe", "ignore"],
       });
     } catch {

@@ -13,7 +13,10 @@ import type { RouteContext } from "../route-context";
 import { rateLimit, writeLimiter } from "../middleware";
 import { captureException } from "../../monitoring/sentry";
 import { getLogger } from "../../utils/logger";
+import { npmOutdated } from "../../services/npm-outdated";
+import { projectGit } from "../../services/project-git";
 import { StatusService } from "../../services/status-service";
+import { envWithoutSecret, findProgram, installedTool, toolEnv } from "../../services/tool-env";
 
 const logger = getLogger("routes:commands");
 
@@ -24,6 +27,13 @@ function getExecOutput(error: unknown): string {
     return e.stdout || e.stderr || e.message || "Unknown error";
   }
   return String(error);
+}
+
+/** A tool of the project, for a shell line. Only one that is installed: nothing is fetched for a command. */
+function tool(root: string, name: string): string {
+  const file = installedTool(root, name);
+  if (!file) throw new Error(`${name} is not installed in this project.`);
+  return file;
 }
 
 export function createCommandRoutes(ctx: RouteContext): express.Router {
@@ -122,8 +132,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "frg-test": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync("npx vitest run --reporter=verbose 2>&1", {
+        const output = execSync(`${tool(ctx.projectRoot, "vitest")} run --reporter=verbose 2>&1`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 120000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
@@ -156,8 +167,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const { execSync } = await import("child_process");
       // Pre-flight: type check
       try {
-        execSync("npx tsc --noEmit 2>&1", {
+        execSync(`${tool(ctx.projectRoot, "tsc")} --noEmit 2>&1`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -169,8 +181,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       }
       // Build
       try {
-        const output = execSync("npx vite build 2>&1", {
+        const output = execSync(`${tool(ctx.projectRoot, "vite")} build 2>&1`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -199,9 +212,10 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       // Test coverage
       try {
         const testOutput = execSync(
-          "npx vitest run --reporter=verbose 2>&1 | tail -5",
+          `${tool(ctx.projectRoot, "vitest")} run --reporter=verbose 2>&1 | tail -5`,
           {
             cwd: ctx.projectRoot,
+            env: envWithoutSecret(),
             timeout: 120000,
             encoding: "utf-8",
           },
@@ -239,31 +253,12 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     // ============= Git Commands =============
 
     "git-status": async () => {
-      const { execSync } = await import("child_process");
+      const git = (command: Parameters<typeof projectGit>[1], ...args: string[]) => projectGit(ctx.projectRoot, command, ...args);
       try {
-        const branch = execSync("git branch --show-current 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        }).trim();
-        const status = execSync("git status --short 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        }).trim();
-        const log = execSync("git log --oneline -5 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        }).trim();
-        const ahead = execSync(
-          "git rev-list --count @{u}..HEAD 2>/dev/null || echo 'no upstream'",
-          {
-            cwd: ctx.projectRoot,
-            timeout: 10000,
-            encoding: "utf-8",
-          },
-        ).trim();
+        const branch = (await git("branch", "--show-current")).trim();
+        const status = (await git("status", "--short")).trim();
+        const log = (await git("log", "--oneline", "-5")).trim();
+        const ahead = (await git("rev-list", "--count", "@{u}..HEAD").catch(() => "no upstream")).trim();
 
         const lines = [
           `Branch: ${branch}`,
@@ -286,18 +281,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     },
 
     "git-diff": async () => {
-      const { execSync } = await import("child_process");
       try {
-        const staged = execSync("git diff --cached --stat 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        }).trim();
-        const unstaged = execSync("git diff --stat 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        }).trim();
+        const staged = (await projectGit(ctx.projectRoot, "diff", "--cached", "--stat")).trim();
+        const unstaged = (await projectGit(ctx.projectRoot, "diff", "--stat")).trim();
         const lines = [
           "--- Staged Changes ---",
           staged || "(nothing staged)",
@@ -312,13 +298,8 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     },
 
     "git-log": async () => {
-      const { execSync } = await import("child_process");
       try {
-        const output = execSync("git log --oneline --graph --decorate -20 2>&1", {
-          cwd: ctx.projectRoot,
-          timeout: 10000,
-          encoding: "utf-8",
-        });
+        const output = await projectGit(ctx.projectRoot, "log", "--oneline", "--graph", "--decorate", "-20");
         return { success: true, output };
       } catch (error: unknown) {
         return { success: false, output: getExecOutput(error) };
@@ -330,8 +311,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-types": async () => {
       const { execSync } = await import("child_process");
       try {
-        execSync("npx tsc --noEmit 2>&1", {
+        execSync(`${tool(ctx.projectRoot, "tsc")} --noEmit 2>&1`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -350,8 +332,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-lint": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync("npx eslint src --ext .ts,.tsx --format stylish 2>&1", {
+        const output = execSync(`${tool(ctx.projectRoot, "eslint")} src --ext .ts,.tsx --format stylish 2>&1`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 60000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
@@ -364,27 +347,19 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     },
 
     "analyze-deps": async () => {
-      const { execSync } = await import("child_process");
       try {
-        const outdated = execSync("npm outdated --json 2>/dev/null || echo '{}'", {
-          cwd: ctx.projectRoot,
-          timeout: 30000,
-          encoding: "utf-8",
-        });
-        const parsed = JSON.parse(outdated);
-        const entries = Object.entries(parsed);
+        const { outdated, notChecked } = await npmOutdated(ctx.projectRoot);
+        const entries = Object.entries(outdated);
+        const rest = notChecked.length > 0 ? `\n\nNot checked, not from your registry: ${notChecked.join(", ")}` : "";
         if (entries.length === 0) {
-          return { success: true, output: "All dependencies are up to date." };
+          return { success: true, output: (rest ? "All checked dependencies are up to date." : "All dependencies are up to date.") + rest };
         }
         const lines = entries.map(
-          ([pkg, info]) => {
-            const dep = info as { current?: string; latest?: string; wanted?: string };
-            return `${pkg}: ${dep.current} → ${dep.latest} (wanted: ${dep.wanted})`;
-          },
+          ([pkg, dep]) => `${pkg}: ${dep.current ?? "not installed"} → ${dep.latest} (wanted: ${dep.wanted})`,
         );
         return {
           success: true,
-          output: `${entries.length} outdated package(s):\n\n${lines.join("\n")}`,
+          output: `${entries.length} outdated package(s):\n\n${lines.join("\n")}${rest}`,
           data: { outdatedCount: entries.length },
         };
       } catch (error: unknown) {
@@ -395,8 +370,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-bundle": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync("npx vite build --mode production 2>&1 | tail -30", {
+        const output = execSync(`${tool(ctx.projectRoot, "vite")} build --mode production 2>&1 | tail -30`, {
           cwd: ctx.projectRoot,
+          env: envWithoutSecret(),
           timeout: 120000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
@@ -413,9 +389,10 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const { execSync } = await import("child_process");
       try {
         const output = execSync(
-          "npx vitest run --coverage --reporter=verbose 2>&1 | tail -40",
+          `${tool(ctx.projectRoot, "vitest")} run --coverage --reporter=verbose 2>&1 | tail -40`,
           {
             cwd: ctx.projectRoot,
+            env: envWithoutSecret(),
             timeout: 180000,
             encoding: "utf-8",
             maxBuffer: 1024 * 1024 * 5,
@@ -434,8 +411,8 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const os = await import("os");
       try {
         const nodeVersion = process.version;
-        const npmVersion = execSync("npm --version 2>&1", { encoding: "utf-8" }).trim();
-        const gitVersion = execSync("git --version 2>&1", { encoding: "utf-8" }).trim();
+        const npmVersion = execSync(`"${findProgram(ctx.projectRoot, "npm") ?? "npm"}" --version 2>&1`, { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
+        const gitVersion = execSync(`"${findProgram(ctx.projectRoot, "git") ?? "git"}" --version 2>&1`, { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
         const platform = `${os.platform()} ${os.release()}`;
         const memory = `${Math.round(os.totalmem() / 1024 / 1024 / 1024)}GB total, ${Math.round(os.freemem() / 1024 / 1024 / 1024)}GB free`;
         const cpus = `${os.cpus().length} cores (${os.cpus()[0]?.model || "unknown"})`;

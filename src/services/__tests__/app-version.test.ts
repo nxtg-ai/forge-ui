@@ -20,8 +20,12 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// git is asked about the project before a helper starts there, which needs the real files.
+vi.unmock("fs");
 
 const STUB = fileURLToPath(
   new URL("../../test/fixtures/forge-mcp-stub.mjs", import.meta.url),
@@ -63,7 +67,7 @@ describe("MCP handshake version coupling", () => {
     clearOrchestratorHealthCache();
 
     const health = await getOrchestratorHealth(
-      join(tmpdir(), `forge-version-probe-${randomUUID()}`),
+      mkdtempSync(join(tmpdir(), "forge-version-probe-")),
     );
     expect(health).not.toBeNull();
 

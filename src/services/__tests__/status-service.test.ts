@@ -8,10 +8,21 @@ import { StatusService } from "../status-service";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { tmpdir } from "os";
-import { simpleGit } from "simple-git";
 
-// Mock simple-git
-vi.mock("simple-git");
+// git has its own tests with the real program (src/test/security/project-programs.test.ts). Here
+// its answers come from this fake, with the lists of files that are counted.
+const simpleGit = vi.hoisted(() => vi.fn());
+vi.mock("../project-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../project-git")>()),
+  projectGitStatus: async (root: string) => {
+    const s = await simpleGit(root).status();
+    return { branch: s.current ?? "unknown", ahead: s.ahead, behind: s.behind, staged: s.staged.length, modified: s.modified.length, untracked: s.not_added.length };
+  },
+  projectGit: async (root: string) => {
+    const { latest } = await simpleGit(root).log();
+    return latest ? [latest.hash, latest.message, latest.date, latest.author_name].join("\0") + "\n" : "";
+  },
+}));
 
 describe("StatusService", () => {
   let testDir: string;

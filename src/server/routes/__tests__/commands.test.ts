@@ -27,6 +27,27 @@ vi.mock("child_process", () => ({
   execSync: vi.fn(),
 }));
 
+// git, npm and the lookup of installed tools have their own tests with the real programs
+// (src/test/security/project-programs.test.ts). Here they answer through the same fake.
+vi.mock("../../../services/project-git", () => ({
+  projectGit: async (root: string, ...args: string[]) => {
+    const { execSync } = await import("child_process");
+    return execSync(["git", ...args].join(" "), { cwd: root, encoding: "utf-8" });
+  },
+}));
+vi.mock("../../../services/npm-outdated", () => ({
+  npmOutdated: async (root: string) => {
+    const { execSync } = await import("child_process");
+    return { outdated: JSON.parse(execSync("npm outdated --json", { cwd: root, encoding: "utf-8" })), notChecked: [] };
+  },
+}));
+vi.mock("../../../services/tool-env", () => ({
+  envWithoutSecret: () => ({}),
+  toolEnv: () => ({}),
+  findProgram: (_root: string, name: string) => name,
+  installedTool: (_root: string, name: string) => `node_modules/.bin/${name}`,
+}));
+
 // Mock forge-commands module
 vi.mock("../../../config/forge-commands", () => ({
   FORGE_COMMANDS: [
@@ -342,7 +363,7 @@ describe("Command Routes", () => {
       expect(res.body.data.total).toBe(1);
 
       expect(mockExecSync).toHaveBeenCalledWith(
-        "npx vitest run --reporter=verbose 2>&1",
+        "node_modules/.bin/vitest run --reporter=verbose 2>&1",
         expect.objectContaining({
           cwd: "/test/project",
           timeout: 120000,
@@ -399,11 +420,11 @@ describe("Command Routes", () => {
       expect(res.body.data.stage).toBe("build-complete");
 
       expect(mockExecSync).toHaveBeenCalledWith(
-        "npx tsc --noEmit 2>&1",
+        "node_modules/.bin/tsc --noEmit 2>&1",
         expect.any(Object),
       );
       expect(mockExecSync).toHaveBeenCalledWith(
-        "npx vite build 2>&1",
+        "node_modules/.bin/vite build 2>&1",
         expect.any(Object),
       );
     });

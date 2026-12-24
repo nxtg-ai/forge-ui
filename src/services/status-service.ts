@@ -3,10 +3,10 @@
  * Gathers comprehensive project state for /frg-status command
  */
 
-import { simpleGit } from "simple-git";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { readCapped } from "./contained-fs";
+import { GitNotMeasuredError, projectGit, projectGitStatus } from "./project-git";
 import { Result } from "../utils/result";
 import type { GovernanceState } from "../types/governance.types";
 import {
@@ -44,6 +44,8 @@ export interface GitStatus {
   modified: number;
   untracked: number;
   hasUncommitted: boolean;
+  /** Set when git was not run in this project, and why. The counts are 0 then. */
+  notMeasured?: string;
 }
 
 export interface TestCoverage {
@@ -128,6 +130,8 @@ export interface LiveContext {
     uncommittedCount: number;
     ahead: number;
     behind: number;
+    /** Set when git was not run in this project, and why. The counts are 0 then. */
+    notMeasured?: string;
   };
   tests: LiveTestResults;
   health: {
@@ -265,21 +269,11 @@ export class StatusService {
    */
   private async getGitStatus(root: string): Promise<GitStatus> {
     try {
-      const git = simpleGit(root);
-      const status = await git.status();
-      const branch = await git.branchLocal();
+      const status = await projectGitStatus(root);
 
       return {
-        branch: status.current || "unknown",
-        ahead: status.ahead,
-        behind: status.behind,
-        staged: status.staged.length,
-        modified: status.modified.length,
-        untracked: status.not_added.length,
-        hasUncommitted:
-          status.modified.length > 0 ||
-          status.staged.length > 0 ||
-          status.not_added.length > 0,
+        ...status,
+        hasUncommitted: status.modified + status.staged + status.untracked > 0,
       };
     } catch (error) {
       // Not a git repository or git not available
@@ -291,6 +285,7 @@ export class StatusService {
         modified: 0,
         untracked: 0,
         hasUncommitted: false,
+        ...(error instanceof GitNotMeasuredError ? { notMeasured: error.message } : {}),
       };
     }
   }
@@ -514,7 +509,6 @@ export class StatusService {
   async getLiveContext(): Promise<LiveContext> {
     // Same snapshot discipline as getStatus — one root per response.
     const root = this.currentRoot;
-    const git = simpleGit(root);
 
     // Git state
     let gitState: LiveContext["git"] = {
@@ -525,29 +519,22 @@ export class StatusService {
       behind: 0,
     };
     try {
-      const status = await git.status();
-      const log = await git.log({ maxCount: 1 });
-      const latest = log.latest;
+      const status = await projectGitStatus(root);
+      const [hash, message, date, author] = (
+        // Fails when there is no commit yet; the branch still counts then.
+        await projectGit(root, "log", "-1", "--format=%H%x00%s%x00%aI%x00%an").catch(() => "")
+      ).trimEnd().split("\0");
 
       gitState = {
-        branch: status.current || "unknown",
-        lastCommit: latest
-          ? {
-              hash: latest.hash.slice(0, 7),
-              message: latest.message,
-              date: latest.date,
-              author: latest.author_name,
-            }
-          : null,
-        uncommittedCount:
-          status.modified.length +
-          status.staged.length +
-          status.not_added.length,
+        branch: status.branch,
+        lastCommit: hash ? { hash: hash.slice(0, 7), message, date, author } : null,
+        uncommittedCount: status.modified + status.staged + status.untracked,
         ahead: status.ahead,
         behind: status.behind,
       };
-    } catch {
+    } catch (error) {
       // not a git repo - defaults are fine
+      if (error instanceof GitNotMeasuredError) gitState.notMeasured = error.message;
     }
 
     // Test results
@@ -691,7 +678,7 @@ export class StatusService {
     lines.push("NXTG-Forge Status");
     lines.push("─────────────────");
     lines.push(`Project: ${status.project.name}`);
-    lines.push(`Branch: ${status.git.branch}`);
+    lines.push(status.git.notMeasured ? `Git: ${status.git.notMeasured}` : `Branch: ${status.git.branch}`);
 
     // Test info
     if (status.tests.total > 0) {

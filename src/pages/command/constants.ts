@@ -41,7 +41,7 @@ export const DEFAULT_COMMANDS: CommandCategory[] = [
     commands: [
       { id: "frg-status", name: "Status Report", description: "Get current project status", category: "forge", icon: React.createElement(Activity, { className: "w-4 h-4" }) },
       { id: "frg-feature", name: "New Feature", description: "Start implementing a new feature", category: "forge", requiresConfirmation: true, icon: React.createElement(Plus, { className: "w-4 h-4" }) },
-      { id: "frg-gap-analysis", name: "Gap Analysis", description: "Analyze test, doc, and security gaps", category: "forge", icon: React.createElement(Search, { className: "w-4 h-4" }) },
+      { id: "frg-gap-analysis", name: "Gap Analysis", description: "Runs the project's tests, then counts source and doc files", category: "forge", icon: React.createElement(Search, { className: "w-4 h-4" }) },
       { id: "system-info", name: "System Info", description: "Node, npm, git versions, memory, disk", category: "forge", icon: React.createElement(Settings, { className: "w-4 h-4" }) },
     ],
   },

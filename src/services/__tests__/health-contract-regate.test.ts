@@ -24,6 +24,18 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
+// git is asked about the project before a helper starts there, which needs the real files.
+vi.unmock("fs");
+
+// The server gets a small environment. The stub's two settings are let through on top of it.
+vi.mock("../tool-env", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tool-env")>();
+  return {
+    ...actual,
+    toolEnv: (root: string, extra: string[] = [], set = {}) => actual.toolEnv(root, [...extra, "FORGE_GOV_STUB_MODE", "FORGE_GOV_STUB_SCORE"], set),
+  };
+});
+
 // os.homedir() ignores a worker thread's process.env.HOME, so a test sets the home here.
 const home = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("node:os", async (importOriginal) => {

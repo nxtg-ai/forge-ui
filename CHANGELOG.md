@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.18] - 2026-12-24
+
+forge-ui is a **Public preview**. This is a security release with two fixes. **Upgrade from v3.5.17.**
+
+**Who should upgrade first:** anyone who opens projects that came from someone else. The first point below needs a project that arrived as an archive or a copied folder; the second one also works with a plain `git clone`. We found both ourselves and know of no case where they were used.
+
+### Security
+
+- Opening a project could run a program named in its git settings, without a click (GHSA-52r2-phwh-f7pm, high). forge-ui asks git for the state of a project when it starts and again while it runs, and git starts programs that the project's own `.git` folder names. A plain `git clone` does not bring such settings; an archive or a copied folder can. Now git runs with these settings switched off. Where that is not possible, forge-ui does not run git and shows "Not measured: this project's git settings start programs". The settings in your own git configuration still count. All versions from 3.0.0 to 3.5.17 are affected.
+- "Outdated Dependencies" and the compliance report could send a value of the server's environment, for example a key or a token, to a server named by the project (GHSA-wfvf-5465-9qw8). npm read the project's own `.npmrc` for the first, and for the second it looked for a newer npm at the registry named there. The commands for tests, type check, lint, build and "Gap Analysis" did the same when the project had not installed the tool, because `npx` then asked that registry for it. Now "Outdated Dependencies" uses only your own npm settings and lists packages for which the project names its own registry as not checked, the compliance report asks no registry, and a tool that is not installed is not fetched. All versions from 3.0.0 to 3.5.17 are affected.
+
+**If you cannot upgrade yet:** do not open a folder from someone else that brings its own `.git` folder; clone the project instead. Do not use "Outdated Dependencies", the compliance report or the commands named above in a project from someone else. If you used one of them in such a project, replace the keys and tokens that were in the environment of the forge-ui server.
+
+### Changed
+
+- git, npm and the governance server that forge-ui starts by itself get only the few environment variables they need, not the dashboard's secret, keys or tokens. The orchestrator and your project's own tools get all but the dashboard's secret.
+- The commands that run your project's tools (tests, type check, lint, build) use only tools installed in the project or in a folder above it. They no longer download a missing tool, and a tool installed for the whole machine is not used.
+- "Gap Analysis" now says that it runs the project's tests.
+- A staged rename counts as a change, and a repository without a commit shows its branch.
+
+### Known issues
+
+- An edit inside a git submodule that is not committed there is not shown. A new commit in it is.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- When the hook has recorded progress and a pull changes the workstreams before forge-ui saves again, forge-ui keeps its own copy. A workstream that came with the pull then disappears from your working copy of `governance.json`; git still has it.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.17] - 2026-12-24
 
 forge-ui is a **Public preview**. This release extends the size limits of v3.5.15 to the other parts of forge-ui that read a project's files. Tools that forge-ui starts for you, such as `tsc` or `eslint`, still read the project in their own way. **Upgrade from v3.5.16.**
