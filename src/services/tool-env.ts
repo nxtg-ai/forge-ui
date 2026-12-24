@@ -8,7 +8,7 @@
  * NEXUS: GoPMO 1.18.7.7.13.
  */
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { devNull, homedir } from "node:os";
 import * as path from "node:path";
 
 const WINDOWS = process.platform === "win32";
@@ -57,12 +57,13 @@ function isOfProject(root: string, file: string): boolean {
 /**
  * The folders of PATH that cannot bring a program of the project: no relative ones, none inside it,
  * and no node_modules, which npm start puts there for the folder it starts in and all above it.
+ * Never empty: with an empty PATH a shell looks in the folder it runs in.
  */
 export function programPath(root: string): string {
-  return (process.env.PATH ?? "")
+  const folders = (process.env.PATH ?? "")
     .split(path.delimiter)
-    .filter((folder) => path.isAbsolute(folder) && !folder.split(/[\\/]/).includes("node_modules") && !isOfProject(root, folder))
-    .join(path.delimiter);
+    .filter((folder) => path.isAbsolute(folder) && !folder.split(/[\\/]/).includes("node_modules") && !isOfProject(root, folder));
+  return folders.join(path.delimiter) || devNull;
 }
 
 /** The small environment for a program in `root`, with `extra` names from the server's own and `set` values on top. */

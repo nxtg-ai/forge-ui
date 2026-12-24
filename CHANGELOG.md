@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.19] - 2026-12-24
+
+forge-ui is a **Public preview**. This release keeps the workstreams of both sides when a pull and forge-ui changed them at the same time. **Upgrade from v3.5.18.**
+
+### Fixed
+
+- A workstream or a task that came with a `git pull` could disappear from `.claude/governance.json` when the progress here had changed too. Now both are put together, workstream by workstream and task by task. What one side removed stays removed when the other side did not change it.
+- When forge-ui saves `governance.json`, the fields keep their order, so the difference that git shows is smaller.
+- Rules written as `###` blocks in Claude Code's `MEMORY.md` are read. Thanks to @dfjskdfds (#157, #159).
+- When `claude` ended right after its start while it looked for MCP suggestions, the dashboard server could stop with it. Now only the suggestions are missing.
+- With no usable folder in `PATH`, the system information could start a program named `npm` from the folder that forge-ui runs in. Now it starts none.
+
+### Known issues
+
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When the list here was emptied and the pull changed its own, the pulled list counts as a whole.
+- When both sides had already changed before this version saves for the first time, it cannot tell who changed what: removed workstreams can come back once, and in a workstream that both sides have, the values here stay. The pulled version is still in git. For a plan of more than about one million characters this holds each time.
+- forge-ui looks for `MEMORY.md` only in a few folders, not in that of the open project, so in most projects an agent's prompt gets no notes yet. It can also take the notes of another project of yours, when that folder has `nxtg-forge` in its name.
+- An edit inside a git submodule that is not committed there is not shown. A new commit in it is.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.18] - 2026-12-24
 
 forge-ui is a **Public preview**. This is a security release with two fixes. **Upgrade from v3.5.17.**

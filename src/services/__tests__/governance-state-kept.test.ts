@@ -260,6 +260,178 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
     });
   });
 
+  describe.each([["a log entry", log], ["a restart", restart]])("both copies changed since they were last in step, then %s (1.18.7.7.14)", (_then, next) => {
+    const TASKS = [{ id: "t1", name: "Build", status: "completed" }];
+    const BOTH = [{ id: "w1", name: "Ship it", progress: 0, tasks: TASKS }, { id: "w2", name: "Docs", progress: 0 }];
+    const file = (workstreams: unknown[]) => JSON.stringify({ ...OWN, workstreams }, null, 2);
+    const progressed = [{ ...BOTH[0], progress: 100 }, BOTH[1]];
+    const setRuntime = (workstreams: unknown[]) => editRuntime((r) => { r.workstreams = workstreams; });
+    /** The list after `next`, which every place that holds it agrees on, also one write later. */
+    const settled = async () => {
+      await next();
+      const list = tracked();
+      expect((await manager.readState()).workstreams).toEqual(list);
+      expect((JSON.parse(read(RUNTIME)) as { workstreams: unknown }).workstreams).toEqual(list);
+      const text = read(STATE);
+      await next();
+      expect(read(STATE)).toBe(text);
+      return list;
+    };
+    beforeEach(async () => { put(STATE, file(BOTH)); await start(); });
+
+    it("keeps a pulled workstream and the hook's progress", async () => {
+      setRuntime(progressed);
+      put(STATE, file([...BOTH, { id: "w3", name: "Pulled" }]));
+      expect(await settled()).toEqual([...progressed, { id: "w3", name: "Pulled" }]);
+    });
+
+    it("keeps a workstream added on each side", async () => {
+      setRuntime([...BOTH, { id: "mine" }]);
+      put(STATE, file([{ id: "theirs" }, ...BOTH]));
+      expect(await settled()).toEqual([{ id: "theirs" }, ...BOTH, { id: "mine" }]);
+    });
+
+    it("keeps a task and a name that the pull brought into a workstream with progress", async () => {
+      setRuntime(progressed);
+      const more = [...TASKS, { id: "t2", name: "Test", status: "pending" }];
+      put(STATE, file([{ ...BOTH[0], name: "Ship it soon", tasks: more }, BOTH[1]]));
+      expect(await settled()).toEqual([{ id: "w1", name: "Ship it soon", progress: 100, tasks: more }, BOTH[1]]);
+    });
+
+    it("keeps the tasks of both sides in one workstream", async () => {
+      const [done, pulled, mine] = [{ ...TASKS[0], status: "failed" }, { id: "t2", name: "Test" }, { id: "t3", name: "Mine" }];
+      setRuntime([{ ...BOTH[0], tasks: [done, mine] }, BOTH[1]]);
+      put(STATE, file([{ ...BOTH[0], tasks: [...TASKS, pulled] }, BOTH[1]]));
+      expect(await settled()).toEqual([{ ...BOTH[0], tasks: [done, pulled, mine] }, BOTH[1]]);
+    });
+
+    it("does not bring back what a pull removed, also when it came with a merge conflict", async () => {
+      setRuntime(progressed);
+      put(STATE, CONFLICT);
+      await next();
+      put(STATE, file([BOTH[0], { id: "w3" }]));
+      expect(await settled()).toEqual([progressed[0], { id: "w3" }]);
+    });
+
+    it("keeps the whole pulled list when the one here is empty", async () => {
+      setRuntime([]);
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      expect(await settled()).toEqual([...BOTH, { id: "w3" }]);
+    });
+
+    it("does not bring back what one side removed and the other left alone", async () => {
+      setRuntime(progressed);
+      put(STATE, file([BOTH[0]]));
+      expect(await settled()).toEqual([progressed[0]]);
+      setRuntime([{ id: "new" }]);
+      put(STATE, file([{ ...progressed[0] }, { id: "w3" }]));
+      expect(await settled()).toEqual([{ id: "w3" }, { id: "new" }]);
+    });
+
+    it("keeps a workstream that one side removed and the other changed", async () => {
+      setRuntime(progressed);
+      put(STATE, file([BOTH[1], { id: "w3" }]));
+      expect(await settled()).toEqual([BOTH[1], { id: "w3" }, progressed[0]]);
+    });
+
+    it("keeps forge-ui's own value when both sides changed the same field", async () => {
+      setRuntime(progressed);
+      put(STATE, file([{ ...BOTH[0], progress: 30 }, BOTH[1]]));
+      expect(await settled()).toEqual(progressed);
+    });
+
+    it("keeps entries without an id, and all of those that share one", async () => {
+      setRuntime([...BOTH, { name: "no id, mine" }, { id: "twice", n: 1 }, { id: "twice", n: 2 }]);
+      put(STATE, file([...BOTH, { name: "no id, theirs" }, "text"]));
+      expect(await settled()).toEqual([...BOTH, { name: "no id, theirs" }, "text", { name: "no id, mine" }, { id: "twice", n: 1 }, { id: "twice", n: 2 }]);
+    });
+
+    it("does not mix up entries that share an id, or a number with a text", async () => {
+      const [first, second] = [{ id: "same", name: "First", progress: 0 }, { id: "same", name: "Second", progress: 0 }];
+      put(STATE, file([first, second]));
+      setRuntime([first, second]);
+      await next();
+      setRuntime([{ ...first, progress: 70 }, second, { id: 7, by: "here" }]);
+      put(STATE, file([second, { id: "7", by: "pull" }]));
+      expect(await settled()).toEqual([second, { id: "7", by: "pull" }, { ...first, progress: 70 }, { id: 7, by: "here" }]);
+    });
+
+    it("tells an empty value from none", async () => {
+      setRuntime([{ ...BOTH[0], owner: null }, BOTH[1]]);
+      put(STATE, file([{ ...BOTH[0], owner: "them" }, BOTH[1]]));
+      expect(await settled()).toEqual([{ ...BOTH[0], owner: null }, BOTH[1]]);
+    });
+
+    it.each([
+      ["readState", async () => manager.readState()],
+      ["the server's start", async () => (await manager.loadOrCreateState()).state],
+    ])("a state that %s read before both changed does not undo them, but its own change counts", async (_name, readIt) => {
+      const early = await readIt();
+      setRuntime(progressed);
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      await manager.writeState(early);
+      expect(await settled()).toEqual([...progressed, { id: "w3" }]);
+
+      const mine = await readIt();
+      put(STATE, file([...progressed, { id: "w3" }, { id: "w4" }]));
+      mine.workstreams = [...mine.workstreams.slice(1), { id: "mine" } as unknown as (typeof mine.workstreams)[0]];
+      await manager.writeState(mine);
+      expect(await settled()).toEqual([BOTH[1], { id: "w3" }, { id: "w4" }, { id: "mine" }]);
+
+      const edited = await readIt();
+      edited.workstreams[0].progress = 5;
+      await manager.writeState(edited);
+      expect(await settled()).toEqual([{ ...BOTH[1], progress: 5 }, { id: "w3" }, { id: "w4" }, { id: "mine" }]);
+    });
+
+    it("loses nothing with the runtime file of v3.5.18, which has no shared copy, or one that does not fit", async () => {
+      for (const shared of [undefined, [{ id: "w3" }], "?"]) {
+        put(STATE, file(BOTH));
+        await start();
+        editRuntime((r) => { r.workstreams = progressed; (r.metadata as Record<string, unknown>).sharedWorkstreams = shared; });
+        put(STATE, file([...BOTH, { id: "w3" }]));
+        expect(await settled()).toEqual([...progressed, { id: "w3" }]);
+      }
+    });
+
+    it("keeps both through a merge conflict that is repaired later", async () => {
+      setRuntime(progressed);
+      put(STATE, CONFLICT);
+      await next();
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      expect(await settled()).toEqual([...progressed, { id: "w3" }]);
+    });
+
+    it("saves a new order that the caller chose", async () => {
+      const state = await manager.readState();
+      state.workstreams.reverse();
+      await manager.writeState(state);
+      expect(await settled()).toEqual([BOTH[1], BOTH[0]]);
+    });
+
+    it("the checksum still matches for a plan too long to keep a second time", async () => {
+      put(STATE, file([{ ...BOTH[0], note: "x".repeat(1_100_000) }, BOTH[1]]));
+      await next();
+      expect((JSON.parse(read(RUNTIME)) as { metadata: object }).metadata).not.toHaveProperty("sharedWorkstreams");
+      expect(await manager.validateStateIntegrity()).toEqual({ valid: true });
+    });
+
+    it("keeps the order of the fields in a file of another product", async () => {
+      put(STATE, JSON.stringify({ project: { name: "p" }, workstreams: BOTH, version: "3.0.0" }));
+      setRuntime(progressed);
+      await next();
+      expect(Object.keys(JSON.parse(read(STATE)) as object).filter((key) => key !== "constitution")).toEqual(["project", "workstreams", "version"]);
+    });
+
+    it("never writes the shared copy to governance.json", async () => {
+      setRuntime(progressed);
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      await next();
+      expect(Object.keys(JSON.parse(read(STATE)) as object)).toEqual(["version", "constitution", "workstreams"]);
+      expect(await manager.validateStateIntegrity()).toEqual({ valid: true });
+    });
+  });
+
   it.runIf(process.platform !== "win32")("keeps the hook's progress when governance.json is a link, which is not written", async () => {
     put("elsewhere.json", FULL);
     fs.mkdirSync(p(".claude"));

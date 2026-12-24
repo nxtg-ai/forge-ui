@@ -29,6 +29,7 @@ const { mockExecAsync, mockSpawn } = vi.hoisted(() => {
       stdout: emitter(),
       stderr: emitter(),
       stdin: {
+        on: () => undefined,
         end(input: string) {
           Promise.resolve()
             .then(() => mockExecAsync([file, ...args].join(" "), input))

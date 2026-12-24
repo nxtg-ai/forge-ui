@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
- * A health helper that ends before it has read its input must cost one answer,
- * not the dashboard server.
+ * A helper that ends before it has read its input must cost one answer, not the
+ * dashboard server: the orchestrator, the governance server, claude.
  *
  * The write to such a child fails with EPIPE, as an event on its stdin. Without
  * a listener that is an uncaught exception, which ends the process.
  *
- * NEXUS: GoPMO 1.18.7.7.13.
+ * NEXUS: GoPMO 1.18.7.7.13, 1.18.7.7.14.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -48,7 +48,7 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-describe("a health helper that exits at once", () => {
+describe("a helper that exits at once", () => {
   it("does not stop the server when it is the orchestrator", async () => {
     const binary = join(folder, "forge");
     writeFileSync(binary, "#!/usr/bin/env node\nprocess.exit(1);\n", { mode: 0o755 });
@@ -69,6 +69,16 @@ describe("a health helper that exits at once", () => {
     clearGovernanceHealthCache();
 
     expect(await getGovernanceHealth(folder)).toBeNull();
+    expect(uncaught.map((error) => error.code)).toEqual([]);
+  });
+
+  it("does not stop the server when it is claude", async () => {
+    writeFileSync(join(folder, "claude"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+    vi.stubEnv("PATH", `${folder}:${process.env.PATH}`);
+    const { MCPSuggestionEngine } = await import("../../orchestration/mcp-suggestion-engine");
+    const vision = { mission: "m", goals: [], techStack: {}, features: [], integrations: [] };
+
+    await expect(new MCPSuggestionEngine().suggestMCPs(vision)).rejects.toThrow(/claude exited with code 3/);
     expect(uncaught.map((error) => error.code)).toEqual([]);
   });
 });

@@ -25,7 +25,7 @@ import { clearOrchestratorHealthCache } from "../../services/orchestrator-health
 import { ComplianceService } from "../../services/compliance-service";
 import { clearGovernanceHealthCache } from "../../services/governance-health";
 import { StatusService } from "../../services/status-service";
-import { envWithoutSecret } from "../../services/tool-env";
+import { envWithoutSecret, toolEnv } from "../../services/tool-env";
 
 const SECRET = "HARMLESS-MARKER-VALUE";
 let base: string;
@@ -564,6 +564,13 @@ it("the installed governance server gets a small environment", async () => {
   const seen = JSON.parse(fs.readFileSync(at("env"), "utf-8")) as Record<string, string>;
   expect(seen).toMatchObject({ FORGE_PROJECT_ROOT: dir, HOME: at("home"), CLAUDE_CONFIG_DIR: at("home/.claude") });
   expect(Object.values(seen)).not.toContain(SECRET);
+});
+
+it.each([["empty", ""], ["one with only folders of the project", "."]])("a PATH that is %s starts no program of the project", (_name, value) => {
+  put("npm", fs.readFileSync(program(), "utf-8"), 0o755);
+  vi.stubEnv("PATH", value);
+  spawnSync("/bin/sh", ["-c", "npm --version"], { cwd: dir, env: toolEnv(dir) });
+  expect(marks()).toEqual([]);
 });
 
 it("the dashboard's secret is left out in any spelling", () => {

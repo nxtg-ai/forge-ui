@@ -228,6 +228,8 @@ export interface GovernanceMetadata {
   checksum?: string;
   /** Fingerprint of the workstreams governance.json held when both files were last in step */
   trackedWorkstreams?: string;
+  /** Those workstreams themselves, so that changes to both files can be told apart */
+  sharedWorkstreams?: unknown[];
 }
 
 /**
