@@ -32,6 +32,7 @@ describe("ConstitutionCard", () => {
     answer(false, { error: "Too many requests" });
     render(<ConstitutionCard constitution={SAMPLE} />);
     expect(screen.getByTestId("constitution-sample-notice")).toHaveTextContent("not about your project");
+    expect(screen.queryByText(/%|Confidence/)).toBeNull();
     save("Sell shoes");
     expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests");
   });

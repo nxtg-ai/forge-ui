@@ -506,6 +506,11 @@ export class GovernanceStateManager {
     if (onDisk.status === "ok") {
       if (!Object.hasOwn(onDisk.data, "workstreams") && state.workstreams.length === 0) delete versioned.workstreams;
       if (!Object.hasOwn(onDisk.data, "version") && state.version === 1) delete versioned.version;
+      // An older version kept the log and its own dates in this file too. They are not forge-ui's to
+      // take out of the project's file: it is not changed for them, and they stay when it is.
+      const own = new Set<string>(GovernanceStateManager.RUNTIME_ONLY_FIELDS);
+      const old = Object.fromEntries(Object.entries(onDisk.data).filter(([key]) => own.has(key)));
+      Object.assign(versioned, old);
       if (canonicalStringify(onDisk.data) === canonicalStringify(versioned)) return;
     }
     // In the order the file has, so that git shows only what changed.

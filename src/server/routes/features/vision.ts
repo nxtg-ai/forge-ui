@@ -52,9 +52,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        res.status(500).json({
+        const message = error instanceof Error ? error.message : "Unknown error";
+        res.status(message.startsWith("Invalid vision data") ? 400 : 500).json({
           success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
+          error: message,
           timestamp: new Date().toISOString(),
         });
       }
@@ -77,9 +78,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        res.status(500).json({
+        const message = error instanceof Error ? error.message : "Unknown error";
+        res.status(message.startsWith("Invalid vision data") ? 400 : 500).json({
           success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
+          error: message,
           timestamp: new Date().toISOString(),
         });
       }

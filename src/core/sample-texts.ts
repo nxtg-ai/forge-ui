@@ -7,7 +7,7 @@
  */
 
 /** .claude/VISION.md below its front matter, which holds the dates. The wording never changed since v3.0. */
-const SAMPLE_VISIONS = [
+export const SAMPLE_VISIONS = [
   `# Canonical Vision
 
 ## Mission
@@ -68,10 +68,13 @@ const SAMPLE_CONSTITUTION: Record<string, unknown> = {
   confidence: 75,
 };
 
+/** The lines that forge-ui wrote into the front matter. Any other line there is a person's. */
+const SAMPLE_FRONT_LINE = /^(?:(?:version|created|updated|escaped): .*|title: Canonical Vision|engagementMode: builder|tags:| *- (?:vision|canonical|forge))$/;
+
 /** Whether a vision file is still our sample text. Its dates and version do not count. */
 export function isSampleVision(file: string): boolean {
-  const body = file.replaceAll("\r\n", "\n").replace(/^\s*---\n[\s\S]*?\n---\n/, "").trim();
-  return SAMPLE_VISIONS.includes(body);
+  const [, front = "", body] = /^\s*(?:---\n([\s\S]*?)\n---\n)?([\s\S]*)$/.exec(file.replaceAll("\r\n", "\n"))!;
+  return SAMPLE_VISIONS.includes(body.trim()) && front.split("\n").every((line) => line === "" || SAMPLE_FRONT_LINE.test(line));
 }
 
 /** Whether a constitution is still our sample: the same four values and nothing else. */

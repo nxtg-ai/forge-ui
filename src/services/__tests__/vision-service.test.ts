@@ -725,7 +725,7 @@ vision:
   });
 
   describe("disposal", () => {
-    it("should save vision on disposal when autoSave enabled", async () => {
+    it("should save an update on disposal that could not be saved before, and only that", async () => {
       const autoSaveService = new VisionService({
         name: "AutoSave",
         autoSave: true,
@@ -735,14 +735,18 @@ vision:
       vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
 
       await autoSaveService.initialize();
+      cfs.writeInside.mockRejectedValueOnce(new Error("disk full"));
       await autoSaveService.updateVision({ mission: "Ours", goals: ["One"], timeframe: "6 months" });
-
-      // Clear previous calls
       cfs.writeInside.mockClear();
-
       await autoSaveService.dispose();
+      expect(cfs.writeInside).toHaveBeenCalledTimes(1);
 
-      expect(cfs.writeInside).toHaveBeenCalled();
+      // With nothing left to save, the file is not written again in forge-ui's own form.
+      await autoSaveService.initialize();
+      await autoSaveService.updateVision({ mission: "Ours", goals: ["One"], timeframe: "6 months" });
+      cfs.writeInside.mockClear();
+      await autoSaveService.dispose();
+      expect(cfs.writeInside).not.toHaveBeenCalled();
     });
 
     it("should not save vision when autoSave disabled", async () => {

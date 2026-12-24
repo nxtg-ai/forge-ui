@@ -104,6 +104,8 @@ export class VisionService extends BaseService {
   private visionHistory: VisionUpdateEvent[] = [];
   /** The vision file is there but could not be loaded, so nothing may be saved over it. */
   private notLoaded = false;
+  /** An update that is not in the file yet. */
+  private unsaved = false;
 
   constructor(config: VisionServiceConfig = { name: "VisionService" }) {
     super(config);
@@ -151,7 +153,7 @@ export class VisionService extends BaseService {
   protected async performDisposal(): Promise<void> {
     // Save any pending changes
     const config = this.config as VisionServiceConfig;
-    if (config.autoSave && this.visionData) {
+    if (config.autoSave && this.visionData && this.unsaved) {
       await this.saveVision(this.visionData);
     }
 
@@ -227,6 +229,7 @@ export class VisionService extends BaseService {
 
       // Update internal state
       this.visionData = newVision;
+      this.unsaved = true;
 
       // Record update event
       const event: VisionUpdateEvent = {
@@ -287,6 +290,7 @@ export class VisionService extends BaseService {
         maxBytes: MAX_VISION_BYTES,
       });
 
+      if (vision === this.visionData) this.unsaved = false;
       this.emit("visionSaved", { path: visionPath, vision });
       return Result.ok(undefined);
     } catch (error) {

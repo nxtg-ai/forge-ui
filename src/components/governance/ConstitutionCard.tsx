@@ -135,8 +135,8 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
         ))}
       </div>}
 
-      {/* Confidence Meter */}
-      {typeof constitution.confidence === "number" && <div>
+      {/* Confidence Meter. Nobody measured the sample's. */}
+      {!isSample && typeof constitution.confidence === "number" && <div>
         <div className="flex justify-between text-xs mb-1">
           <span className="text-gray-500">Confidence</span>
           <span className="text-purple-400">{constitution.confidence}%</span>

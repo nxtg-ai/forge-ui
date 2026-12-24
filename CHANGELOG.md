@@ -28,10 +28,14 @@ forge-ui is a **Public preview**. This release stops forge-ui from writing its o
 - The health estimate leaves out governance when no confidence is recorded, and scales the other parts to 100. Before, it gave our made-up 75 % full points. Your score can change.
 - The Constitution card also works with the `governance.json` that `forge init` writes, which has no directive.
 - "Check Alignment" no longer shows a made-up score of 75 % when the check failed.
-- A vision that came with a `git pull` into a project you had opened without one is not written over.
+- Saving a part of the vision changes only that part of `.claude/VISION.md`. Before, forge-ui wrote the whole file anew from memory: sections it does not know, such as "Notes", were lost, and a change from a `git pull` was undone. The history in `.claude/vision-events.json` keeps pulled entries too. A file that cannot be read, for example during a merge conflict, is left as it is.
+- A `VISION.md` without front matter is read. Before, it looked empty, and saving replaced it.
+- Opening a project whose `governance.json` still has the log of an older version no longer changes that file, and log entries that are added to it stay in it.
 
 ### Known issues
 
+- Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.
+- When you open a project, forge-ui makes a copy of its `governance.json` in `.claude/governance/backups`, also when that holds our old sample text. Git does not see the copies, and the 10 newest are kept.
 - When `forge init` runs after forge-ui, it writes its own `.forge/.gitignore`, and `.forge/governance-runtime.json` shows up in `git status` again.
 - Some values on the dashboard are still fixed and not measured, for example "Velocity". We are working on them.
 - When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
