@@ -23,7 +23,7 @@ forge-ui is a **Public preview**. This release stops forge-ui from writing its o
 
 ### Fixed
 
-- A project without a vision stays without one until you write it. The Dashboard and the Vision view say so and offer to write it. Saving your own mission replaces our sample as a whole, with its goals.
+- A project without a vision stays without one until you write it. The app opens on the Dashboard, and there and in the Vision view it says so and offers to write one. Saving your own mission replaces our sample as a whole, with its goals.
 - Opening a project no longer shows up in `git status`. forge-ui writes `governance.json` once there is something of yours to keep in it, and `data/feedback.json` with the first feedback. The files it keeps for itself in `.claude/state`, `.claude/governance/backups` and `.forge` are hidden by a `.gitignore` beside them, unless you have one there already.
 - The health estimate leaves out governance when no confidence is recorded, and scales the other parts to 100. Before, it gave our made-up 75 % full points. Your score can change.
 - The Constitution card also works with the `governance.json` that `forge init` writes, which has no directive.
