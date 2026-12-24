@@ -110,8 +110,9 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
       // Append log using state manager (includes automatic rotation)
       await ctx.governanceStateManager.appendSentinelLog(entry);
 
-      // Broadcast governance update to all clients
-      const state = await ctx.governanceStateManager.readState();
+      // Broadcast governance update to all clients. The entry is saved also while governance.json
+      // cannot be read, so that must not turn into an error here.
+      const { state } = await ctx.governanceStateManager.loadOrCreateState();
       ctx.broadcast("governance.update", state);
 
       res.json({

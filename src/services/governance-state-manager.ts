@@ -7,7 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
-import { ContainedPathError, ensureDirInside, readCapped, removeInside, replaceInside, setAsideInside, writeInside } from "./contained-fs";
+import { ContainedPathError, ensureDirInside, readCapped, readCappedBytes, removeInside, replaceInside, setAsideInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -246,7 +246,7 @@ export class GovernanceStateManager {
 
   /**
    * One of the two files, as far as it can be read. `broken` means it holds something that is not
-   * in `data`: it is not a JSON object, or a field forge-ui uses has the wrong type. Such a file
+   * in `data`: it is not a JSON object, or a field forge-ui uses (or a log entry) has the wrong type. Such a file
    * must not be replaced without keeping it. A link to a device or a pipe reads as missing for the
    * runtime file; the write refuses it.
    */
@@ -254,9 +254,9 @@ export class GovernanceStateManager {
     status: "ok" | "missing" | "broken";
     data: Record<string, unknown>;
   }> {
-    let text: string;
+    let bytes: Buffer;
     try {
-      text = await readCapped(filePath, { maxBytes: MAX_STATE_BYTES });
+      bytes = await readCappedBytes(filePath, { maxBytes: MAX_STATE_BYTES });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing", data: {} };
       if (filePath === this.runtimePath && error instanceof ContainedPathError && error.reason !== "too-large") {
@@ -264,29 +264,43 @@ export class GovernanceStateManager {
       }
       throw error;
     }
-    if (!text.trim()) return { status: "missing", data: {} };
     let parsed: unknown;
     try {
+      // Strict: a lenient read would put U+FFFD in place of other bytes, and the next write save that.
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      if (!text.trim()) return { status: "missing", data: {} };
       parsed = JSON.parse(text);
     } catch {
       return { status: "broken", data: {} };
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { status: "broken", data: {} };
 
-    const isObject = (v: unknown) => typeof v === "object" && !Array.isArray(v);
-    const usable: Record<string, (v: unknown) => boolean> = {
-      version: (v) => typeof v === "number" || typeof v === "string",
-      timestamp: (v) => typeof v === "string",
-      constitution: isObject,
-      metadata: isObject,
-      workstreams: Array.isArray,
-      sentinelLog: Array.isArray,
-    };
-    const entries = Object.entries(parsed);
-    // null says as much as a missing field: the default takes its place.
-    const data = entries.filter(([key, v]) => !(key in usable) || (v !== null && usable[key](v)));
-    const lost = entries.some(([key, v]) => key in usable && v !== null && !usable[key](v));
-    return { status: lost ? "broken" : "ok", data: Object.fromEntries(data) };
+    const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
+    const usable = new Map<string, (v: unknown) => boolean>([
+      ["version", (v) => typeof v === "number" || typeof v === "string"],
+      ["timestamp", (v) => typeof v === "string"],
+      ["constitution", isObject],
+      ["metadata", isObject],
+      ["workstreams", Array.isArray],
+      ["sentinelLog", Array.isArray],
+    ]);
+    let whole = true;
+    const data: [string, unknown][] = [];
+    for (const [key, value] of Object.entries(parsed)) {
+      const check = usable.get(key);
+      // null says as much as a missing field: the default takes its place.
+      if (check && value === null) continue;
+      if (check && !check(value)) {
+        whole = false;
+      } else if (key === "sentinelLog") {
+        const good = (value as unknown[]).filter(isObject);
+        if (good.length < (value as unknown[]).length) whole = false;
+        data.push([key, good]);
+      } else {
+        data.push([key, value]);
+      }
+    }
+    return { status: whole ? "ok" : "broken", data: Object.fromEntries(data) };
   }
 
   /**
@@ -362,8 +376,12 @@ export class GovernanceStateManager {
       logger.warn(`${RUNTIME_FILE} could not be read whole. It is kept as ${keptAs}, and a new one is written.`);
     }
 
+    // Fields that go to governance.json have nowhere to go while it is left alone: those that came
+    // from the runtime file stay there.
+    const kept = onDisk.status === "broken" ? runtimeOnDisk.data : {};
+
     // Runtime half → untracked path. Atomic write via temp file.
-    await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify(runtime, null, 2), {
+    await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...runtime }, null, 2), {
       maxBytes: MAX_STATE_BYTES,
     });
 

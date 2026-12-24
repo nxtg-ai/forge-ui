@@ -428,7 +428,7 @@ const WATCH_COALESCE_MS = 40;
 function setupGovernanceWatcher() {
   const onChange = async () => {
     try {
-      const state = await governanceStateManager.readState();
+      const { state } = await governanceStateManager.loadOrCreateState();
       broadcast("governance.update", state);
       logger.info("[Governance] State change detected and broadcast to clients");
     } catch (error) {

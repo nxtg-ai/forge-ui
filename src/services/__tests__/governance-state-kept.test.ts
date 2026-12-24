@@ -14,6 +14,7 @@ vi.unmock("fs");
 vi.unmock("node:fs");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
+import { setAsideInside } from "../contained-fs";
 import { GovernanceStateManager } from "../governance-state-manager";
 import type { SentinelEntry } from "../../types/governance.types";
 
@@ -92,7 +93,7 @@ describe("a governance.json that cannot be read whole is never written over", ()
     ["cut off", JSON.stringify(OWN).slice(0, -5)],
     ["a list", "[1, 2]"],
     ["a field of the wrong type", JSON.stringify({ ...OWN, workstreams: { mine: true } })],
-    ["bytes that are not UTF-8", Buffer.from([0x7b, 0xff, 0xfe, 0x7d])],
+    ["bytes that are not UTF-8 in valid JSON", Buffer.concat([Buffer.from('{"constitution":{"directive":"'), Buffer.from([0xff]), Buffer.from('"}}')])],
   ])("%s", async (_name, content) => {
     put(STATE, content);
     const before = fs.readFileSync(p(STATE));
@@ -102,6 +103,15 @@ describe("a governance.json that cannot be read whole is never written over", ()
     // The log still works, and no backup of the stand-in state is made.
     expect(messages()).toEqual(["new entry"]);
     expect(fs.existsSync(p(".claude/governance/backups"))).toBe(false);
+  });
+
+  it("keeps the fields it does not know that the runtime file holds", async () => {
+    put(STATE, JSON.stringify({ ...OWN, workstreams: "bad" }));
+    put(RUNTIME, JSON.stringify({ workstreams: [], localReview: "keep" }));
+    await start();
+    await manager.appendSentinelLog(entry);
+    expect(JSON.parse(read(RUNTIME))).toMatchObject({ localReview: "keep" });
+    expect(kept()).toEqual([]);
   });
 
   it("uses the parts that can be read", async () => {
@@ -145,6 +155,7 @@ describe("the runtime file", () => {
 
   it.each([
     ["not JSON", Buffer.concat([Buffer.from('{"sentinelLog": [{"message": "lost?"}'), Buffer.from([0xff, 0x00])])],
+    ["valid JSON with bytes that are not UTF-8", Buffer.concat([Buffer.from('{"metadata":{"sessionId":"'), Buffer.from([0xff]), Buffer.from('"}}')])],
     ["a log that is not a list", Buffer.from(JSON.stringify({ sentinelLog: { a: "lost?" } }))],
   ])("is kept beside the new one, byte for byte, when it is %s", async (_name, content) => {
     const text = JSON.stringify(OWN);
@@ -159,6 +170,40 @@ describe("the runtime file", () => {
     expect(messages()).toEqual(["new entry"]);
     expect(kept()).toHaveLength(1);
   });
+});
+
+it("keeps the good entries of a log that also holds a bad one, and the file itself", async () => {
+  put(STATE, JSON.stringify(OWN));
+  const good = { ...entry, id: "g", timestamp: Date.now(), message: "good" };
+  put(RUNTIME, JSON.stringify({ sentinelLog: [null, good, "x"] }));
+  await start();
+  await manager.appendSentinelLog(entry);
+  expect(messages()).toEqual(["good", "new entry"]);
+  expect(kept()).toHaveLength(1);
+});
+
+it("files set aside at the same moment do not replace each other", async () => {
+  put(RUNTIME, "first");
+  // The clock stands still, so only the name's random part can tell them apart.
+  vi.useFakeTimers({ now: new Date(), toFake: ["Date"] });
+  try {
+    await setAsideInside(dir, RUNTIME);
+    put(RUNTIME, "second");
+    await setAsideInside(dir, RUNTIME);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(kept().map((name) => read(`.forge/${name}`)).sort()).toEqual(["first", "second"]);
+  for (const name of kept()) expect(name).toMatch(/-[0-9a-f]{12}$/);
+});
+
+it("keeps a field named like something every object has", async () => {
+  const text = JSON.stringify({ ...OWN, hasOwnProperty: "ours", toString: "ours too" });
+  put(STATE, text);
+  const { state } = await start();
+  expect(Object.entries(state)).toContainEqual(["hasOwnProperty", "ours"]);
+  expect(Object.entries(state)).toContainEqual(["toString", "ours too"]);
+  expect(read(STATE)).toBe(text);
 });
 
 it("a project with neither file still gets a new state", async () => {

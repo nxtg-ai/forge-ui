@@ -349,6 +349,31 @@ describe("governance watchers — legacy single-file startup", () => {
     expect(existsSync(path.join(projectDir, ".forge/governance-runtime.json"))).toBe(true);
   }, 60_000);
 
+  it("takes a log entry over the API, and broadcasts it, while governance.json has a merge conflict", async () => {
+    const constitutionPath = path.join(projectDir, ".claude/governance.json");
+    const conflict = "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n";
+    writeFileSync(constitutionPath, conflict);
+    let status = 0;
+
+    const { log, logAtWrite } = await runServer(projectDir, 5192, () => false, 90_000, {
+      readyMarker: "All services initialized successfully",
+      settleMs: 1_500,
+      afterReady: async () => {
+        const res = await fetch("http://127.0.0.1:5192/api/governance/sentinel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer test-secret-0123456789abcdef0123456789abcdef" },
+          body: JSON.stringify({ type: "INFO", source: "test", message: "during the conflict", severity: "low" }),
+        });
+        status = res.status;
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(countBroadcasts(log)).toBeGreaterThan(countBroadcasts(logAtWrite));
+    expect(readFileSync(constitutionPath, "utf-8")).toBe(conflict);
+    expect(readFileSync(path.join(projectDir, ".forge/governance-runtime.json"), "utf-8")).toContain("during the conflict");
+  }, 100_000);
+
   it("took the legacy read path, not the seed path", async () => {
     const { log } = await runServer(
       projectDir,

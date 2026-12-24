@@ -25,6 +25,7 @@
  * NEXUS: GHSA-c6cm-5wpm-gx44, DIRECTIVE-NXTG-20261130-03.
  */
 
+import { randomBytes } from "node:crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
 
@@ -250,7 +251,7 @@ function tooLarge(relPath: string, maxBytes: number): ContainedPathError {
 }
 
 /** Read an open file, stopping at the cap whatever size it reports. */
-async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBytes: number): Promise<string> {
+async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBytes: number): Promise<Buffer> {
   if (size > maxBytes) throw tooLarge(relPath, maxBytes);
   // One byte more than expected, so the usual file needs one read and one that returns nothing. The
   // size may be wrong or 0, so a buffer is never tiny, and it is filled before the next one is made.
@@ -261,7 +262,7 @@ async function readUpTo(handle: FileHandle, relPath: string, size: number, maxBy
   let used = 0;
   for (;;) {
     const { bytesRead } = await handle.read(buffer, used, Math.min(buffer.length - used, maxBytes - total + 1), null);
-    if (bytesRead === 0) return Buffer.concat([...full, buffer.subarray(0, used)], total).toString("utf-8");
+    if (bytesRead === 0) return Buffer.concat([...full, buffer.subarray(0, used)], total);
     total += bytesRead;
     used += bytesRead;
     if (total > maxBytes) throw tooLarge(relPath, maxBytes);
@@ -399,19 +400,16 @@ async function replaceInsideNow(root: string, relPath: string, data: string, max
 }
 
 /**
- * Give a project file another name beside it, "<name>.unreadable-<time>", so a new one can take its
+ * Give a project file another name beside it, "<name>.unreadable-<time>-<random>", so a new one can take its
  * place and nothing in it is lost. Returns the new path, relative to the project.
  */
 export async function setAsideInside(root: string, relPath: string): Promise<string> {
   const { relDir, name } = splitFile(relPath);
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  // Random, so two servers that do this at once cannot pick the same name and lose one of the two.
+  const newName = `${name}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(6).toString("hex")}`;
   const moved = await withDirInside(root, relDir, false, async (dir) => {
-    for (let n = 1; ; n++) {
-      const newName = `${name}.unreadable-${stamp}${n > 1 ? `-${n}` : ""}`;
-      if (await assertRegularOrMissing(`${dir.base}/${newName}`, newName)) continue; // taken
-      await fs.rename(`${dir.base}/${name}`, `${dir.base}/${newName}`);
-      return relDir ? `${relDir}/${newName}` : newName;
-    }
+    await fs.rename(`${dir.base}/${name}`, `${dir.base}/${newName}`);
+    return relDir ? `${relDir}/${newName}` : newName;
   });
   if (moved === null) throw Object.assign(new Error(`ENOENT: ${relPath} does not exist`), { code: "ENOENT" });
   return moved;
@@ -439,7 +437,7 @@ export async function readInside(root: string, relPath: string, { maxBytes }: { 
       if (!stat.isFile()) throw notRegular(relPath);
       if (stat.nlink > 1) throw hardLinked(relPath);
       await dir.confirm(handle, name, relPath);
-      return await readUpTo(handle, relPath, stat.size, maxBytes);
+      return (await readUpTo(handle, relPath, stat.size, maxBytes)).toString("utf-8");
     } finally {
       await handle.close();
     }
@@ -455,7 +453,12 @@ export const MAX_PROJECT_READ_BYTES = 64 * 1024 * 1024;
  * file and the read stops at the cap, so a link to a device or a pipe cannot hang the server or fill
  * its memory. Throws ENOENT when missing.
  */
-export async function readCapped(filePath: string, { maxBytes = MAX_PROJECT_READ_BYTES } = {}): Promise<string> {
+export async function readCapped(filePath: string, options: { maxBytes?: number } = {}): Promise<string> {
+  return (await readCappedBytes(filePath, options)).toString("utf-8");
+}
+
+/** readCapped, as bytes: for a caller that must know whether the file is valid UTF-8. */
+export async function readCappedBytes(filePath: string, { maxBytes = MAX_PROJECT_READ_BYTES }: { maxBytes?: number } = {}): Promise<Buffer> {
   if (!(await fs.stat(filePath)).isFile()) throw notRegular(filePath);
   const handle = await fs.open(filePath, constants.O_RDONLY | NONBLOCK);
   try {
