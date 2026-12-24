@@ -139,33 +139,37 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
   let ruleBuffer: string[] = [];
   let ruleTitle = "";
 
+  // Save the current rule, if it has any content, and end it
+  const finishRule = () => {
+    if (inRule && ruleBuffer.length > 0) {
+      const content = ruleBuffer.join(" ").trim();
+      cards.push({
+        category: "RULE",
+        priority: extractPriority(ruleTitle + " " + content),
+        content: `${ruleTitle}: ${content}`,
+        tags: extractTags(content),
+        source: currentSection,
+      });
+    }
+    inRule = false;
+    ruleBuffer = [];
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
 
-    // Track section headings
-    if (line.startsWith("##")) {
-      currentSection = line.replace(/^#+\s*/, "").toLowerCase();
-      continue;
-    }
-
-    // Rule blocks
-    if (line.startsWith("###")) {
-      // Save previous rule if exists
-      if (inRule && ruleBuffer.length > 0) {
-        const content = ruleBuffer.join(" ").trim();
-        cards.push({
-          category: "RULE",
-          priority: extractPriority(ruleTitle + " " + content),
-          content: `${ruleTitle}: ${content}`,
-          tags: extractTags(content),
-          source: currentSection,
-        });
+    // "##" starts a section, "###" starts a rule, deeper headings are skipped
+    const heading = /^(#{2,})\s*(.*)$/.exec(line);
+    if (heading) {
+      const [, marks, title] = heading;
+      if (marks.length === 2) {
+        finishRule();
+        currentSection = title.toLowerCase();
+      } else if (marks.length === 3) {
+        finishRule();
+        inRule = true;
+        ruleTitle = title;
       }
-
-      // Start new rule
-      inRule = true;
-      ruleTitle = line.replace(/^#+\s*/, "");
-      ruleBuffer = [];
       continue;
     }
 
@@ -224,17 +228,7 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
     }
   }
 
-  // Save final rule if exists
-  if (inRule && ruleBuffer.length > 0) {
-    const content = ruleBuffer.join(" ").trim();
-    cards.push({
-      category: "RULE",
-      priority: extractPriority(ruleTitle + " " + content),
-      content: `${ruleTitle}: ${content}`,
-      tags: extractTags(content),
-      source: currentSection,
-    });
-  }
+  finishRule();
 
   return cards;
 }
