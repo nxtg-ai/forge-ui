@@ -29,6 +29,10 @@ forge-ui is a **Public preview**. This is a security release with two fixes. **U
 - "Gap Analysis" now says that it runs the project's tests.
 - A staged rename counts as a change, and a repository without a commit shows its branch.
 
+### Fixed
+
+- When the orchestrator or the governance server ended right after its start, the dashboard server could stop with it. Now only that health score is missing.
+
 ### Known issues
 
 - An edit inside a git submodule that is not committed there is not shown. A new commit in it is.

@@ -204,6 +204,9 @@ async function callHealthTool(
 
     child.on("error", () => finish(null));
     child.on("close", () => finish(parseHealth(stdout)));
+    // A child that ends before it has read its input makes the write below fail later, as an event.
+    // With nobody listening that stops the whole server. "close" or the timer settles the answer.
+    child.stdin?.on("error", () => {});
 
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
