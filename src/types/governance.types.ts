@@ -226,6 +226,8 @@ export interface GovernanceMetadata {
   lastSync: string;
   /** State integrity checksum */
   checksum?: string;
+  /** Fingerprint of the workstreams governance.json held when both files were last in step */
+  trackedWorkstreams?: string;
 }
 
 /**

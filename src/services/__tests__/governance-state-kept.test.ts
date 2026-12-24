@@ -74,10 +74,13 @@ describe("a fresh clone: governance.json and no .forge folder", () => {
     expect(read(STATE)).toBe(text);
   });
 
-  it("keeps the project's text when the file has only that, and fields forge-ui does not know", async () => {
-    put(STATE, JSON.stringify({ constitution: OWN.constitution, ours: { a: 1 } }));
+  it("adds nothing to a file that has only the project's text and fields forge-ui does not know", async () => {
+    const text = JSON.stringify({ constitution: OWN.constitution, ours: { a: 1 } });
+    put(STATE, text);
     await start();
-    expect(JSON.parse(read(STATE))).toEqual({ ...OWN, ours: { a: 1 } });
+    await manager.appendSentinelLog(entry);
+    expect(read(STATE)).toBe(text);
+    expect((await manager.readState()).workstreams).toEqual([]);
   });
 
   it("keeps unrelated JSON it finds there", async () => {
@@ -158,6 +161,126 @@ describe("a governance.json that cannot be read whole is never written over", ()
   });
 });
 
+describe("workstreams: a list forge-ui made up never replaces the project's own", () => {
+  const LIST = [{ id: "w1", name: "Ship it", progress: 0 }, { id: "w2", name: "Docs", progress: 0 }];
+  const FULL = JSON.stringify({ ...OWN, workstreams: LIST }, null, 2);
+  const CONFLICT = "<<<<<<< HEAD\n{}\n";
+  const tracked = () => (JSON.parse(read(STATE)) as { workstreams: unknown[] }).workstreams;
+  const editRuntime = (change: (runtime: Record<string, unknown>) => void) => {
+    const runtime = JSON.parse(read(RUNTIME)) as Record<string, unknown>;
+    change(runtime);
+    put(RUNTIME, JSON.stringify(runtime));
+  };
+  /** What sync_governance_workstreams in .claude/hooks/lib.sh does to a file without a list. */
+  const hook = () => editRuntime((r) => { r.workstreams ??= []; });
+  const restart = async () => { manager = new GovernanceStateManager(dir); await start(); };
+  const log = () => manager.appendSentinelLog(entry);
+
+  describe.each([
+    ["a log entry", log],
+    ["a restart", restart],
+    ["the hook and a log entry", async () => { hook(); await log(); }],
+  ])("then %s", (_then, next) => {
+    it("A, B: a merge conflict at the first start, repaired", async () => {
+      put(STATE, CONFLICT);
+      await start();
+      await log();
+      put(STATE, FULL);
+      await next();
+      expect(read(STATE)).toBe(FULL);
+      expect((await manager.readState()).workstreams).toEqual(LIST);
+    });
+
+    it("G: governance.json missing at the start, back from git", async () => {
+      await start();
+      await log();
+      put(STATE, FULL);
+      await next();
+      expect(read(STATE)).toBe(FULL);
+    });
+
+    it("H: workstreams of the wrong type, repaired", async () => {
+      put(STATE, JSON.stringify({ ...OWN, workstreams: "?" }));
+      await start();
+      await log();
+      put(STATE, FULL);
+      await next();
+      expect(read(STATE)).toBe(FULL);
+    });
+
+    it("the empty list of an older version's runtime file", async () => {
+      put(STATE, FULL);
+      put(RUNTIME, JSON.stringify({ workstreams: [], sentinelLog: [], timestamp: "t", metadata: { sessionId: "s" } }));
+      await next();
+      expect(read(STATE)).toBe(FULL);
+    });
+
+    it("workstreams that come with a pull into a running project", async () => {
+      put(STATE, JSON.stringify(OWN));
+      await start();
+      put(STATE, FULL);
+      await next();
+      expect(read(STATE)).toBe(FULL);
+      const more = JSON.stringify({ ...OWN, workstreams: [...LIST, { id: "w3" }] });
+      put(STATE, more);
+      await next();
+      expect(read(STATE)).toBe(more);
+    });
+
+    it("stays empty when the hook or a person emptied the runtime list", async () => {
+      put(STATE, FULL);
+      await start();
+      editRuntime((r) => { r.workstreams = []; });
+      await next();
+      expect(tracked()).toEqual([]);
+      await next();
+      expect(tracked()).toEqual([]);
+    });
+
+    it("stays empty when a person emptied governance.json", async () => {
+      put(STATE, FULL);
+      await start();
+      const emptied = JSON.stringify(OWN);
+      put(STATE, emptied);
+      await next();
+      await next();
+      expect(read(STATE)).toBe(emptied);
+      expect((await manager.readState()).workstreams).toEqual([]);
+    });
+
+    it("keeps the hook's progress, also over a conflict that is repaired to the same text", async () => {
+      put(STATE, FULL);
+      await start();
+      editRuntime((r) => { r.workstreams = LIST.map((w) => ({ ...w, progress: 50 })); });
+      put(STATE, CONFLICT);
+      await next();
+      put(STATE, FULL);
+      await next();
+      expect(tracked()).toEqual(LIST.map((w) => ({ ...w, progress: 50 })));
+    });
+  });
+
+  it.runIf(process.platform !== "win32")("keeps the hook's progress when governance.json is a link, which is not written", async () => {
+    put("elsewhere.json", FULL);
+    fs.mkdirSync(p(".claude"));
+    fs.symlinkSync(p("elsewhere.json"), p(STATE));
+    await start();
+    editRuntime((r) => { r.workstreams = LIST.map((w) => ({ ...w, progress: 50 })); });
+    for (const message of ["one", "two"]) {
+      await expect(manager.appendSentinelLog({ ...entry, message })).rejects.toThrow(/regular/);
+    }
+    expect((await manager.readState()).workstreams).toEqual(LIST.map((w) => ({ ...w, progress: 50 })));
+    expect(messages()).toEqual(["one", "two"]);
+    expect(read("elsewhere.json")).toBe(FULL);
+  });
+
+  it("the checksum still matches", async () => {
+    put(STATE, FULL);
+    await start();
+    expect(await manager.validateStateIntegrity()).toEqual({ valid: true });
+  });
+});
+
 describe("the runtime file", () => {
   it("keeps its log when governance.json is missing", async () => {
     await start();
@@ -214,7 +337,7 @@ it("files set aside at the same moment do not replace each other", async () => {
 });
 
 it("keeps a field named like something every object has", async () => {
-  const text = JSON.stringify({ ...OWN, hasOwnProperty: "ours", toString: "ours too" }).replace("{", '{"__proto__":{"a":1},');
+  const text = `{"__proto__":{"a":1},"hasOwnProperty":"ours","toString":"ours too",${JSON.stringify(OWN).slice(1)}`;
   put(STATE, text);
   const { state } = await start();
   expect(Object.entries(state)).toContainEqual(["hasOwnProperty", "ours"]);

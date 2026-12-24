@@ -89,7 +89,8 @@ export class GovernanceStateManager {
    * file — the arrangement ccc259d established to stop that hook truncating the
    * tracked constitution. Keeping it in the runtime file leaves the hook and
    * ccc259d untouched; also snapshotting it into the versioned file gives
-   * governance-mcp the value it consumes. `versionedStateChanged` still gates
+   * governance-mcp the value it consumes. currentWorkstreams decides which copy
+   * is the current one. The content comparison in writeState still gates
    * the tracked write, so idle running (sentinel + timestamp churn, both
    * runtime-only) does not dirty the tree — only a real workstream milestone
    * does, which is legitimate governance state.
@@ -123,8 +124,36 @@ export class GovernanceStateManager {
    * fills in what the tracked file does not have, so it never undoes a change to that file.
    */
   private mergeHalves(versioned: Record<string, unknown>, runtime: Record<string, unknown>): Record<string, unknown> {
-    const own = new Set<string>([...GovernanceStateManager.RUNTIME_ONLY_FIELDS, ...GovernanceStateManager.RUNTIME_MIRRORED_FIELDS]);
-    return { ...runtime, ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key))) };
+    const own = new Set<string>(GovernanceStateManager.RUNTIME_ONLY_FIELDS);
+    const merged = { ...runtime, ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key))) };
+    if (Array.isArray(versioned.workstreams) && Array.isArray(runtime.workstreams)) {
+      merged.workstreams = this.currentWorkstreams(versioned.workstreams, runtime.workstreams, this.trackedWorkstreams(runtime));
+    }
+    return merged;
+  }
+
+  /**
+   * Which of the two copies of the workstreams is the current one. `synced` is the fingerprint of the
+   * tracked copy when both were last in step, so the copy that changed since then is the current
+   * one, also when it was emptied. When both changed, the runtime copy has the hook's progress.
+   *
+   * An empty runtime copy with no such fingerprint says nothing: forge-ui and the hook write an empty
+   * list when they find none. It never replaces what governance.json holds.
+   */
+  private currentWorkstreams(tracked: unknown[], runtime: unknown[], synced: string | undefined): unknown[] {
+    if (synced === this.fingerprint(tracked)) return runtime;
+    if (runtime.length === 0 || synced === this.fingerprint(runtime)) return tracked;
+    return runtime;
+  }
+
+  /** The fingerprint a runtime file holds, if any. */
+  private trackedWorkstreams(runtime: Record<string, unknown>): string | undefined {
+    const value = (runtime.metadata as { trackedWorkstreams?: unknown } | undefined | null)?.trackedWorkstreams;
+    return typeof value === "string" ? value : undefined;
+  }
+
+  private fingerprint(value: unknown): string {
+    return crypto.createHash("sha256").update(this.canonicalStringify(value)).digest("hex").substring(0, 16);
   }
 
   /** Strict: a lenient read would put U+FFFD in place of other bytes, and the next write save that. */
@@ -365,15 +394,28 @@ export class GovernanceStateManager {
     rotatedState.timestamp = new Date().toISOString();
     rotatedState.metadata.lastSync = rotatedState.timestamp;
 
-    // Add checksum for integrity (must be after all mutations)
-    rotatedState.metadata.checksum = this.calculateChecksum(rotatedState);
-
-    const { versioned, runtime } = this.splitState(rotatedState);
-
     // Both files are looked at before either is written, so one that cannot be read (over the limit,
     // no permission, a device) stops the write, whatever state it was called with.
     const onDisk = await this.readHalf(this.statePath);
     const runtimeOnDisk = await this.readHalf(this.runtimePath);
+
+    // The tracked half goes first: the runtime half records what the tracked file then holds. When
+    // the tracked one cannot be written, the log is still saved, and the error is passed on after.
+    let trackedError: unknown;
+    try {
+      await this.writeTracked(rotatedState, onDisk);
+    } catch (error) {
+      trackedError = error;
+    }
+    const inStep =
+      trackedError === undefined &&
+      (onDisk.status !== "broken" || this.fingerprint(onDisk.data.workstreams ?? null) === this.fingerprint(rotatedState.workstreams));
+    rotatedState.metadata.trackedWorkstreams = inStep
+      ? this.fingerprint(rotatedState.workstreams)
+      : this.trackedWorkstreams(runtimeOnDisk.data);
+
+    // Add checksum for integrity (must be after all mutations)
+    rotatedState.metadata.checksum = this.calculateChecksum(rotatedState);
 
     // Fields that go to governance.json have nowhere to go while it is left alone: those that came
     // from the runtime file stay there.
@@ -381,37 +423,51 @@ export class GovernanceStateManager {
 
     // Runtime half → untracked path. Atomic write via temp file. One that cannot be read whole is
     // kept under another name, as it is.
-    const keptAs = await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...runtime }, null, 2), {
+    const keptAs = await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...this.splitState(rotatedState).runtime }, null, 2), {
       maxBytes: MAX_STATE_BYTES,
       keepOld: runtimeOnDisk.status === "broken",
     });
     if (keptAs) logger.warn(`${RUNTIME_FILE} could not be read whole. It is kept as ${keptAs}, and a new one is written.`);
-
-    // Versioned half → written ONLY when it actually changed. Runtime activity
-    // must never dirty the git tree, so an unchanged constitution is left
-    // byte-identical rather than rewritten with a new timestamp. The comparison is by CONTENT, not
-    // bytes: a trailing newline from `jq` or another key order is not a change.
-    //
-    // A file that cannot be read whole is the project's own (a merge conflict, say): it is never
-    // written over, and the person who can repair it is told.
-    if (onDisk.status === "broken") {
-      if (!this.brokenStateReported) {
-        this.brokenStateReported = true;
-        logger.warn(`${STATE_FILE} could not be read whole, so it is left as it is. Repair or remove it; until then changes to it are not saved.`);
-      }
-    } else if (onDisk.status === "missing" || this.canonicalStringify(onDisk.data) !== this.canonicalStringify(versioned)) {
-      // Trailing newline keeps the file POSIX-clean and stable against tools
-      // (jq, editors) that add one.
-      await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
-        maxBytes: MAX_STATE_BYTES,
-      });
-    }
+    if (trackedError !== undefined) throw trackedError;
 
     // Create backup if enabled. Not of a state that stands in for an unreadable file: enough of
     // those would push the last good backup out.
     if (config.stateManagement.backupEnabled && onDisk.status !== "broken") {
       await this.createBackup(rotatedState);
     }
+  }
+
+  /**
+   * Versioned half → written ONLY when it actually changed. Runtime activity must never dirty the
+   * git tree, so an unchanged constitution is left byte-identical rather than rewritten with a new
+   * timestamp. The comparison is by CONTENT, not bytes: a trailing newline from `jq` or another key
+   * order is not a change, and neither is a field the file does not have and forge-ui only assumes.
+   *
+   * A file that cannot be read whole is the project's own (a merge conflict, say): it is never
+   * written over, and the person who can repair it is told.
+   */
+  private async writeTracked(
+    state: GovernanceState,
+    onDisk: { status: "ok" | "missing" | "broken"; data: Record<string, unknown> },
+  ): Promise<void> {
+    if (onDisk.status === "broken") {
+      if (!this.brokenStateReported) {
+        this.brokenStateReported = true;
+        logger.warn(`${STATE_FILE} could not be read whole, so it is left as it is. Repair or remove it; until then changes to it are not saved.`);
+      }
+      return;
+    }
+    const { versioned } = this.splitState(state);
+    if (onDisk.status === "ok") {
+      if (!Object.hasOwn(onDisk.data, "workstreams") && state.workstreams.length === 0) delete versioned.workstreams;
+      if (!Object.hasOwn(onDisk.data, "version") && state.version === 1) delete versioned.version;
+      if (this.canonicalStringify(onDisk.data) === this.canonicalStringify(versioned)) return;
+    }
+    // Trailing newline keeps the file POSIX-clean and stable against tools
+    // (jq, editors) that add one.
+    await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
+      maxBytes: MAX_STATE_BYTES,
+    });
   }
 
   /**
