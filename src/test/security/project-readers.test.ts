@@ -227,7 +227,7 @@ describe("a file that was not loaded is not replaced", () => {
     }
   }, 30_000);
 
-  it("VISION.md stays as it is, and a missing one is still created", async () => {
+  it("VISION.md stays as it is, and none is made up where there is none", async () => {
     const content = big("---\nversion: 1\n---\n\n## Mission\nOurs\n", MAX_PROJECT_READ_BYTES);
     put(".claude/VISION.md", content);
     const service = vision();
@@ -248,21 +248,15 @@ describe("a file that was not loaded is not replaced", () => {
 
     fs.rmSync(p(".claude/VISION.md"));
     await vision().initialize();
-    expect(fs.readFileSync(p(".claude/VISION.md"), "utf-8")).toContain("## Mission");
+    expect(fs.existsSync(p(".claude/VISION.md"))).toBe(false);
   }, 30_000);
 
-  it("VISION.md that appears while the default is being made is kept and used", async () => {
+  it("VISION.md that came after the project was opened without one is not lost by an update", async () => {
     const service = vision();
-    const theirs = "---\nversion: 1\n---\n\n## Mission\nTheirs\n";
-    const load = service.loadCanonicalVision.bind(service);
-    vi.spyOn(service, "loadCanonicalVision").mockImplementationOnce(async () => {
-      const result = await load();
-      put(".claude/VISION.md", theirs);
-      return result;
-    });
     await service.initialize();
-    expect(fs.readFileSync(p(".claude/VISION.md"), "utf-8")).toBe(theirs);
-    expect(service.getVision().unwrap().mission).toContain("Theirs");
+    put(".claude/VISION.md", "---\nversion: 1\n---\n\n## Mission\nTheirs\n\n## Constraints\n- Keep this\n");
+    expect((await service.updateVision({ mission: "New", goals: ["g"] })).isOk()).toBe(true);
+    expect(fs.readFileSync(p(".claude/VISION.md"), "utf-8")).toContain("Keep this");
   });
 });
 

@@ -30,6 +30,7 @@ import {
   VisionHistoryPanel,
   AlignmentPanel,
   VisionContent,
+  EditableMission,
   formatTimeAgo,
   type VisionEvent,
   type AlignmentCheck,
@@ -151,23 +152,17 @@ const VisionView: React.FC = () => {
         }
       }
 
-      // Fallback: simple local check
-      const localCheck: AlignmentCheck = {
-        decision,
-        aligned: decision.toLowerCase().includes("vision") || decision.length > 20,
-        score: 0.75,
-        suggestions: ["Ensure alignment with mission statement"],
-      };
-      setRecentAlignmentChecks((prev) => [localCheck, ...prev].slice(0, 5));
-      return localCheck;
+      toast.error("Not checked", { message: "Without a vision there is nothing to check against" });
+      return null;
     } catch (error) {
       logger.error("Alignment check failed:", error);
       return null;
     }
-  }, []);
+  }, [toast]);
 
   // Handle mission save
   const handleMissionSave = useCallback(async (newMission: string) => {
+    if (!newMission.trim()) return;
     const success = await updateVision({ mission: newMission });
     if (success) {
       setIsEditing(false);
@@ -393,21 +388,33 @@ const VisionView: React.FC = () => {
         )}
 
         {/* Empty State */}
-        {!visionLoading && !vision && (
+        {!visionLoading && !visionError && !vision && (
           <div className="max-w-4xl mx-auto px-6 py-8">
             <div className="text-center py-16">
               <Mountain className="w-16 h-16 mx-auto text-gray-700 mb-4" />
-              <h2 className="text-2xl font-bold text-gray-400 mb-2">No Vision Defined</h2>
+              <h2 className="text-2xl font-bold text-gray-400 mb-2">This project has no vision yet</h2>
               <p className="text-gray-500 mb-6">
-                Define your north star to guide all development decisions
+                Say in a sentence or two what it is for. forge-ui saves it to .claude/VISION.md.
               </p>
-              <button
-                onClick={() => window.location.href = "#/vision-capture"}
-                className="px-6 py-3 bg-purple-500 hover:bg-purple-600
-                           text-white rounded-lg font-medium transition-all"
-              >
-                Capture Your Vision
-              </button>
+              {isEditing ? (
+                <EditableMission
+                  mission=""
+                  isEditing
+                  onSave={handleMissionSave}
+                  onCancel={() => setIsEditing(false)}
+                  onStartEdit={() => setIsEditing(true)}
+                  isLocked={false}
+                />
+              ) : (
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className="px-6 py-3 bg-purple-500 hover:bg-purple-600
+                             text-white rounded-lg font-medium transition-all"
+                  data-testid="vision-write-btn"
+                >
+                  Write your vision
+                </button>
+              )}
             </div>
           </div>
         )}

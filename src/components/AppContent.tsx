@@ -66,8 +66,6 @@ export interface AppContentProps {
   setCurrentView: (view: string) => void;
   selectedArchitect: Architect | null;
   setSelectedArchitect: (architect: Architect | null) => void;
-  visionSkipped: boolean;
-  setVisionSkipped: (skipped: boolean) => void;
   capturedVision: VisionData | null;
   setCapturedVision: (vision: VisionData | null) => void;
   mcpSuggestions: Record<string, unknown> | null;
@@ -80,7 +78,6 @@ export interface AppContentProps {
   showProjectsManagement: boolean;
   setShowProjectsManagement: (show: boolean) => void;
   handleVisionCapture: (vision: VisionData) => Promise<void>;
-  handleSkipVision: () => void;
   handleMcpSelectionComplete: (selectedIds: string[]) => Promise<void>;
   handleMcpSkip: () => void;
   handleCommandExecution: (command: Command) => Promise<boolean>;
@@ -113,7 +110,6 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
     handleNewProject,
     handleManageProjects,
     handleVisionCapture,
-    handleSkipVision,
     handleMcpSelectionComplete,
     handleMcpSkip,
     handleCommandExecution,
@@ -123,7 +119,6 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
     forge,
     activeRunspace,
     runspaces,
-    visionSkipped,
     capturedVision,
     mcpSuggestions,
     loadingMcpSuggestions,
@@ -245,7 +240,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
 
       {/* Full-width AppShell views - rendered outside constrained main */}
       <Suspense fallback={<LazyLoadFallback />}>
-        {currentView === "dashboard" && <DashboardLive />}
+        {currentView === "dashboard" && <DashboardLive onOpenVision={() => setCurrentView("vision-display")} />}
         {currentView === "vision-display" && <VisionPage />}
         {currentView === "command" && <CommandPage />}
         {currentView === "architect" && <ArchitectPage />}

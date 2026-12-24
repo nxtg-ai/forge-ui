@@ -1004,5 +1004,33 @@ describe("GovernanceStateManager", () => {
       expect(read.sentinelLog).toHaveLength(1);
       expect(read.constitution).toBeDefined();
     });
+
+    // NEXUS: GoPMO 1.18.7.7.22
+    it("opening a project with the old layout leaves governance.json as it is, and a later pull too", async () => {
+      const file = path.join((await seedConfig()), "governance.json");
+      const entry = (id: string) => ({ id, timestamp: Date.now(), type: "INFO", message: id, source: "x" });
+      const legacy = { ...createValidState(), sentinelLog: [entry("old")] };
+      await fs.writeFile(file, JSON.stringify(legacy, null, 4));
+
+      await manager.writeState((await manager.loadOrCreateState()).state);
+      expect(await fs.readFile(file, "utf-8")).toBe(JSON.stringify(legacy, null, 4));
+      expect((await manager.readState()).sentinelLog).toHaveLength(1);
+
+      const pulled = JSON.stringify({ ...legacy, sentinelLog: [entry("old"), entry("pulled-gov-log")] }, null, 4);
+      await fs.writeFile(file, pulled);
+      const state = await manager.readState();
+      state.sentinelLog.push(entry("here") as any);
+      await manager.writeState(state);
+      expect(await fs.readFile(file, "utf-8")).toBe(pulled);
+
+      // A real change is written, and what the file held stays in it.
+      const changed = await manager.readState();
+      changed.constitution = { ...changed.constitution, directive: "Another one" } as any;
+      await manager.writeState(changed);
+      const after = JSON.parse(await fs.readFile(file, "utf-8"));
+      expect(after.constitution.directive).toBe("Another one");
+      expect(after.sentinelLog).toEqual(JSON.parse(pulled).sentinelLog);
+      expect(after.metadata).toEqual(JSON.parse(pulled).metadata);
+    });
   });
 });

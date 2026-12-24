@@ -120,9 +120,9 @@ describe("finding 3: every vision field is cleaned before it reaches VISION.md",
   async function savedAndReloaded(update: Parameters<VisionManager["updateVision"]>[0]) {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
-    const before = manager.getCurrentVision()!;
+    const before = await manager.updateVision({ mission: "Ours" });
     await manager.updateVision(update);
-    const reloaded = await new VisionManager(projectDir).loadVision();
+    const reloaded = (await new VisionManager(projectDir).loadVision())!;
     return { before, reloaded, file: fs.readFileSync(p(".claude/VISION.md"), "utf-8") };
   }
 
@@ -176,6 +176,7 @@ describe("finding 4: vision events store validated fields only, within a size ca
   it("does not store an unknown request key in vision-events.json", async () => {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
+    await manager.updateVision({ mission: "Ours" });
     const before = fs.statSync(p(".claude/vision-events.json")).size;
 
     await request(visionApp(manager))
@@ -202,7 +203,7 @@ describe("finding 4: vision events store validated fields only, within a size ca
     app.use(express.json());
     app.use(
       "/api/vision",
-      createVisionRoutes({ visionSystem: { updateVision }, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
+      createVisionRoutes({ visionSystem: { updateVision, getVisionForClient: () => null }, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
     );
     await request(app).put("/api/vision").send({ mission: "m", junk: "j" }).expect(200);
     expect(updateVision.mock.calls[0][0]).toEqual({ mission: "m" });
@@ -222,7 +223,7 @@ describe("finding 5 (low)", () => {
   it("keeps the in-memory vision when the new one is too large to save", async () => {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
-    const before = manager.getCurrentVision()!;
+    const before = await manager.updateVision({ mission: "Ours" });
     const goals = Array.from({ length: 50 }, (_, i) => ({
       id: `g${i}`,
       title: `Goal ${i}`,
@@ -249,6 +250,7 @@ describe("finding 5 (low)", () => {
   it("does not read vision-events.json through a symlink", async () => {
     const first = new VisionManager(projectDir);
     await first.initialize();
+    await first.updateVision({ mission: "Ours" });
     fs.writeFileSync(outsideFile, JSON.stringify([{ id: "from-outside", timestamp: "2026-01-01", type: "created" }]));
     fs.rmSync(p(".claude/vision-events.json"));
     fs.symlinkSync(outsideFile, p(".claude/vision-events.json"));
@@ -276,6 +278,7 @@ describe("test gaps from the seat: each guard has a test that fails without it",
   it("refuses to save VISION.md when it became a symlink after load", async () => {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
+    await manager.updateVision({ mission: "Ours" });
     fs.rmSync(p(".claude/VISION.md"));
     fs.symlinkSync(outsideFile, p(".claude/VISION.md"));
 
@@ -286,9 +289,18 @@ describe("test gaps from the seat: each guard has a test that fails without it",
   it("refuses to save vision-events.json when it became a symlink after load", async () => {
     const manager = new VisionManager(projectDir);
     await manager.initialize();
+    await manager.updateVision({ mission: "Ours" });
     fs.rmSync(p(".claude/vision-events.json"));
     fs.symlinkSync(outsideFile, p(".claude/vision-events.json"));
 
+    await expect(manager.updateVision({ mission: "New mission" })).rejects.toThrow();
+    expect(fs.readFileSync(outsideFile, "utf-8")).toBe(SENTINEL);
+  });
+
+  it("refuses a VISION.md that became a link in a project that had none", async () => {
+    const manager = new VisionManager(projectDir);
+    await manager.initialize();
+    fs.symlinkSync(outsideFile, p(".claude/VISION.md"));
     await expect(manager.updateVision({ mission: "New mission" })).rejects.toThrow();
     expect(fs.readFileSync(outsideFile, "utf-8")).toBe(SENTINEL);
   });

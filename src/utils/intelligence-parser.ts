@@ -6,6 +6,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
+import { isSampleConstitution } from "../core/sample-texts";
 import { readCapped } from "../services/contained-fs";
 
 export interface IntelligenceCard {
@@ -208,6 +209,9 @@ export async function parseGovernanceJson(governancePath: string): Promise<Intel
     const content = await readCapped(governancePath);
     const governance = JSON.parse(content);
     const lastUpdated = governance.constitution?.updatedAt || new Date().toISOString();
+
+    // Our old sample text says nothing about this project.
+    if (isSampleConstitution(governance.constitution)) governance.constitution = {};
 
     // Parse constitution directive
     if (governance.constitution?.directive) {

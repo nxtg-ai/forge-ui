@@ -18,7 +18,8 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
 
   router.get("/", async (req, res) => {
     try {
-      const vision = await ctx.visionSystem.getVision();
+      await ctx.visionSystem.getVision();
+      const vision = ctx.visionSystem.getVisionForClient();
       res.json({
         success: true,
         data: vision,
@@ -40,9 +41,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     async (req, res) => {
       try {
         // The parsed body: only the schema's fields, never unknown request keys.
-        const vision = await ctx.visionSystem.updateVision(
+        await ctx.visionSystem.updateVision(
           visionUpdateSchema.parse(req.body) as unknown as VisionUpdate,
         );
+        const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({
           success: true,
@@ -50,9 +52,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        res.status(500).json({
+        const message = error instanceof Error ? error.message : "Unknown error";
+        res.status(message.startsWith("Invalid vision data") ? 400 : 500).json({
           success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
+          error: message,
           timestamp: new Date().toISOString(),
         });
       }
@@ -66,7 +69,8 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     async (req, res) => {
       try {
         const { text } = visionCaptureSchema.parse(req.body);
-        const vision = await ctx.visionSystem.captureVision(text);
+        await ctx.visionSystem.captureVision(text);
+        const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({
           success: true,
@@ -74,9 +78,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       } catch (error) {
-        res.status(500).json({
+        const message = error instanceof Error ? error.message : "Unknown error";
+        res.status(message.startsWith("Invalid vision data") ? 400 : 500).json({
           success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
+          error: message,
           timestamp: new Date().toISOString(),
         });
       }

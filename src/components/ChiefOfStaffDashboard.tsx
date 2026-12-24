@@ -36,6 +36,8 @@ interface DashboardProps {
   agentActivity: AgentActivity[];
   onModeChange: (mode: EngagementMode) => void;
   currentMode: EngagementMode;
+  /** Opens the Vision view, where the vision is written */
+  onOpenVision?: () => void;
 }
 
 export interface VisionData {
@@ -44,6 +46,9 @@ export interface VisionData {
   constraints: string[];
   successMetrics: string[];
   timeframe: string;
+  /** The text that an older forge-ui wrote into projects without a vision, unchanged */
+  isSample?: boolean;
+  notRead?: boolean;
 }
 
 export interface ProjectState {
@@ -106,6 +111,7 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
   agentActivity,
   onModeChange,
   currentMode,
+  onOpenVision,
 }) => {
   const [showDetails, setShowDetails] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
@@ -224,15 +230,33 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 className="text-gray-300 mb-4"
                 data-testid="dashboard-mission-text"
               >
-                {visionData.mission}
+                {visionData.mission ||
+                  (visionData.notRead
+                    ? "The vision in .claude/VISION.md could not be read. The file is left as it is."
+                    : "This project has no vision yet.")}
               </p>
+              {visionData.isSample && (
+                <p className="text-sm text-amber-400 mb-4" data-testid="dashboard-vision-sample">
+                  This is old sample text about forge-ui, not about your project. An earlier version
+                  wrote it to .claude/VISION.md.
+                </p>
+              )}
+              {onOpenVision && (visionData.isSample || (!visionData.mission && !visionData.notRead)) && (
+                <button
+                  onClick={onOpenVision}
+                  className="mb-4 px-3 py-1.5 rounded-lg text-sm bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30"
+                  data-testid="dashboard-write-vision"
+                >
+                  {visionData.isSample ? "Replace it with your vision" : "Write your vision"}
+                </button>
+              )}
 
               {(currentMode === "founder" || currentMode === "ceo") && (
                 <div className="flex gap-6 text-sm">
                   <div>
                     <span className="text-gray-500">Timeframe:</span>
                     <span className="ml-2 text-gray-300">
-                      {visionData.timeframe}
+                      {visionData.timeframe || "Not set"}
                     </span>
                   </div>
                   <div>

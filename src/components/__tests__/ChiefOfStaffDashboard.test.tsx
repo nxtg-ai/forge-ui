@@ -915,4 +915,29 @@ describe("ChiefOfStaffDashboard", () => {
       });
     });
   });
+
+  // NEXUS: GoPMO 1.18.7.7.22
+  test.each([
+    ["none", { mission: "" }, "This project has no vision yet.", "Write your vision"],
+    ["one that could not be read", { mission: "", notRead: true }, "The vision in .claude/VISION.md could not be read. The file is left as it is.", null],
+    ["our old sample", { mission: "Ours", isSample: true }, "Ours", "Replace it with your vision"],
+    ["the person's own", { mission: "Sell shoes" }, "Sell shoes", null],
+  ])("the mission card says what the project has: %s", (_name, vision, text, offer) => {
+    const onOpenVision = vi.fn();
+    render(
+      <ChiefOfStaffDashboard
+        visionData={{ ...mockVisionData, ...vision }}
+        projectState={mockProjectState}
+        agentActivity={mockAgentActivity}
+        onModeChange={mockOnModeChange}
+        currentMode="engineer"
+        onOpenVision={onOpenVision}
+      />,
+    );
+    expect(screen.getByTestId("dashboard-mission-text")).toHaveTextContent(text);
+    const button = screen.queryByTestId("dashboard-write-vision");
+    expect(button?.textContent ?? null).toBe(offer);
+    if (button) fireEvent.click(button);
+    expect(onOpenVision).toHaveBeenCalledTimes(offer ? 1 : 0);
+  });
 });

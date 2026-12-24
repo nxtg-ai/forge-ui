@@ -46,7 +46,7 @@ const outsideEntries = () => fs.readdirSync(outsideDir).sort();
 
 async function writeInitialState(): Promise<GovernanceStateManager> {
   const manager = new GovernanceStateManager(projectDir);
-  await manager.writeState(manager.createInitialState());
+  await manager.writeState({ ...manager.createInitialState(), constitution: { directive: "Ours" } });
   return manager;
 }
 
@@ -109,14 +109,17 @@ describe("R1: governance state writes stay inside the project", () => {
     expect(outsideEntries()).toHaveLength(31);
   });
 
-  it("an appended sentinel entry never lands outside the project", async () => {
-    fs.symlinkSync(outsideDir, p(".claude"));
+  it.each([
+    [".forge", "refused"],
+    // The entry goes to .forge. governance.json has nothing to say, so .claude is not written at all.
+    [".claude", "written"],
+  ])("an appended sentinel entry never lands outside the project, with a symlinked %s", async (folder, outcome) => {
+    fs.symlinkSync(outsideDir, p(folder));
     const manager = new GovernanceStateManager(projectDir);
-    await expect(
-      manager.appendSentinelLog({ type: "INFO", severity: "low", source: "test", message: "hello" } as Parameters<
-        GovernanceStateManager["appendSentinelLog"]
-      >[0]),
-    ).rejects.toThrow();
+    const append = manager.appendSentinelLog({ type: "INFO", severity: "low", source: "test", message: "hello" } as Parameters<
+      GovernanceStateManager["appendSentinelLog"]
+    >[0]);
+    expect(await append.then(() => "written", () => "refused")).toBe(outcome);
     expect(outsideEntries()).toEqual(["target"]);
   });
 });
@@ -223,12 +226,13 @@ describe("R2: an oversized vision events file is not a failure, and history is n
     expect(fs.statSync(p(".claude/vision-events.json")).size).toBeLessThanOrEqual(1024 * 1024);
   }, 30_000);
 
-  it("creating the default vision keeps the existing history", async () => {
+  it("the first vision keeps the existing history", async () => {
     fs.mkdirSync(p(".claude"));
     fs.writeFileSync(p(".claude/vision-events.json"), eventsJson(5, 10));
 
     const manager = new VisionManager(projectDir);
     await manager.initialize();
+    await manager.updateVision({ mission: "First" });
     const ids = (await manager.getVisionHistory()).map((e) => e.id);
     expect(ids.slice(0, 5)).toEqual(["e0", "e1", "e2", "e3", "e4"]);
     expect(ids).toHaveLength(6);
@@ -256,7 +260,7 @@ describe("R3: goal titles survive a save and reload", () => {
       ],
     });
     const reloaded = await new VisionManager(projectDir).loadVision();
-    expect(reloaded.strategicGoals.map((g) => g.title)).toEqual([title]);
+    expect(reloaded!.strategicGoals.map((g) => g.title)).toEqual([title]);
     expect(manager.getCurrentVision()!.strategicGoals[0].title).toBe(title);
   });
 });

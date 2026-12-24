@@ -1,0 +1,181 @@
+/**
+ * A save changes what the person saved, in the file as it is on disk now, and nothing else: not a
+ * section forge-ui does not know, not what a git pull brought, not a file it cannot read.
+ *
+ * NEXUS: GoPMO 1.18.7.7.22.
+ * @vitest-environment node
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as os from "node:os";
+import * as path from "node:path";
+
+vi.unmock("fs");
+vi.unmock("node:fs");
+const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+
+import { visionToMarkdown, emptyVision } from "../vision/serializer";
+import { VisionManager } from "../vision";
+
+const FRONT = "---\nversion: 1.0\ncreated: 2026-12-01T00:00:00.000Z\nupdated: 2026-12-01T00:00:00.000Z\n---\n\n";
+const event = (id: string) => ({ id, timestamp: "2026-12-01T00:00:00.000Z", type: "updated", actor: "user", data: {}, newVersion: "1.1" });
+
+let dir: string;
+let manager: VisionManager;
+const file = (name: string) => path.join(dir, ".claude", name);
+const put = (name: string, text: string) => fs.writeFileSync(file(name), text);
+const vision = () => fs.readFileSync(file("VISION.md"), "utf-8");
+const history = () => (JSON.parse(fs.readFileSync(file("vision-events.json"), "utf-8")) as { id: string }[]).map((e) => e.id);
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "vision-in-place-"));
+  fs.mkdirSync(path.join(dir, ".claude"));
+  manager = new VisionManager(dir);
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe("a save after the files changed on disk", () => {
+  it("keeps a pulled mission and the pulled history", async () => {
+    put("VISION.md", `${FRONT}## Mission\nOriginal mission\n`);
+    await manager.initialize();
+    put("VISION.md", `${FRONT}## Mission\nPulled mission\n`);
+    put("vision-events.json", JSON.stringify([event("pulled-event")]));
+
+    const saved = await manager.updateVision({ currentFocus: "Dashboard focus" });
+
+    expect(saved).toMatchObject({ mission: "Pulled mission", currentFocus: "Dashboard focus" });
+    expect(vision()).toContain("Pulled mission");
+    expect(history()).toHaveLength(2);
+    expect(history()[0]).toBe("pulled-event");
+  });
+
+  it("writes over neither file when they cannot be read, and saves again once they are repaired", async () => {
+    put("VISION.md", `${FRONT}## Mission\nMine\n`);
+    await manager.initialize();
+    const broken = `${FRONT.replace(/created: .*/, "created: not-a-date")}## Mission\nMine\n`;
+    put("VISION.md", broken);
+    put("vision-events.json", "[{unresolved conflict");
+
+    await expect(manager.updateVision({ currentFocus: "X" })).rejects.toThrow();
+    expect(vision()).toBe(broken);
+    expect(fs.readFileSync(file("vision-events.json"), "utf-8")).toBe("[{unresolved conflict");
+
+    put("VISION.md", `${FRONT}## Mission\nMine\n`);
+    await manager.updateVision({ currentFocus: "First" });
+    expect(fs.readFileSync(file("vision-events.json"), "utf-8")).toBe("[{unresolved conflict");
+    put("vision-events.json", JSON.stringify([event("kept")]));
+    await manager.updateVision({ currentFocus: "Second" });
+    // The one that could not be saved before is saved now.
+    expect(history()).toHaveLength(3);
+    expect(history()[0]).toBe("kept");
+  });
+
+  it("two saves at the same time both count", async () => {
+    put("VISION.md", `${FRONT}## Mission\nMine\n`);
+    await manager.initialize();
+    await Promise.all([manager.updateVision({ currentFocus: "Focus" }), manager.updateVision({ principles: ["Fresh"] })]);
+    expect(vision()).toContain("Focus");
+    expect(vision()).toContain("- Fresh");
+    expect(history()).toHaveLength(2);
+  });
+
+  it("does not take a vision along to the project that was opened meanwhile", async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "vision-other-"));
+    put("VISION.md", `${FRONT}## Mission\nMine\n`);
+    await manager.initialize();
+    const save = manager.updateVision({ currentFocus: "For the first project" }).catch(() => undefined);
+    manager.setProjectRoot(other);
+    await save;
+    expect(await manager.getVision()).toBeNull();
+    expect(await manager.getVisionHistory()).toEqual([]);
+    expect(fs.readdirSync(other)).toEqual([]);
+    fs.rmSync(other, { recursive: true, force: true });
+  });
+});
+
+describe("what forge-ui does not know in the file", () => {
+  const rest = "## Notes\nKeep archive intake log\n\n- [ ] ask Ana\n";
+
+  it("stays, byte for byte, in every other section and in the front matter", async () => {
+    const before = `---\nowner: Studio records\nversion: 1.0\ncreated: 2026-12-01T00:00:00.000Z\nupdated: 2026-12-01T00:00:00.000Z\n---\n\n# Studio\n\nAn introduction.\n\n## Mission\nOld\n\n## Success Metrics\nSome words first.\n- Start: 30 seconds\n\n${rest}`;
+    put("VISION.md", before);
+    await manager.updateVision({ mission: "New" });
+    const after = vision();
+    expect(after.replace(/^version: .*$/m, "version: 1.0").replace(/^updated: .*$/m, "updated: 2026-12-01T00:00:00.000Z")).toBe(before.replace("\nOld\n", "\nNew\n"));
+    expect(after).toMatch(/^version: 1\.1$/m);
+  });
+
+  it("stays below a heading of the first level, which ends the section before it", async () => {
+    put("VISION.md", `${FRONT}## Mission\nOld\n\n## Success Metrics\n- a: b\n\n# Appendix\n\nLong story.\n`);
+    expect((await manager.updateVision({ successMetrics: { c: "d" }, mission: "# New" })).successMetrics).toEqual({ c: "d" });
+    expect(vision()).toContain("- c: d\n\n# Appendix\n\nLong story.\n");
+    expect(await new VisionManager(dir).loadVision()).toMatchObject({ mission: "\\# New", successMetrics: { c: "d" } });
+  });
+
+  it("stays with Windows line endings, which are kept", async () => {
+    put("VISION.md", `${FRONT}## Mission\nOld\n\n${rest}`.replaceAll("\n", "\r\n"));
+    await manager.updateVision({ mission: "Two\nlines", principles: ["One"] });
+    expect(vision()).toContain(rest.replaceAll("\n", "\r\n"));
+    expect(vision().replaceAll("\r\n", "")).not.toMatch(/[\r\n]/);
+    expect(await new VisionManager(dir).loadVision()).toMatchObject({ mission: expect.stringMatching(/^Two\r?\nlines$/), principles: ["One"] });
+  });
+
+  it("stays in a file without front matter, which is read as a vision", async () => {
+    put("VISION.md", `# Mine\n\n## Mission\nBake bread\n\n---\n\n${rest}`);
+    expect(await manager.getVision()).toMatchObject({ mission: "Bake bread" });
+    await manager.updateVision({ currentFocus: "Ovens" });
+    expect(vision()).toContain(`# Mine\n\n## Mission\nBake bread\n\n---\n\n${rest}`);
+    expect(await new VisionManager(dir).loadVision()).toMatchObject({ mission: "Bake bread", currentFocus: "Ovens", version: "1.1" });
+  });
+
+  it("a backslash in an old metric name still reads the same after another part was saved", async () => {
+    put("VISION.md", `${FRONT}## Mission\nM\n\n## Success Metrics\n- a\\\\b: c\n`);
+    const before = (await manager.getVision())!.successMetrics;
+    await manager.updateVision({ strategicGoals: [{ id: "g", title: "T", description: "2. [not a goal]", priority: "high", status: "in-progress", progress: 0, metrics: [] }] as never });
+    const read = (await new VisionManager(dir).loadVision())!;
+    expect(read.successMetrics).toEqual(before);
+    expect(read.strategicGoals).toMatchObject([{ title: "T", description: "2. [not a goal]" }]);
+    // What the file has no place for is kept while forge-ui runs.
+    expect((await manager.updateVision({ currentFocus: "F" })).strategicGoals[0].status).toBe("in-progress");
+  });
+
+  it("every section reads back as it was saved, whichever was there before", async () => {
+    put("VISION.md", `${FRONT}## Mission\nFirst\n\n## Current Focus\nF\n\n## Mission\nThis one counts\n`);
+    const update = { mission: "M", principles: ["a", "b"], currentFocus: "New focus", successMetrics: { "x:y": "fast" } };
+    await manager.updateVision(update);
+    expect(await new VisionManager(dir).loadVision()).toMatchObject(update);
+    expect(vision()).toContain("First");
+  });
+});
+
+describe("our old sample", () => {
+  const sample = async () => {
+    const texts = await vi.importActual<typeof import("../sample-texts")>("../sample-texts");
+    const body = texts.SAMPLE_VISIONS[0];
+    return `${FRONT}${body}\n`;
+  };
+
+  it("is the person's once they added a line to its front matter", async () => {
+    put("VISION.md", (await sample()).replace("---\n", "---\nowner: Studio records\n"));
+    await manager.getVision();
+    expect(manager.getVisionForClient()!.isSample).toBe(false);
+    await manager.updateVision({ mission: "Publish the catalog" });
+    expect(vision()).toContain("owner: Studio records");
+    expect(vision()).toContain("Build AI Agent Ecosystem");
+  });
+
+  it.each([[{}], [{ mission: "  " }], [{ principles: [], successMetrics: {} }]])("is not replaced by an empty save: %j", async (update) => {
+    put("VISION.md", await sample());
+    await expect(manager.updateVision(update)).rejects.toThrow("Invalid vision data");
+    expect(vision()).toBe(await sample());
+    expect(fs.existsSync(file("vision-events.json"))).toBe(false);
+  });
+
+  it("an empty save writes no first vision either, and leaves one that is there as it is", async () => {
+    await expect(manager.updateVision({ mission: "" })).rejects.toThrow("Invalid vision data");
+    expect(fs.existsSync(file("VISION.md"))).toBe(false);
+    const own = visionToMarkdown({ ...emptyVision(), mission: "Mine" });
+    put("VISION.md", own);
+    expect(await manager.updateVision({})).toMatchObject({ mission: "Mine" });
+    expect(vision()).toBe(own);
+  });
+});

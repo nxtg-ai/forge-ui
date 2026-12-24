@@ -24,7 +24,7 @@ import type { Runspace } from "./core/runspace";
 import { EngagementProvider } from "./contexts/EngagementContext";
 import { LayoutProvider } from "./contexts/LayoutContext";
 import { logger } from "./utils/browser-logger";
-import { AppContent, ErrorDisplay } from "./components/AppContent";
+import { AppContent } from "./components/AppContent";
 
 // Loading component
 const LoadingOverlay: React.FC<{ message?: string }> = ({
@@ -67,7 +67,6 @@ function IntegratedApp() {
   const [selectedArchitect, setSelectedArchitect] = useState<Architect | null>(
     null,
   );
-  const [visionSkipped, setVisionSkipped] = useState(false);
   const [capturedVision, setCapturedVision] = useState<VisionData | null>(null);
   const [mcpSuggestions, setMcpSuggestions] = useState<Record<string, unknown> | null>(null);
   const [loadingMcpSuggestions, setLoadingMcpSuggestions] = useState(false);
@@ -119,12 +118,6 @@ function IntegratedApp() {
     },
     [forge.vision],
   );
-
-  // Handle skip vision (for testing)
-  const handleSkipVision = useCallback(() => {
-    setVisionSkipped(true);
-    setCurrentView("dashboard");
-  }, []);
 
   // Handle MCP selection completion
   const handleMcpSelectionComplete = useCallback(
@@ -338,52 +331,6 @@ function IntegratedApp() {
     return <LoadingOverlay />;
   }
 
-  // Get data from hooks with safe defaults
-  const { vision } = forge;
-  const visionData = vision.vision || {
-    mission: "No vision defined yet",
-    goals: [],
-    constraints: [],
-    successMetrics: [],
-    timeframe: "Not set",
-  };
-
-  // Show vision capture if no real vision exists (empty or default message)
-  const hasNoVision =
-    !visionData.mission ||
-    visionData.mission === "No vision defined yet" ||
-    visionData.mission.trim() === "";
-
-  if (hasNoVision && !visionSkipped && currentView !== "vision-capture") {
-    return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-white mb-4">
-            Welcome to NXTG-Forge
-          </h2>
-          <p className="text-gray-400 mb-6">
-            Let's start by capturing your vision for this project
-          </p>
-          <div className="flex gap-4 justify-center">
-            <button
-              onClick={() => setCurrentView("vision-capture")}
-              className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-500 transition-colors"
-            >
-              Capture Vision
-            </button>
-            <button
-              onClick={handleSkipVision}
-              className="px-6 py-3 bg-gray-700 text-white rounded-lg hover:bg-gray-600 transition-colors"
-            >
-              Skip for Now
-            </button>
-          </div>
-        </div>
-        <ErrorDisplay errors={forge.errors.filter((e): e is string => typeof e === 'string')} />
-      </div>
-    );
-  }
-
   return (
     <LayoutProvider>
       <EngagementProvider
@@ -402,8 +349,6 @@ function IntegratedApp() {
         setCurrentView={(view: string) => setCurrentView(view as typeof currentView)}
         selectedArchitect={selectedArchitect}
         setSelectedArchitect={setSelectedArchitect}
-        visionSkipped={visionSkipped}
-        setVisionSkipped={setVisionSkipped}
         capturedVision={capturedVision}
         setCapturedVision={setCapturedVision}
         mcpSuggestions={mcpSuggestions}
@@ -416,7 +361,6 @@ function IntegratedApp() {
         showProjectsManagement={showProjectsManagement}
         setShowProjectsManagement={setShowProjectsManagement}
         handleVisionCapture={handleVisionCapture}
-        handleSkipVision={handleSkipVision}
         handleMcpSelectionComplete={handleMcpSelectionComplete}
         handleMcpSkip={handleMcpSkip}
         handleCommandExecution={handleCommandExecution}

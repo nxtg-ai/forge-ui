@@ -24,6 +24,10 @@ export interface VisionData {
   constraints: string[];
   successMetrics: string[];
   timeframe: string;
+  /** The text that an older forge-ui wrote into projects without a vision, unchanged */
+  isSample?: boolean;
+  /** The server could not read it. That is not the same as having none. */
+  notRead?: boolean;
 }
 
 /**
@@ -48,6 +52,8 @@ export interface DashboardData {
     constraints: string[];
     successMetrics: string[];
     timeframe: string;
+    isSample?: boolean;
+    notRead?: boolean;
   };
   forgeStatus: ForgeStatus | null;
   agents: Agent[];
@@ -57,14 +63,14 @@ export interface DashboardData {
 }
 
 /**
- * Default/fallback data for graceful degradation
+ * What is shown while there is nothing to show: empty, never made up
  */
 const DEFAULT_VISION: VisionData = {
-  mission: "Building innovative solutions",
+  mission: "",
   goals: [],
   constraints: [],
   successMetrics: [],
-  timeframe: "Ongoing",
+  timeframe: "",
 };
 
 const DEFAULT_PROJECT_STATE: DashboardData["projectState"] = {
@@ -97,6 +103,7 @@ export function useDashboardData(): DashboardData {
   const fetchEndpoint = async <T,>(
     endpoint: string,
     fallback: T,
+    none: T = fallback,
   ): Promise<T> => {
     try {
       const response = await apiFetch(apiUrl(endpoint));
@@ -105,6 +112,8 @@ export function useDashboardData(): DashboardData {
         return fallback;
       }
       const json = await response.json();
+      // null is an answer: there is none, for example no vision yet.
+      if (json.data === null) return none;
       return json.data || json;
     } catch (err) {
       logger.debug(`[Dashboard] Failed to fetch ${endpoint}:`, err);
@@ -140,7 +149,7 @@ export function useDashboardData(): DashboardData {
       const [forgeStatusData, visionDataRaw, stateData, agentsData] =
         await Promise.all([
           fetchEndpoint<ForgeStatus | null>("/api/forge/status", null),
-          fetchEndpoint<VisionData>("/api/vision", DEFAULT_VISION),
+          fetchEndpoint<VisionData>("/api/vision", { ...DEFAULT_VISION, notRead: true }, DEFAULT_VISION),
           fetchEndpoint<Partial<ProjectState> | null>("/api/state", null),
           fetchEndpoint<Agent[]>("/api/agents/active", []),
         ]);
@@ -163,6 +172,8 @@ export function useDashboardData(): DashboardData {
             )
           : [],
         timeframe: visionDataRaw.timeframe || DEFAULT_VISION.timeframe,
+        isSample: visionDataRaw.isSample === true,
+        notRead: visionDataRaw.notRead === true,
       });
 
       if (stateData) {
@@ -231,16 +242,9 @@ export function useDashboardData(): DashboardData {
         });
       }),
 
-      wsManager.subscribe("vision.change", (data: Partial<VisionData> | null) => {
-        if (data) {
-          setVisionData((prev) => ({
-            mission: data.mission || prev.mission,
-            goals: data.goals || prev.goals,
-            constraints: data.constraints || prev.constraints,
-            successMetrics: data.successMetrics || prev.successMetrics,
-            timeframe: data.timeframe || prev.timeframe,
-          }));
-        }
+      // Asked again as a whole: a project without a vision must not keep the one shown before.
+      wsManager.subscribe("vision.change", () => {
+        fetchData();
       }),
 
       // Re-fetch all data when runspace changes

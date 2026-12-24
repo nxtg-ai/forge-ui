@@ -21,33 +21,27 @@ export interface VisionFile {
   content: string;
 }
 
+const isFence = (line: string) => line.trim() === "---";
+
+/**
+ * Where the front matter of a file is: the lines of its two fences. Null for a file that does not
+ * start with one, which is all content.
+ */
+export function findFrontmatter(lines: readonly string[]): { open: number; close: number } | null {
+  const open = lines.findIndex((line) => line.trim() !== "");
+  if (open === -1 || !isFence(lines[open])) return null;
+  const close = lines.findIndex((line, i) => i > open && isFence(line));
+  return close === -1 ? null : { open, close };
+}
+
 /**
  * Parse vision file with YAML frontmatter
  */
 export function parseVisionFile(content: string): VisionFile {
   const lines = content.split("\n");
-  let inFrontmatter = false;
-  const frontmatterLines: string[] = [];
-  const contentLines: string[] = [];
-  let frontmatterCount = 0;
-
-  for (const line of lines) {
-    if (line.trim() === "---") {
-      frontmatterCount++;
-      if (frontmatterCount === 1) {
-        inFrontmatter = true;
-      } else if (frontmatterCount === 2) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFrontmatter) {
-      frontmatterLines.push(line);
-    } else if (frontmatterCount >= 2) {
-      contentLines.push(line);
-    }
-  }
+  const front = findFrontmatter(lines);
+  const frontmatterLines = front ? lines.slice(front.open + 1, front.close) : [];
+  const contentLines = lines.slice(front ? front.close + 1 : 0).filter((line) => !isFence(line));
 
   // Parse YAML frontmatter manually (simplified)
   const metadata: VisionFileMetadata = {
@@ -60,10 +54,11 @@ export function parseVisionFile(content: string): VisionFile {
     const [key, ...valueParts] = line.split(":");
     if (key && valueParts.length > 0) {
       const value = valueParts.join(":").trim();
-      if (key.trim() === "version") metadata.version = value;
-      if (key.trim() === "created") metadata.created = value;
-      if (key.trim() === "updated") metadata.updated = value;
-      if (key.trim() === "escaped") metadata.escaped = value === "true";
+      // An indented key belongs to another one of the person's own.
+      if (key.trimEnd() === "version") metadata.version = value;
+      if (key.trimEnd() === "created") metadata.created = value;
+      if (key.trimEnd() === "updated") metadata.updated = value;
+      if (key.trimEnd() === "escaped") metadata.escaped = value === "true";
     }
   }
 
@@ -99,6 +94,9 @@ export function extractVisionFromMarkdown(
   return vision;
 }
 
+/** A section goes up to the next one, or to a heading above it: what is below that is not part of it. */
+export const endsSection = (line: string) => line.startsWith("## ") || line.startsWith("# ");
+
 /**
  * Parse markdown into sections
  */
@@ -111,13 +109,13 @@ export function parseMarkdownSections(
   let sectionContent: string[] = [];
 
   for (const line of lines) {
-    if (line.startsWith("## ")) {
+    if (endsSection(line)) {
       // Save previous section
       if (currentSection) {
         sections[currentSection.toLowerCase()] = sectionContent.join("\n").trim();
       }
       // Start new section
-      currentSection = line.substring(3).trim();
+      currentSection = line.startsWith("## ") ? line.substring(3).trim() : "";
       sectionContent = [];
     } else {
       sectionContent.push(line);

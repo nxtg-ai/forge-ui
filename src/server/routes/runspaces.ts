@@ -159,10 +159,8 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
       }
 
       // Broadcast vision change
-      const vision = ctx.visionSystem.getCurrentVision();
-      if (vision) {
-        ctx.broadcast("vision.change", vision);
-      }
+      // Null for a project without one, so that the vision of the project before does not stay on screen.
+      ctx.broadcast("vision.change", ctx.visionSystem.getVisionForClient());
 
       res.json({
         success: true,

@@ -20,11 +20,13 @@ import {
   ConversationContext,
   ProgressNode,
 } from "../types/state";
-import { CanonicalVision } from "../types/vision";
+import type { CanonicalVision } from "../types/vision";
 import { CheckpointManager, TaskCheckpoint } from "./checkpoint-manager";
 import { Result, Ok, Err } from "../utils/result";
 import { buildContextGraph } from "./state/context-graph";
 import { ensureDirInside, readInside, replaceInside, writeInside } from "../services/contained-fs";
+import { hideFromGit } from "../services/hide-from-git";
+import { emptyVision } from "./vision/serializer";
 
 // State files are read and written only inside the project, never through a
 // symlinked folder or file (GHSA-c6cm-5wpm-gx44, contained-fs.ts).
@@ -86,6 +88,8 @@ export class StateManager extends EventEmitter {
 
     // Ensure the state folder exists, as a real folder inside the project
     await ensureDirInside(this.projectPath, STATE_DIR);
+    // Only these: other tools and the person keep files of their own here.
+    await hideFromGit(this.projectPath, STATE_DIR, [".gitignore", "current.json*", "backup.json*", "events.jsonl*", "context-graph.json*"]);
 
     // Initialize checkpoint manager
     await this.checkpointManager.initialize();
@@ -111,7 +115,7 @@ export class StateManager extends EventEmitter {
     const initialState: SystemState = {
       version: "3.0.0",
       timestamp: new Date(),
-      vision: this.createDefaultVision(),
+      vision: emptyVision(),
       currentTasks: [],
       agentStates: {},
       conversationContext: this.createDefaultContext(),
@@ -132,22 +136,6 @@ export class StateManager extends EventEmitter {
       type: "state-initialized",
       data: initialState,
     });
-  }
-
-  /**
-   * Create default vision
-   */
-  private createDefaultVision(): CanonicalVision {
-    return {
-      version: "1.0",
-      created: new Date(),
-      updated: new Date(),
-      mission: "Build amazing software",
-      principles: [],
-      strategicGoals: [],
-      currentFocus: "",
-      successMetrics: {},
-    };
   }
 
   /**

@@ -37,28 +37,11 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
   const FEEDBACK_REL = "data/feedback.json";
   const MAX_FEEDBACK_BYTES = 4 * 1024 * 1024;
 
-  // Ensure feedback file exists
-  async function ensureFeedbackFile() {
-    try {
-      await writeInside(ctx.projectRoot, FEEDBACK_REL, JSON.stringify([], null, 2), {
-        mode: "create",
-        maxBytes: MAX_FEEDBACK_BYTES,
-      });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        logger.error("Failed to initialize feedback file:", error);
-      }
-    }
-  }
-
   type FeedbackEntry = { timestamp: string; rating: number; category: string; [key: string]: unknown };
   async function readFeedback(): Promise<FeedbackEntry[]> {
     const data = await readInside(ctx.projectRoot, FEEDBACK_REL, { maxBytes: MAX_FEEDBACK_BYTES });
     return data === null ? [] : JSON.parse(data);
   }
-
-  // Initialize feedback file
-  ensureFeedbackFile();
 
   // ============= Diff Endpoints =============
 

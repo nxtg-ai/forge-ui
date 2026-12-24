@@ -83,24 +83,21 @@ describe("VisionService", () => {
       await defaultService.dispose();
     });
 
-    it("should create default vision when file not found", async () => {
+    it("makes no vision up when the project has none, and writes nothing", async () => {
       vi.spyOn(fs, "access").mockRejectedValue(new Error("File not found"));
 
       const newService = new VisionService({
         name: "NewService",
-        autoSave: false,
+        autoSave: true,
+        visionPath: mockVisionPath,
       });
+      cfs.writeInside.mockClear();
       await newService.initialize();
-
-      const visionResult = newService.getVision();
-      expect(visionResult.isOk()).toBe(true);
-
-      if (visionResult.isOk()) {
-        expect(visionResult.value.mission).toContain("AI-powered orchestration");
-        expect(visionResult.value.goals.length).toBeGreaterThan(0);
-      }
+      expect(newService.getVision().isErr()).toBe(true);
+      expect(newService.getCanonicalVision().isErr()).toBe(true);
 
       await newService.dispose();
+      expect(cfs.writeInside).not.toHaveBeenCalled();
     });
 
     it("should load existing vision from file", async () => {
@@ -294,7 +291,7 @@ Build great software
 
       await autoSaveService.initialize();
       cfs.writeInside.mockClear();
-      await autoSaveService.updateVision({ timeframe: "6 months" });
+      await autoSaveService.updateVision({ mission: "Ours", goals: ["One"], timeframe: "6 months" });
 
       expect(cfs.writeInside).toHaveBeenCalled();
       expect(realFs.readFileSync(mockVisionPath, "utf-8")).toContain("6 months");
@@ -728,7 +725,7 @@ vision:
   });
 
   describe("disposal", () => {
-    it("should save vision on disposal when autoSave enabled", async () => {
+    it("should save an update on disposal that could not be saved before, and only that", async () => {
       const autoSaveService = new VisionService({
         name: "AutoSave",
         autoSave: true,
@@ -738,14 +735,18 @@ vision:
       vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
 
       await autoSaveService.initialize();
-      await autoSaveService.updateVision({ timeframe: "6 months" });
-
-      // Clear previous calls
+      cfs.writeInside.mockRejectedValueOnce(new Error("disk full"));
+      await autoSaveService.updateVision({ mission: "Ours", goals: ["One"], timeframe: "6 months" });
       cfs.writeInside.mockClear();
-
       await autoSaveService.dispose();
+      expect(cfs.writeInside).toHaveBeenCalledTimes(1);
 
-      expect(cfs.writeInside).toHaveBeenCalled();
+      // With nothing left to save, the file is not written again in forge-ui's own form.
+      await autoSaveService.initialize();
+      await autoSaveService.updateVision({ mission: "Ours", goals: ["One"], timeframe: "6 months" });
+      cfs.writeInside.mockClear();
+      await autoSaveService.dispose();
+      expect(cfs.writeInside).not.toHaveBeenCalled();
     });
 
     it("should not save vision when autoSave disabled", async () => {
@@ -803,12 +804,11 @@ vision:
         expect(result.value.version).toBe(1);
       }
 
-      // canonicalVision was never set on this fresh instance, so the
-      // "update canonical vision" branch must take its false path.
+      // The first vision of a project is also its canonical one.
       const canonical = freshService.getCanonicalVision();
-      expect(canonical.isErr()).toBe(true);
-      if (canonical.isErr()) {
-        expect(canonical.error.code).toBe("NO_CANONICAL_VISION");
+      expect(canonical.isOk()).toBe(true);
+      if (canonical.isOk()) {
+        expect(canonical.value.mission).toBe("Fresh mission");
       }
     });
 
@@ -818,6 +818,7 @@ vision:
         autoSave: false,
         validateOnSave: false,
       });
+      vi.spyOn(fs, "access").mockRejectedValue(new Error("Not found"));
 
       const result = await freshService.updateVision({});
 
