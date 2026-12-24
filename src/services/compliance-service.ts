@@ -3,7 +3,7 @@
  * Tech stack scanning, license compatibility checking, and SBOM generation
  */
 
-import { execSync } from "child_process";
+import { execFile, execSync } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as crypto from "crypto";
@@ -141,7 +141,10 @@ interface DepPackageJson {
 }
 
 export class ComplianceService {
-  constructor(private projectRoot: string) {}
+  constructor(
+    private projectRoot: string,
+    private npmTimeoutMs = 60_000,
+  ) {}
 
   /**
    * Main entry point — gathers all compliance data into a report
@@ -243,6 +246,29 @@ export class ComplianceService {
   }
 
   /**
+   * What npm ls prints. It exits non-zero on peer dependency issues but still prints valid JSON, so
+   * the exit code does not matter. npm reads the project's files itself, without a limit, so it runs
+   * beside the server and not for longer than npmTimeoutMs.
+   */
+  private npmLs(): Promise<string> {
+    return new Promise((resolve) => {
+      execFile(
+        "npm",
+        ["ls", "--json", "--all"],
+        {
+          encoding: "utf-8",
+          cwd: this.projectRoot,
+          maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large trees
+          timeout: this.npmTimeoutMs,
+          killSignal: "SIGKILL",
+          shell: process.platform === "win32", // npm is npm.cmd there
+        },
+        (_error, stdout) => resolve(stdout ?? ""),
+      );
+    });
+  }
+
+  /**
    * Scan all dependencies via npm ls and read individual package.json files
    * for license information. Returns a flat array of DependencyInfo.
    */
@@ -261,26 +287,9 @@ export class ComplianceService {
     // Run npm ls to get dependency tree with versions
     let npmLsData: NpmLsOutput = {};
     try {
-      // npm ls exits non-zero on peer dep issues but still outputs valid JSON
-      const output = execSync("npm ls --json --all 2>/dev/null", {
-        encoding: "utf-8",
-        cwd: this.projectRoot,
-        maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large trees
-      });
-      npmLsData = JSON.parse(output) as NpmLsOutput;
-    } catch (execError: unknown) {
-      // npm ls often exits with code 1 due to peer dep issues
-      // but stdout still contains valid JSON
-      if (execError && typeof execError === "object" && "stdout" in execError) {
-        const stdout = (execError as { stdout: string }).stdout;
-        if (stdout && stdout.trim()) {
-          try {
-            npmLsData = JSON.parse(stdout) as NpmLsOutput;
-          } catch {
-            // Fall through to manual scan below
-          }
-        }
-      }
+      npmLsData = JSON.parse(await this.npmLs()) as NpmLsOutput;
+    } catch {
+      // Fall through to manual scan below
     }
 
     // Collect unique top-level dependencies from npm ls

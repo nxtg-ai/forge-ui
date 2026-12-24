@@ -102,6 +102,8 @@ export class VisionService extends BaseService {
   private visionData: VisionData | null = null;
   private captures: VisionCaptureData[] = [];
   private visionHistory: VisionUpdateEvent[] = [];
+  /** The vision file is there but could not be loaded, so nothing may be saved over it. */
+  private notLoaded = false;
 
   constructor(config: VisionServiceConfig = { name: "VisionService" }) {
     super(config);
@@ -196,6 +198,10 @@ export class VisionService extends BaseService {
     actor = "system",
   ): Promise<Result<VisionData, IntegrationError>> {
     try {
+      // It may have been repaired since. Without what the file holds, a partial update would drop the rest.
+      if (this.notLoaded) await this.loadCanonicalVision();
+      if (this.notLoaded) throw new Error("the vision file could not be loaded, so it is left as it is");
+
       // Merge with existing vision
       const newVision: VisionData = this.visionData
         ? { ...this.visionData, ...update, lastUpdated: new Date() }
@@ -262,8 +268,10 @@ export class VisionService extends BaseService {
    */
   async saveVision(
     vision: VisionData,
+    mode: "replace" | "create" = "replace",
   ): Promise<Result<void, IntegrationError>> {
     try {
+      if (this.notLoaded) throw new Error("the vision file could not be loaded, so it is left as it is");
       const config = this.config as VisionServiceConfig;
       const root = this.projectRoot();
       const visionPath = this.resolveInProject(config.visionPath!);
@@ -279,7 +287,7 @@ export class VisionService extends BaseService {
 
       // Write inside the project: refuses a path outside it and symlinked folders or files.
       await writeInside(root, relInside(root, visionPath), fileContent, {
-        mode: "replace",
+        mode,
         maxBytes: MAX_VISION_BYTES,
       });
 
@@ -309,6 +317,7 @@ export class VisionService extends BaseService {
       try {
         await fs.access(visionPath);
       } catch {
+        this.notLoaded = false;
         return Result.err(
           new IntegrationError("Vision file not found", "FILE_NOT_FOUND"),
         );
@@ -325,10 +334,12 @@ export class VisionService extends BaseService {
 
       // Create canonical vision
       this.canonicalVision = createCanonicalFromVisionData(this.visionData);
+      this.notLoaded = false;
 
       this.emit("visionLoaded", this.visionData);
       return Result.ok(this.canonicalVision);
     } catch (error) {
+      this.notLoaded = true;
       return Result.err(
         new IntegrationError(
           `Failed to load vision: ${error instanceof Error ? error.message : String(error)}`,
@@ -537,7 +548,15 @@ export class VisionService extends BaseService {
     // Auto-save default vision
     const config = this.config as VisionServiceConfig;
     if (config.autoSave) {
-      await this.saveVision(this.visionData);
+      const saved = await this.saveVision(this.visionData, "create");
+      if (saved.isErr()) {
+        // Someone else may have created the file since it was looked for: theirs counts.
+        await this.loadCanonicalVision();
+        if (this.notLoaded) {
+          this.visionData = null;
+          this.canonicalVision = null;
+        }
+      }
     }
   }
 

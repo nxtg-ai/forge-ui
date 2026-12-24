@@ -7,35 +7,42 @@ import { Router, Request, Response } from "express";
 import * as fs from "fs";
 import * as path from "path";
 import * as yaml from "js-yaml";
+import { readCapped } from "../services/contained-fs";
 
 const router = Router();
 
-// Cache the OpenAPI spec
-let openApiSpec: object | null = null;
+const MAX_SPEC_BYTES = 16 * 1024 * 1024;
+
+// Cache the OpenAPI spec: the read itself, so requests at the same time share one
+let openApiSpec: Promise<object> | null = null;
 
 /**
- * Load OpenAPI spec from YAML file
+ * Load OpenAPI spec from YAML file. A failed load is tried again by the next request.
  */
-function loadOpenApiSpec(): object {
-  if (openApiSpec) return openApiSpec;
+function loadOpenApiSpec(): Promise<object> {
+  openApiSpec ??= readOpenApiSpec().catch((error: unknown) => {
+    openApiSpec = null;
+    throw error;
+  });
+  return openApiSpec;
+}
 
+async function readOpenApiSpec(): Promise<object> {
   const specPath = path.join(process.cwd(), "docs/api/openapi.yaml");
 
   if (!fs.existsSync(specPath)) {
     throw new Error(`OpenAPI spec not found at ${specPath}`);
   }
 
-  const specContent = fs.readFileSync(specPath, "utf-8");
-  openApiSpec = yaml.load(specContent) as object;
-  return openApiSpec;
+  return yaml.load(await readCapped(specPath, { maxBytes: MAX_SPEC_BYTES })) as object;
 }
 
 /**
  * Serve OpenAPI spec as JSON
  */
-router.get("/api/docs/openapi.json", (_req: Request, res: Response) => {
+router.get("/api/docs/openapi.json", async (_req: Request, res: Response) => {
   try {
-    const spec = loadOpenApiSpec();
+    const spec = await loadOpenApiSpec();
     res.json(spec);
   } catch (error) {
     res.status(500).json({
@@ -48,13 +55,13 @@ router.get("/api/docs/openapi.json", (_req: Request, res: Response) => {
 /**
  * Serve OpenAPI spec as YAML
  */
-router.get("/api/docs/openapi.yaml", (_req: Request, res: Response) => {
+router.get("/api/docs/openapi.yaml", async (_req: Request, res: Response) => {
   try {
     const specPath = path.join(process.cwd(), "docs/api/openapi.yaml");
     if (!fs.existsSync(specPath)) {
       return res.status(404).json({ error: "OpenAPI spec not found" });
     }
-    res.type("text/yaml").sendFile(specPath);
+    res.type("text/yaml").send(await readCapped(specPath, { maxBytes: MAX_SPEC_BYTES }));
   } catch (error) {
     res.status(500).json({
       error: "Failed to load OpenAPI spec",

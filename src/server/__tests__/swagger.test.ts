@@ -100,6 +100,12 @@ vi.mock("fs", () => ({
   readFileSync: vi.fn(),
 }));
 
+// The capped reader has its own tests; here it reads through the mocked readFileSync.
+vi.mock("../../services/contained-fs", async () => {
+  const mockedFs = await import("fs");
+  return { readCapped: async (file: string) => mockedFs.readFileSync(file, "utf-8") };
+});
+
 // Mock yaml module - use importOriginal to get the real dump function
 vi.mock("js-yaml", async (importOriginal) => {
   const actual = await importOriginal<typeof import("js-yaml")>();
@@ -316,6 +322,7 @@ describe("Swagger Router", () => {
         "docs/api/openapi.yaml"
       );
       (fs.existsSync as any).mockReturnValue(true);
+      (fs.readFileSync as any).mockReturnValue("openapi: 3.0.0\n");
 
       const req = createMockRequest({ path: "/api/docs/openapi.yaml" });
       const res = createMockResponse();
@@ -333,7 +340,8 @@ describe("Swagger Router", () => {
       await route.route.stack[0].handle(req, res, next);
 
       expect(res.type).toHaveBeenCalledWith("text/yaml");
-      expect(res.sendFile).toHaveBeenCalledWith(expectedPath);
+      expect(fs.readFileSync).toHaveBeenCalledWith(expectedPath, "utf-8");
+      expect(res.send).toHaveBeenCalledWith("openapi: 3.0.0\n");
     });
 
     it("returns 404 when YAML file does not exist", async () => {

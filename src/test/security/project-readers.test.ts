@@ -56,6 +56,14 @@ const memoryRoute = async () => {
   return JSON.stringify((await request(app).get("/memory-insights")).body);
 };
 
+const apiDocument = async (kind: string) => {
+  vi.spyOn(process, "cwd").mockReturnValue(dir);
+  vi.resetModules(); // the router keeps the document it read
+  const app = express();
+  app.use((await import("../../server/swagger")).default);
+  return (await request(app).get(`/api/docs/openapi.${kind}`)).text;
+};
+
 interface Reader {
   file: string;
   content: string;
@@ -126,6 +134,14 @@ const READERS: Record<string, Reader> = {
     file: ".claude/projects/-x-proj/memory/MEMORY.md", content: SECTION, limit: MAX_PROJECT_READ_BYTES,
     read: () => { home.dir = dir; return memoryRoute(); },
   },
+  "API document as JSON": {
+    file: "docs/api/openapi.yaml", content: "openapi: MARKER\n", limit: STORE_LIMIT,
+    read: () => apiDocument("json"),
+  },
+  "API document as YAML": {
+    file: "docs/api/openapi.yaml", content: "openapi: MARKER\n", limit: STORE_LIMIT,
+    read: () => apiDocument("yaml"),
+  },
   "adapter, any file": {
     file: "a.txt", content: "MARKER\n", limit: MAX_PROJECT_READ_BYTES,
     read: () => new ClaudeCodeAdapter().readFile(p("a.txt")),
@@ -192,18 +208,20 @@ describe("a file that was not loaded is not replaced", () => {
   }, 30_000);
 
   it.each([
-    ["errors", STORE_LIMIT, async () => { const t = new ErrorTracker(dir); t.stop(); await t.flush(); }],
-    ["alerts", STORE_LIMIT, async () => { const a = new AlertingSystem(dir); inner(a, "persistAlerts"); await a.flush(); }],
-  ] as const)("%s: kept beside the new file, once", async (name, limit, save) => {
+    ["errors", STORE_LIMIT, () => { const t = new ErrorTracker(dir); return async () => { t.stop(); await t.flush(); }; }],
+    ["alerts", STORE_LIMIT, () => { const a = new AlertingSystem(dir); return async () => { inner(a, "persistAlerts"); await a.flush(); }; }],
+  ] as const)("%s: kept beside the new file, once", async (name, limit, open) => {
     const file = `.claude/monitoring/${name}.json`;
     for (const content of [big(JSON.stringify({ [name]: [] }), limit), "{ broken"]) {
       put(file, content);
+      const save = open();
       await save();
       const kept = fs.readdirSync(p(".claude/monitoring")).filter((f) => f.startsWith(`${name}.json.unreadable-`));
       expect(kept).toHaveLength(1);
       expect(fs.readFileSync(p(`.claude/monitoring/${kept[0]}`), "utf-8") === content).toBe(true);
       expect(JSON.parse(fs.readFileSync(p(file), "utf-8"))).toHaveProperty(name);
-      await save();
+      await save(); // the same store again, then a new one
+      await open()();
       expect(fs.readdirSync(p(".claude/monitoring"))).toHaveLength(2);
       fs.rmSync(p(`.claude/monitoring/${kept[0]}`));
     }
@@ -214,10 +232,52 @@ describe("a file that was not loaded is not replaced", () => {
     put(".claude/VISION.md", content);
     const service = vision();
     await service.initialize();
-    await service.dispose();
+    // A partial update would drop what the file holds besides it.
+    const update = { mission: "New", goals: ["g"] };
+    expect((await service.updateVision(update)).isErr()).toBe(true);
+    expect((await service.saveVision({ ...update, constraints: [], successMetrics: [], timeframe: "" } as never)).isErr()).toBe(true);
     expect(fs.statSync(p(".claude/VISION.md")).size).toBe(content.length);
+
+    // Made smaller again, it is loaded first and the update goes on top.
+    put(".claude/VISION.md", content.trimEnd() + "\n\n## Constraints\n- Keep this\n");
+    expect((await service.updateVision(update)).isOk()).toBe(true);
+    const saved = fs.readFileSync(p(".claude/VISION.md"), "utf-8");
+    expect(saved).toContain("New");
+    expect(saved).toContain("Keep this");
+    await service.dispose();
+
     fs.rmSync(p(".claude/VISION.md"));
     await vision().initialize();
     expect(fs.readFileSync(p(".claude/VISION.md"), "utf-8")).toContain("## Mission");
+  }, 30_000);
+
+  it("VISION.md that appears while the default is being made is kept and used", async () => {
+    const service = vision();
+    const theirs = "---\nversion: 1\n---\n\n## Mission\nTheirs\n";
+    const load = service.loadCanonicalVision.bind(service);
+    vi.spyOn(service, "loadCanonicalVision").mockImplementationOnce(async () => {
+      const result = await load();
+      put(".claude/VISION.md", theirs);
+      return result;
+    });
+    await service.initialize();
+    expect(fs.readFileSync(p(".claude/VISION.md"), "utf-8")).toBe(theirs);
+    expect(service.getVision().unwrap().mission).toContain("Theirs");
+  });
+});
+
+describe("npm ls, which reads the project's files itself", () => {
+  it.runIf(process.platform === "linux")("does not block the server, and is stopped when it waits on a pipe", async () => {
+    put("package.json", pkg({ dependencies: { waits: "1.0.0" } }));
+    fs.mkdirSync(p("node_modules/waits"), { recursive: true });
+    execFileSync("mkfifo", [p("node_modules/waits/package.json")]);
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 50);
+    const started = Date.now();
+    const found = await inner<{ name: string }[]>(new ComplianceService(dir, 2_000), "scanDependencies");
+    clearInterval(timer);
+    expect(found.map((d) => d.name)).toEqual(["waits"]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(ticks).toBeGreaterThan(5);
   }, 30_000);
 });
