@@ -153,8 +153,8 @@ export async function getInitializationInfo(): Promise<{
   version: string;
 } | null> {
   try {
-    const content = await fs.readFile(FORGE_ENABLED_MARKER, "utf-8");
-    return JSON.parse(content);
+    const content = await readInside(process.cwd(), projectRel(FORGE_ENABLED_MARKER), { maxBytes: MARKER_MAX_BYTES });
+    return content === null ? null : JSON.parse(content);
   } catch {
     return null;
   }

@@ -77,6 +77,9 @@ function runClaudeIn(cwd: string, prompt: string): Promise<string> {
       if (code === 0) resolve(stdout);
       else reject(new Error(`claude exited with code ${code}: ${stderr.trim()}`));
     });
+    // A claude that ends before it has read the prompt makes the write fail as an event of its own.
+    // With nobody listening that stops the whole server; "close" gives the answer.
+    child.stdin.on("error", () => {});
     child.stdin.end(prompt);
   });
 }

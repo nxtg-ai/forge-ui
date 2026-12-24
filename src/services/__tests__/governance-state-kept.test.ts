@@ -298,6 +298,27 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
       expect(await settled()).toEqual([{ id: "w1", name: "Ship it soon", progress: 100, tasks: more }, BOTH[1]]);
     });
 
+    it("keeps the tasks of both sides in one workstream", async () => {
+      const [done, pulled, mine] = [{ ...TASKS[0], status: "failed" }, { id: "t2", name: "Test" }, { id: "t3", name: "Mine" }];
+      setRuntime([{ ...BOTH[0], tasks: [done, mine] }, BOTH[1]]);
+      put(STATE, file([{ ...BOTH[0], tasks: [...TASKS, pulled] }, BOTH[1]]));
+      expect(await settled()).toEqual([{ ...BOTH[0], tasks: [done, pulled, mine] }, BOTH[1]]);
+    });
+
+    it("does not bring back what a pull removed, also when it came with a merge conflict", async () => {
+      setRuntime(progressed);
+      put(STATE, CONFLICT);
+      await next();
+      put(STATE, file([BOTH[0], { id: "w3" }]));
+      expect(await settled()).toEqual([progressed[0], { id: "w3" }]);
+    });
+
+    it("keeps the whole pulled list when the one here is empty", async () => {
+      setRuntime([]);
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      expect(await settled()).toEqual([...BOTH, { id: "w3" }]);
+    });
+
     it("does not bring back what one side removed and the other left alone", async () => {
       setRuntime(progressed);
       put(STATE, file([BOTH[0]]));

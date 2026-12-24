@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.19] - 2026-12-24
+
+forge-ui is a **Public preview**. This release keeps the workstreams of both sides when a pull and forge-ui changed them at the same time. **Upgrade from v3.5.18.**
+
+### Fixed
+
+- A workstream or a task that came with a `git pull` could disappear from `.claude/governance.json` when the progress here had changed too. Now both are put together, workstream by workstream and task by task. What one side removed stays removed when the other side did not change it.
+- When forge-ui saves `governance.json`, the fields keep their order, so the difference that git shows is smaller.
+- Rules written as `###` blocks in Claude Code's `MEMORY.md` are read. Thanks to @dfjskdfds (#157, #159).
+- When `claude` ended right after its start while it looked for MCP suggestions, the dashboard server could stop with it. Now only the suggestions are missing.
+- With no usable folder in `PATH`, the system information could start a program named `npm` from the folder that forge-ui runs in. Now it starts none.
+
+### Known issues
+
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When both sides had already changed before this version saves for the first time, it cannot tell what was removed, so removed workstreams can come back once. Nothing is lost.
+- forge-ui looks for `MEMORY.md` only in a few folders, not in that of the open project, so in most projects an agent's prompt gets no notes yet.
+- An edit inside a git submodule that is not committed there is not shown. A new commit in it is.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.18] - 2026-12-24
 
 forge-ui is a **Public preview**. This is a security release with two fixes. **Upgrade from v3.5.17.**

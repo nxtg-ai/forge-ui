@@ -435,24 +435,21 @@ describe("init-first-run", () => {
 
   describe("getInitializationInfo", () => {
     it("should return initialization metadata if marker exists", async () => {
-      const mockReadFile = vi.mocked(fs.readFile);
       const mockData = {
         initialized: "2026-02-06T12:00:00Z",
         version: "3.0.0",
       };
 
-      mockReadFile.mockResolvedValueOnce(JSON.stringify(mockData));
+      mockRead.mockResolvedValueOnce(JSON.stringify(mockData));
 
       const result = await getInitializationInfo();
 
-      const FORGE_ENABLED_MARKER = path.join(CLAUDE_DIR, "FORGE-ENABLED");
       expect(result).toEqual(mockData);
-      expect(mockReadFile).toHaveBeenCalledWith(FORGE_ENABLED_MARKER, "utf-8");
+      expect(mockRead).toHaveBeenCalledWith(process.cwd(), MARKER_REL, { maxBytes: 64 * 1024 });
     });
 
     it("should return null if marker file does not exist", async () => {
-      const mockReadFile = vi.mocked(fs.readFile);
-      mockReadFile.mockRejectedValueOnce(new Error("ENOENT"));
+      mockRead.mockResolvedValueOnce(null);
 
       const result = await getInitializationInfo();
 
@@ -460,8 +457,7 @@ describe("init-first-run", () => {
     });
 
     it("should return null if marker file contains invalid JSON", async () => {
-      const mockReadFile = vi.mocked(fs.readFile);
-      mockReadFile.mockResolvedValueOnce("invalid json {" as any);
+      mockRead.mockResolvedValueOnce("invalid json {");
 
       const result = await getInitializationInfo();
 
@@ -469,8 +465,7 @@ describe("init-first-run", () => {
     });
 
     it("should handle read permission errors", async () => {
-      const mockReadFile = vi.mocked(fs.readFile);
-      mockReadFile.mockRejectedValueOnce(new Error("EACCES"));
+      mockRead.mockRejectedValueOnce(new Error("EACCES"));
 
       const result = await getInitializationInfo();
 
