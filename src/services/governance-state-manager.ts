@@ -8,6 +8,7 @@ import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
 import { ContainedPathError, ensureDirInside, readCapped, readCappedBytes, removeInside, replaceInside, writeInside } from "./contained-fs";
+import { canonicalStringify, mergeLists } from "./merge-lists";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -23,6 +24,15 @@ const RUNTIME_FILE = ".forge/governance-runtime.json";
 const BACKUP_DIR = ".claude/governance/backups";
 // For reads and writes alike: a file that could not be written back is refused, not loaded and replaced.
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
+
+/** A longer list of workstreams is not kept a second time in the runtime file. */
+const MAX_SHARED_CHARS = 1024 * 1024;
+
+/** The workstreams when both files were last in step: their fingerprint, and the list itself. */
+interface SharedWorkstreams {
+  synced: string | undefined;
+  shared: unknown[] | undefined;
+}
 
 /**
  * Whether a file could not be read because of what is on disk (a device, a file over the limit) and
@@ -125,35 +135,40 @@ export class GovernanceStateManager {
    */
   private mergeHalves(versioned: Record<string, unknown>, runtime: Record<string, unknown>): Record<string, unknown> {
     const own = new Set<string>(GovernanceStateManager.RUNTIME_ONLY_FIELDS);
-    const merged = { ...runtime, ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key))) };
+    // The tracked file's fields first, so that writing it back keeps their order.
+    const merged: Record<string, unknown> = { ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key) || !Object.hasOwn(versioned, key))) };
     if (Array.isArray(versioned.workstreams) && Array.isArray(runtime.workstreams)) {
-      merged.workstreams = this.currentWorkstreams(versioned.workstreams, runtime.workstreams, this.trackedWorkstreams(runtime));
+      merged.workstreams = this.currentWorkstreams(versioned.workstreams, runtime.workstreams, this.sharedWorkstreams(runtime));
     }
     return merged;
   }
 
   /**
-   * Which of the two copies of the workstreams is the current one. `synced` is the fingerprint of the
-   * tracked copy when both were last in step, so the copy that changed since then is the current
-   * one, also when it was emptied. When both changed, the runtime copy has the hook's progress.
+   * The workstreams from their two copies. `synced` is the fingerprint of the tracked copy when both
+   * were last in step, so the copy that changed since then is the current one, also when it was
+   * emptied. When both changed (the hook's progress here, a git pull there), they are put together
+   * entry by entry, with the copy they shared.
    *
    * An empty runtime copy with no such fingerprint says nothing: forge-ui and the hook write an empty
    * list when they find none. It never replaces what governance.json holds.
    */
-  private currentWorkstreams(tracked: unknown[], runtime: unknown[], synced: string | undefined): unknown[] {
+  private currentWorkstreams(tracked: unknown[], runtime: unknown[], { synced, shared }: SharedWorkstreams): unknown[] {
     if (synced === this.fingerprint(tracked)) return runtime;
     if (runtime.length === 0 || synced === this.fingerprint(runtime)) return tracked;
-    return runtime;
+    return mergeLists(shared ?? [], tracked, runtime);
   }
 
-  /** The fingerprint a runtime file holds, if any. */
-  private trackedWorkstreams(runtime: Record<string, unknown>): string | undefined {
-    const value = (runtime.metadata as { trackedWorkstreams?: unknown } | undefined | null)?.trackedWorkstreams;
-    return typeof value === "string" ? value : undefined;
+  /** What a runtime file says about the last time both copies were in step, if anything. */
+  private sharedWorkstreams(runtime: Record<string, unknown>): SharedWorkstreams {
+    const { trackedWorkstreams, sharedWorkstreams } = (runtime.metadata ?? {}) as Record<string, unknown>;
+    const synced = typeof trackedWorkstreams === "string" ? trackedWorkstreams : undefined;
+    // An older version keeps the list as it is but writes a new fingerprint: then the list is too old.
+    const fits = Array.isArray(sharedWorkstreams) && this.fingerprint(sharedWorkstreams) === synced;
+    return { synced, shared: fits ? (sharedWorkstreams as unknown[]) : undefined };
   }
 
   private fingerprint(value: unknown): string {
-    return crypto.createHash("sha256").update(this.canonicalStringify(value)).digest("hex").substring(0, 16);
+    return crypto.createHash("sha256").update(canonicalStringify(value)).digest("hex").substring(0, 16);
   }
 
   /** Strict: a lenient read would put U+FFFD in place of other bytes, and the next write save that. */
@@ -410,9 +425,12 @@ export class GovernanceStateManager {
     const inStep =
       trackedError === undefined &&
       (onDisk.status !== "broken" || this.fingerprint(onDisk.data.workstreams ?? null) === this.fingerprint(rotatedState.workstreams));
-    rotatedState.metadata.trackedWorkstreams = inStep
-      ? this.fingerprint(rotatedState.workstreams)
-      : this.trackedWorkstreams(runtimeOnDisk.data);
+    const { synced, shared } = inStep
+      ? { synced: this.fingerprint(rotatedState.workstreams), shared: rotatedState.workstreams }
+      : this.sharedWorkstreams(runtimeOnDisk.data);
+    rotatedState.metadata.trackedWorkstreams = synced;
+    // Without the list a later merge still keeps everything, but cannot tell what was removed.
+    rotatedState.metadata.sharedWorkstreams = JSON.stringify(shared ?? null).length <= MAX_SHARED_CHARS ? shared : undefined;
 
     // Add checksum for integrity (must be after all mutations)
     rotatedState.metadata.checksum = this.calculateChecksum(rotatedState);
@@ -461,7 +479,7 @@ export class GovernanceStateManager {
     if (onDisk.status === "ok") {
       if (!Object.hasOwn(onDisk.data, "workstreams") && state.workstreams.length === 0) delete versioned.workstreams;
       if (!Object.hasOwn(onDisk.data, "version") && state.version === 1) delete versioned.version;
-      if (this.canonicalStringify(onDisk.data) === this.canonicalStringify(versioned)) return;
+      if (canonicalStringify(onDisk.data) === canonicalStringify(versioned)) return;
     }
     // Trailing newline keeps the file POSIX-clean and stable against tools
     // (jq, editors) that add one.
@@ -585,36 +603,9 @@ export class GovernanceStateManager {
 
     return crypto
       .createHash("sha256")
-      .update(this.canonicalStringify(stateForHash))
+      .update(canonicalStringify(stateForHash))
       .digest("hex")
       .substring(0, 16); // Use first 16 chars for brevity
-  }
-
-  /**
-   * JSON.stringify with deterministic key ordering.
-   *
-   * Plain stringify is key-ORDER sensitive, so the same logical state hashed
-   * to different checksums depending on how the object was assembled. That
-   * surfaced when state began round-tripping through two files: the merged
-   * `{...versioned, ...runtime}` object carries a different key order than the
-   * one that was written, which failed integrity validation even though not a
-   * single value had changed. Sorting keys makes the checksum a function of
-   * CONTENT alone.
-   */
-  private canonicalStringify(value: unknown): string {
-    if (value === null || typeof value !== "object") return JSON.stringify(value);
-    if (Array.isArray(value)) {
-      return `[${value.map((v) => this.canonicalStringify(v)).join(",")}]`;
-    }
-    const entries = Object.keys(value as Record<string, unknown>)
-      .sort()
-      .map(
-        (k) =>
-          `${JSON.stringify(k)}:${this.canonicalStringify(
-            (value as Record<string, unknown>)[k],
-          )}`,
-      );
-    return `{${entries.join(",")}}`;
   }
 
   /**
