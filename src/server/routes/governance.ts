@@ -16,6 +16,7 @@ import express from "express";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { RouteContext } from "../route-context";
+import { readCapped } from "../../services/contained-fs";
 import { getLogger } from "../../utils/logger";
 import type { GovernanceState } from "../../types/governance.types";
 
@@ -59,7 +60,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
       const configPath = path.join(ctx.projectRoot, ".claude/governance/config.json");
 
       try {
-        const data = await fs.readFile(configPath, "utf-8");
+        const data = await readCapped(configPath);
         const config = JSON.parse(data);
 
         res.json({

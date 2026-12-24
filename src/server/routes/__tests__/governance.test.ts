@@ -27,6 +27,10 @@ import { DEFAULT_GOVERNANCE_CONFIG } from "../../../types/governance.types";
 const mockReadFile = vi.fn();
 const mockStat = vi.fn();
 
+// The capped reader has its own tests; here it reads through the mocked readFile.
+vi.mock("../../../services/contained-fs", () => ({
+  readCapped: async (file: string) => (await import("fs/promises")).readFile(file, "utf-8"),
+}));
 vi.mock("fs/promises", () => ({
   default: {
     readFile: mockReadFile,

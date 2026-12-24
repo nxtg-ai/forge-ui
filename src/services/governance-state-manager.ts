@@ -7,7 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
-import { ensureDirInside, removeInside, replaceInside, writeInside } from "./contained-fs";
+import { ContainedPathError, ensureDirInside, readCapped, removeInside, replaceInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -21,7 +21,17 @@ import type {
 const STATE_FILE = ".claude/governance.json";
 const RUNTIME_FILE = ".forge/governance-runtime.json";
 const BACKUP_DIR = ".claude/governance/backups";
+// For reads and writes alike: a file that could not be written back is refused, not loaded and replaced.
 const MAX_STATE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Whether the state could not be read because of what is on disk (a device, a file over the limit)
+ * and not because it is missing or broken. Nothing may be written in its place then. A state file
+ * reached through a link is still read, as it always was; only writes refuse links.
+ */
+export function isRefusedState(error: unknown): boolean {
+  return error instanceof ContainedPathError;
+}
 
 export class GovernanceStateManager {
   private projectRoot: string;
@@ -155,7 +165,7 @@ export class GovernanceStateManager {
    */
   async readState(): Promise<GovernanceState> {
     try {
-      const data = await fs.readFile(this.statePath, "utf-8");
+      const data = await readCapped(this.statePath, { maxBytes: MAX_STATE_BYTES });
 
       // Treat empty file same as missing
       if (!data.trim()) {
@@ -214,7 +224,7 @@ export class GovernanceStateManager {
     versioned: Record<string, unknown>,
   ): Promise<boolean> {
     try {
-      const onDisk = await fs.readFile(this.statePath, "utf-8");
+      const onDisk = await readCapped(this.statePath, { maxBytes: MAX_STATE_BYTES });
       // Compare CONTENT, not bytes. A raw string compare treats cosmetic
       // differences — a trailing newline from `jq`, a different key order —
       // as a change and rewrites the tracked file on every boot, which is the
@@ -223,7 +233,8 @@ export class GovernanceStateManager {
         this.canonicalStringify(JSON.parse(onDisk)) !==
         this.canonicalStringify(versioned)
       );
-    } catch {
+    } catch (error) {
+      if (isRefusedState(error)) throw error;
       return true; // missing, empty, or unparseable — write it
     }
   }
@@ -237,10 +248,12 @@ export class GovernanceStateManager {
     Partial<Omit<GovernanceState, "version" | "constitution">>
   > {
     try {
-      const data = await fs.readFile(this.runtimePath, "utf-8");
+      const data = await readCapped(this.runtimePath, { maxBytes: MAX_STATE_BYTES });
       if (!data.trim()) return {};
       return JSON.parse(data);
-    } catch {
+    } catch (error) {
+      // Over the limit is not the same as missing: the next write would replace the log it holds.
+      if (error instanceof ContainedPathError && error.reason === "too-large") throw error;
       // Missing or unparseable runtime state is not fatal — governance still
       // reads from the versioned constitution.
       return {};
@@ -288,6 +301,11 @@ export class GovernanceStateManager {
 
     const { versioned, runtime } = this.splitState(rotatedState);
 
+    // Both files are looked at before either is written: one that is refused (over the limit, a
+    // device) stays as it is, also when the other half is missing and the state is a new one.
+    await this.readRuntimeState();
+    const versionedChanged = await this.versionedStateChanged(versioned);
+
     // Runtime half → untracked path. Atomic write via temp file.
     await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify(runtime, null, 2), {
       maxBytes: MAX_STATE_BYTES,
@@ -296,7 +314,7 @@ export class GovernanceStateManager {
     // Versioned half → written ONLY when it actually changed. Runtime activity
     // must never dirty the git tree, so an unchanged constitution is left
     // byte-identical rather than rewritten with a new timestamp.
-    if (await this.versionedStateChanged(versioned)) {
+    if (versionedChanged) {
       // Trailing newline keeps the file POSIX-clean and stable against tools
       // (jq, editors) that add one.
       await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
@@ -524,9 +542,11 @@ export class GovernanceStateManager {
    */
   private async readConfig(): Promise<GovernanceConfig> {
     try {
-      const data = await fs.readFile(this.configPath, "utf-8");
+      const data = await readCapped(this.configPath, { maxBytes: MAX_STATE_BYTES });
       return JSON.parse(data);
     } catch (error) {
+      // Refused, not missing: its retention settings are unknown, and the default ones could drop entries.
+      if (isRefusedState(error)) throw error;
       // Return default config if file doesn't exist
       const { DEFAULT_GOVERNANCE_CONFIG } =
         await import("../types/governance.types.js");
@@ -543,7 +563,8 @@ export class GovernanceStateManager {
     let state: GovernanceState;
     try {
       state = await this.readState();
-    } catch {
+    } catch (error) {
+      if (isRefusedState(error)) throw error;
       // State missing or corrupt — seed it first
       logger.info("Governance state not found during appendSentinelLog, seeding initial state");
       state = this.createInitialState();
@@ -576,8 +597,7 @@ export class GovernanceStateManager {
       }
 
       const latestBackup = path.join(this.backupDir, backupFiles[0]);
-      const data = await fs.readFile(latestBackup, "utf-8");
-      return JSON.parse(data);
+      return JSON.parse(await readCapped(latestBackup));
     } catch (error) {
       return null;
     }

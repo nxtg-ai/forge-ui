@@ -6,6 +6,7 @@
 import { simpleGit } from "simple-git";
 import * as fs from "fs/promises";
 import * as path from "path";
+import { readCapped } from "./contained-fs";
 import { Result } from "../utils/result";
 import type { GovernanceState } from "../types/governance.types";
 import {
@@ -307,7 +308,7 @@ export class StatusService {
       );
 
       try {
-        const coverageData = await fs.readFile(coveragePath, "utf-8");
+        const coverageData = await readCapped(coveragePath);
         const coverage = JSON.parse(coverageData);
         const total = coverage.total;
 
@@ -378,7 +379,7 @@ export class StatusService {
         ".claude",
         "governance.json",
       );
-      const data = await fs.readFile(governancePath, "utf-8");
+      const data = await readCapped(governancePath);
       const governance: GovernanceState = JSON.parse(data);
 
       const workstreams = governance.workstreams || [];
@@ -475,7 +476,7 @@ export class StatusService {
     // on both sides). NEXUS: DIRECTIVE-NXTG-20260718-14.
     try {
       const statePath = path.join(root, ".forge", "state.json");
-      const state = JSON.parse(await fs.readFile(statePath, "utf-8"));
+      const state = JSON.parse(await readCapped(statePath));
       if (typeof state.project_name === "string" && state.project_name) {
         return state.project_name;
       }
@@ -485,7 +486,7 @@ export class StatusService {
 
     try {
       const pkgPath = path.join(root, "package.json");
-      const data = await fs.readFile(pkgPath, "utf-8");
+      const data = await readCapped(pkgPath);
       const pkg = JSON.parse(data);
       return pkg.name || "unknown";
     } catch {
@@ -499,7 +500,7 @@ export class StatusService {
   private async getForgeVersion(root: string): Promise<string> {
     try {
       const pkgPath = path.join(root, "package.json");
-      const data = await fs.readFile(pkgPath, "utf-8");
+      const data = await readCapped(pkgPath);
       const pkg = JSON.parse(data);
       return pkg.version || "0.0.0";
     } catch {
@@ -576,7 +577,7 @@ export class StatusService {
         "state",
         "test-results.json",
       );
-      const data = await fs.readFile(testPath, "utf-8");
+      const data = await readCapped(testPath);
       const parsed = JSON.parse(data);
       return {
         passing: parsed.passing ?? 0,

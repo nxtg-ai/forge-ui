@@ -18,6 +18,8 @@ export function visionToMarkdown(vision: CanonicalVision): string {
   lines.push(`version: ${vision.version}`);
   lines.push(`created: ${vision.created.toISOString()}`);
   lines.push(`updated: ${vision.updated.toISOString()}`);
+  // Tells the parser that descriptions and metric names below carry escapes.
+  lines.push("escaped: true");
   lines.push("---");
   lines.push("");
 
@@ -45,7 +47,7 @@ export function visionToMarkdown(vision: CanonicalVision): string {
       `${i + 1}. [${escapeGoalTitle(goal.title)}] - Priority: ${goal.priority}${deadline}`,
     );
     if (goal.description) {
-      lines.push(`   ${goal.description}`);
+      lines.push(`   ${escapeGoalDescription(goal.description)}`);
     }
   }
   lines.push("");
@@ -56,7 +58,7 @@ export function visionToMarkdown(vision: CanonicalVision): string {
 
   lines.push("## Success Metrics");
   for (const [key, value] of Object.entries(vision.successMetrics)) {
-    lines.push(`- ${key}: ${value}`);
+    lines.push(`- ${escapeMetricKey(key)}: ${value}`);
   }
   lines.push("");
 
@@ -130,4 +132,17 @@ export function createDefaultVision(): CanonicalVision {
  */
 export function escapeGoalTitle(title: string): string {
   return title.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
+}
+
+/**
+ * A description is on a line of its own, so one that starts like a goal ("2. [") or is a fence
+ * ("---") would be read as one. It gets a backslash in front; parseStrategicGoals takes it off.
+ */
+export function escapeGoalDescription(description: string): string {
+  return description.trim().replace(/^(?=\\*(?:\d+\.\s+\[|---$))/, "\\");
+}
+
+/** The first ":" on a metric's line ends its key. Backslash-escape "\\" and ":"; parseMetrics undoes it. */
+export function escapeMetricKey(key: string): string {
+  return key.replace(/[\\:]/g, "\\$&");
 }

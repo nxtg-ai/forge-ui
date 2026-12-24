@@ -486,8 +486,8 @@ function shippedFiles(): string[] {
  */
 const ALLOWLIST: Record<string, { members: Record<string, number>; reason: string }> = {
   "src/services/contained-fs.ts": {
-    members: { mkdir: 2, open: 2, rename: 1, rm: 1, unlink: 2 },
-    reason: "the helper itself; each call runs only after its folder and file checks",
+    members: { mkdir: 2, open: 6, rename: 1, rm: 1, rmdir: 1, unlink: 3 },
+    reason: "the helper itself; each call runs only after its folder and file checks (four of the opens are for reading: three folders and readCapped)",
   },
   "src/server/auth/ui-auth.ts": {
     members: { mkdirSync: 1, writeFileSync: 1, fchmodSync: 1 },

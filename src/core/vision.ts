@@ -12,6 +12,9 @@ const MAX_VISION_FILE_BYTES = 128 * 1024;
 // vision-events.json keeps the newest events that fit (GHSA-c6cm-5wpm-gx44).
 const MAX_EVENTS_FILE_BYTES = 1024 * 1024;
 const MAX_EVENTS = 1000;
+// When the history does not fit, events over this size lose their data, the largest first, before
+// any event is dropped: one oversized update must not push the rest of the history out.
+const MAX_EVENT_BYTES = 64 * 1024;
 // An older file may be larger; up to this size it loads and keeps its newest events.
 const MAX_EVENTS_READ_BYTES = 16 * 1024 * 1024;
 const VISION_FILE = ".claude/VISION.md";
@@ -443,6 +446,21 @@ export class VisionManager {
     await this.saveEvents();
   }
 
+  /** The event with only the names of the fields it set. */
+  private withoutData(event: VisionEvent): VisionEvent {
+    const fields = UPDATE_FIELDS.filter((field) => (event.data as Record<string, unknown> | undefined)?.[field] !== undefined);
+    const text = (value: unknown) => (typeof value === "string" ? value.slice(0, 200) : "");
+    return {
+      id: text(event.id),
+      timestamp: event.timestamp,
+      type: text(event.type) as VisionEvent["type"],
+      actor: text(event.actor),
+      data: { omitted: "too large", fields },
+      ...(event.previousVersion === undefined ? {} : { previousVersion: text(event.previousVersion) }),
+      newVersion: text(event.newVersion),
+    };
+  }
+
   /**
    * Load event history (inside the project, no symlinks, size-capped)
    */
@@ -479,12 +497,25 @@ export class VisionManager {
     if (this.events.length > MAX_EVENTS) {
       this.events = this.events.slice(-MAX_EVENTS);
     }
-    let serialized = JSON.stringify(this.events, null, 2);
-    while (Buffer.byteLength(serialized, "utf-8") > MAX_EVENTS_FILE_BYTES && this.events.length > 1) {
-      this.events = this.events.slice(Math.max(1, Math.floor(this.events.length / 10)));
-      serialized = JSON.stringify(this.events, null, 2);
+    // What each event takes in the file: its own JSON, indented by two, and the separator.
+    const sizeOf = (event: VisionEvent) => {
+      const json = JSON.stringify(event, null, 2);
+      return Buffer.byteLength(json, "utf-8") + 2 * json.split("\n").length + 2;
+    };
+    const sizes = this.events.map(sizeOf);
+    let total = sizes.reduce((sum, size) => sum + size, 2);
+    const large = sizes.flatMap((size, i) => (size > MAX_EVENT_BYTES ? [i] : [])).sort((a, b) => sizes[b] - sizes[a]);
+    for (const i of large) {
+      if (total <= MAX_EVENTS_FILE_BYTES) break;
+      this.events[i] = this.withoutData(this.events[i]);
+      total -= sizes[i];
+      sizes[i] = sizeOf(this.events[i]);
+      total += sizes[i];
     }
-    return serialized;
+    let drop = 0;
+    while (total > MAX_EVENTS_FILE_BYTES && drop < this.events.length - 1) total -= sizes[drop++];
+    if (drop > 0) this.events = this.events.slice(drop);
+    return JSON.stringify(this.events, null, 2);
   }
 
   /**
@@ -492,11 +523,11 @@ export class VisionManager {
    * under MAX_EVENTS and MAX_EVENTS_FILE_BYTES.
    */
   private async saveEvents(): Promise<void> {
+    const serialized = this.trimEvents();
     if (this.eventsLoadFailed) {
       logger.warn("vision-events.json could not be loaded, so it is not overwritten; this event is kept in memory only");
       return;
     }
-    const serialized = this.trimEvents();
     await writeInside(this.projectRoot, EVENTS_FILE, serialized, { maxBytes: MAX_EVENTS_FILE_BYTES });
   }
 
