@@ -8,7 +8,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as crypto from "crypto";
 import { Result } from "../utils/result.js";
-import { writeInside } from "./contained-fs";
+import { MAX_LISTED_FILE_BYTES, readCapped, writeInside } from "./contained-fs";
 import type {
   LicenseRisk,
   DependencyInfo,
@@ -193,7 +193,7 @@ export class ComplianceService {
    */
   private async getTechStack(): Promise<TechStackSummary> {
     const pkgPath = path.join(this.projectRoot, "package.json");
-    const pkgData = await fs.readFile(pkgPath, "utf-8");
+    const pkgData = await readCapped(pkgPath);
     const pkg = JSON.parse(pkgData) as {
       name?: string;
       version?: string;
@@ -249,7 +249,7 @@ export class ComplianceService {
   private async scanDependencies(): Promise<DependencyInfo[]> {
     // Read package.json to know which are dev deps
     const pkgPath = path.join(this.projectRoot, "package.json");
-    const pkgData = await fs.readFile(pkgPath, "utf-8");
+    const pkgData = await readCapped(pkgPath);
     const pkg = JSON.parse(pkgData) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
@@ -317,7 +317,7 @@ export class ComplianceService {
       let depPkg: DepPackageJson = {};
 
       try {
-        const depPkgData = await fs.readFile(depPkgPath, "utf-8");
+        const depPkgData = await readCapped(depPkgPath, { maxBytes: MAX_LISTED_FILE_BYTES });
         depPkg = JSON.parse(depPkgData) as DepPackageJson;
       } catch {
         // package.json not readable — will show as unknown license

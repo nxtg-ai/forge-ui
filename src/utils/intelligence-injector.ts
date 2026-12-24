@@ -10,6 +10,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
 import { Result } from "./result";
+import { readCapped } from "../services/contained-fs";
 
 /**
  * Intelligence card priority levels
@@ -302,7 +303,7 @@ async function readIntelligenceCards(): Promise<Result<IntelligenceCard[], strin
   }
 
   try {
-    const content = await fs.readFile(pathResult.value, "utf-8");
+    const content = await readCapped(pathResult.value);
     const cards = parseMemoryContent(content);
     return Result.ok(cards);
   } catch (error) {

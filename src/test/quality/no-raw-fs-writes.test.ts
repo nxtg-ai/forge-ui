@@ -489,6 +489,10 @@ const ALLOWLIST: Record<string, { members: Record<string, number>; reason: strin
     members: { mkdir: 2, open: 6, rename: 2, rm: 1, rmdir: 1, unlink: 3 },
     reason: "the helper itself; each call runs only after its folder and file checks (four of the opens are for reading: three folders and readCapped)",
   },
+  "src/monitoring/read-capped-sync.ts": {
+    members: { openSync: 1 },
+    reason: "opens for reading only (O_RDONLY); it has no write call",
+  },
   "src/server/auth/ui-auth.ts": {
     members: { mkdirSync: 1, writeFileSync: 1, fchmodSync: 1 },
     reason: "the dashboard login secret, in the user's config folder (or FORGE_UI_SECRET_FILE), never in a project",

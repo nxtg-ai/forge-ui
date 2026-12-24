@@ -23,7 +23,9 @@ const cfs = vi.hoisted(() => ({ writeInside: vi.fn() }));
 vi.mock("../contained-fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../contained-fs")>();
   cfs.writeInside.mockImplementation(actual.writeInside);
-  return { ...actual, writeInside: cfs.writeInside };
+  // The capped reader has its own tests; here it reads through the spied readFile.
+  const { promises } = await vi.importActual<typeof import("node:fs")>("node:fs");
+  return { ...actual, writeInside: cfs.writeInside, readCapped: async (file: string) => promises.readFile(file, "utf-8") };
 });
 
 describe("VisionService", () => {

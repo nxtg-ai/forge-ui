@@ -9,6 +9,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { LearningDatabase } from './learning-database';
 import { getLogger } from '../utils/logger';
+import { MAX_LISTED_FILE_BYTES, readCapped } from '../services/contained-fs';
 
 const logger = getLogger('pattern-scanner');
 
@@ -117,7 +118,7 @@ export class PatternScanner {
         if (!file.endsWith('.json')) continue;
 
         try {
-          const content = await fs.readFile(path.join(historyDir, file), 'utf-8');
+          const content = await readCapped(path.join(historyDir, file), { maxBytes: MAX_LISTED_FILE_BYTES });
           const task = JSON.parse(content);
 
           // Skip old tasks
@@ -167,7 +168,7 @@ export class PatternScanner {
         if (!file.endsWith('.json')) continue;
 
         try {
-          const content = await fs.readFile(path.join(correctionsDir, file), 'utf-8');
+          const content = await readCapped(path.join(correctionsDir, file), { maxBytes: MAX_LISTED_FILE_BYTES });
           const correction = JSON.parse(content);
 
           // Correction indicates the original was wrong

@@ -447,6 +447,9 @@ export async function readInside(root: string, relPath: string, { maxBytes }: { 
 /** Cap for project files that are only read: far above any real one, far below what hurts the server. */
 export const MAX_PROJECT_READ_BYTES = 64 * 1024 * 1024;
 
+/** The same for each file of a folder that is read as a whole, where many can add up. */
+export const MAX_LISTED_FILE_BYTES = 1024 * 1024;
+
 /**
  * Read a project file that may be reached through a link: one that is never written (package.json, a
  * coverage report) or whose writer refuses links itself (governance.json). It must end in a regular

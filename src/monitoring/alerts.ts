@@ -8,6 +8,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "../utils/logger";
 import { readInside, replaceInside } from "../services/contained-fs";
+import { readCappedSync } from "./read-capped-sync";
 import { HealthStatus } from "./health";
 import { ErrorSeverity } from "./errors";
 
@@ -185,6 +186,8 @@ export class AlertingSystem extends EventEmitter {
   private alertHistory: Alert[] = [];
   private maxHistorySize = 1000;
   private persistPath: string;
+  /** The file on disk was not loaded, so the first write keeps it under another name. */
+  private keepUnloaded = false;
   private projectRoot: string;
   /** Writes run one at a time, in order (see flush()). */
   private writeQueue: Promise<void> = Promise.resolve();
@@ -583,7 +586,7 @@ export class AlertingSystem extends EventEmitter {
   private loadPersistedAlerts(): void {
     try {
       if (fs.existsSync(this.persistPath)) {
-        const data = JSON.parse(fs.readFileSync(this.persistPath, "utf-8"));
+        const data = JSON.parse(readCappedSync(this.persistPath, { maxBytes: MAX_JSON_BYTES }));
 
         for (const alert of data.alerts) {
           alert.timestamp = new Date(alert.timestamp);
@@ -596,6 +599,7 @@ export class AlertingSystem extends EventEmitter {
         logger.info("Loaded persisted alerts", { count: this.alerts.size });
       }
     } catch (error) {
+      this.keepUnloaded = true;
       logger.error("Failed to load persisted alerts", error);
     }
   }
@@ -640,9 +644,12 @@ export class AlertingSystem extends EventEmitter {
 
     void this.enqueueWrite(async () => {
       try {
-        await replaceInside(this.projectRoot, ALERTS_FILE, json, {
+        const keptAs = await replaceInside(this.projectRoot, ALERTS_FILE, json, {
           maxBytes: MAX_JSON_BYTES,
+          keepOld: this.keepUnloaded,
         });
+        this.keepUnloaded = false;
+        if (keptAs) logger.warn(`${ALERTS_FILE} could not be loaded. It is kept as ${keptAs}, and a new one is written.`);
       } catch (error) {
         logger.error("Failed to persist alerts", error);
       }

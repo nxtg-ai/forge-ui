@@ -20,8 +20,10 @@ vi.mock('fs/promises', async () => ({
 // temp dirs in src/test/security/adapter-write-containment.test.ts. Here relInside and
 // ContainedPathError stay real and the two writers are spies.
 const contained = vi.hoisted(() => ({ writeInside: vi.fn(), ensureDirInside: vi.fn() }));
+// The capped reader has its own tests; here it reads through the mocked readFile.
 vi.mock('../../services/contained-fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/contained-fs')>()),
+  readCapped: async (file: string) => (await import('fs/promises')).readFile(file, 'utf-8'),
   writeInside: contained.writeInside,
   ensureDirInside: contained.ensureDirInside,
 }));

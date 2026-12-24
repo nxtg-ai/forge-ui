@@ -10,7 +10,7 @@ import { z } from "zod";
 import { BaseService, ServiceConfig } from "./base-service";
 import { Result, IntegrationError, ValidationError } from "../utils/result";
 import { getLogger } from "../utils/logger";
-import { relInside, writeInside } from "./contained-fs";
+import { MAX_LISTED_FILE_BYTES, readCapped, relInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("vision-service");
 
@@ -310,7 +310,7 @@ export class VisionService extends BaseService {
       }
 
       // Read file
-      const fileContent = await fs.readFile(visionPath, "utf-8");
+      const fileContent = await readCapped(visionPath);
 
       // Parse YAML frontmatter
       const visionFile = parseVisionFile(fileContent);
@@ -399,10 +399,9 @@ export class VisionService extends BaseService {
 
       for (const file of yamlFiles) {
         try {
-          const content = await fs.readFile(
-            path.join(capturesPath, file),
-            "utf-8",
-          );
+          const content = await readCapped(path.join(capturesPath, file), {
+            maxBytes: MAX_LISTED_FILE_BYTES,
+          });
           const capture = yaml.load(content) as VisionCaptureData;
           captures.push(capture);
         } catch (error) {

@@ -17,7 +17,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { Result } from '../utils/result';
-import { ContainedPathError, ensureDirInside, relInside, writeInside } from '../services/contained-fs';
+import { ContainedPathError, ensureDirInside, readCapped, relInside, writeInside } from '../services/contained-fs';
 import {
   BaseAdapter,
   AdapterCapability,
@@ -233,7 +233,7 @@ export class ClaudeCodeAdapter extends BaseAdapter {
     try {
       // In Claude Code context, this would use the Read tool
       // For standalone execution, we use fs
-      return await fs.readFile(filePath, 'utf-8');
+      return await readCapped(filePath);
     } catch (error) {
       throw new AdapterExecutionError(
         `Failed to read file: ${filePath}`,
@@ -375,7 +375,7 @@ export class ClaudeCodeAdapter extends BaseAdapter {
     }
 
     try {
-      const content = await fs.readFile(memoryPath, 'utf-8');
+      const content = await readCapped(memoryPath);
       return {
         entries: { 'MEMORY.md': content },
         lastUpdated: new Date(),

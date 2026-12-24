@@ -20,6 +20,12 @@ vi.mock('fs/promises', () => ({
   },
 }));
 
+// The capped reader has its own tests; here it reads through the mocked readFile.
+vi.mock('../../services/contained-fs', () => ({
+  MAX_LISTED_FILE_BYTES: 1024 * 1024,
+  readCapped: (file: string) => mockReadFile(file, 'utf-8'),
+}));
+
 // Mock gray-matter
 vi.mock('gray-matter', () => ({
   default: vi.fn((content: string) => {

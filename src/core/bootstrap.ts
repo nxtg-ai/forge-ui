@@ -11,7 +11,7 @@ import { Logger } from "../utils/logger";
 import { StateManager } from "./state";
 import { exec } from "child_process";
 import { promisify } from "util";
-import { ensureDirInside, removeInside, writeInside } from "../services/contained-fs";
+import { ensureDirInside, readCapped, removeInside, writeInside } from "../services/contained-fs";
 
 const execAsync = promisify(exec);
 const logger = new Logger("Bootstrap");
@@ -186,7 +186,7 @@ export class BootstrapOrchestrator {
       // Check for configuration
       const configPath = path.join(projectPath, ".claude", "forge.config.json");
       try {
-        const configContent = await fs.readFile(configPath, "utf-8");
+        const configContent = await readCapped(configPath);
         const config = JSON.parse(configContent) as { version?: string };
         state.hasConfig = true;
         state.config = config;

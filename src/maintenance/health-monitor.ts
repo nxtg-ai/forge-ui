@@ -9,7 +9,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from '../utils/logger';
-import { relInside, removeInside } from '../services/contained-fs';
+import { readCapped, relInside, removeInside } from '../services/contained-fs';
 
 const logger = getLogger('health-monitor');
 
@@ -394,7 +394,7 @@ export class HealthMonitor {
     for (const configFile of configFiles) {
       try {
         const filePath = path.resolve(this.root(), configFile);
-        const content = await fs.readFile(filePath, 'utf-8');
+        const content = await readCapped(filePath);
 
         // Try to parse based on extension
         if (configFile.endsWith('.json')) {

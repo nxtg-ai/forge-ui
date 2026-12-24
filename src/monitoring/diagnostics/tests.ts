@@ -9,7 +9,7 @@ import { execFileSync, execSync } from "child_process";
 import * as os from "os";
 import * as dns from "dns";
 import { performance } from "perf_hooks";
-import { readInside, removeInside, writeInside } from "../../services/contained-fs";
+import { readCapped, readInside, removeInside, writeInside } from "../../services/contained-fs";
 
 export interface DiagnosticResult {
   name: string;
@@ -154,7 +154,7 @@ export async function testDependencies(
     }
 
     // Parse package.json
-    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+    const packageJson = JSON.parse(await readCapped(packageJsonPath));
     const dependencies = Object.keys(packageJson.dependencies || {}).length;
     const devDependencies = Object.keys(
       packageJson.devDependencies || {},
@@ -261,7 +261,7 @@ export async function testStateManagement(
     }
 
     // Check state file validity
-    const stateContent = fs.readFileSync(stateFile, "utf-8");
+    const stateContent = await readCapped(stateFile);
     const state = JSON.parse(stateContent);
 
     const hasRequiredFields = Boolean(

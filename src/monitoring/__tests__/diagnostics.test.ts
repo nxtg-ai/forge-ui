@@ -57,7 +57,9 @@ const mockContained = vi.hoisted(() => ({
 }));
 vi.mock("../../services/contained-fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/contained-fs")>();
-  return { ...actual, ...mockContained };
+  // The capped reader has its own tests; here it reads through the mocked readFileSync.
+  const mockedFs = await import("fs");
+  return { ...actual, ...mockContained, readCapped: async (file: string) => mockedFs.readFileSync(file, "utf-8") };
 });
 
 // Mock Node built-in modules with factories

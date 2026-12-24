@@ -19,6 +19,12 @@ vi.mock("fs/promises", () => ({
   readdir: vi.fn(),
 }));
 
+// The capped reader has its own tests; here it reads through the mocked readFile.
+vi.mock("../../services/contained-fs", async () => {
+  const fsp = await import("fs/promises");
+  return { readCapped: async (file: string) => fsp.readFile(file, "utf-8") };
+});
+
 // Partially mock "os" so homedir() can be forced to throw for outer-catch branch tests,
 // while keeping the real implementation for every other test in this file.
 vi.mock("os", async (importOriginal) => {
