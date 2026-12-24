@@ -225,13 +225,15 @@ export class GovernanceStateManager {
 
   /**
    * The workstreams to save. A pull or the hook may have changed the files since `state` was read: then
-   * only what the caller changed in it is applied to what they hold now. A state that was not read from
-   * them is saved as it is.
+   * only what the caller changed in it is applied to what they hold now. When they hold what they held
+   * then, or the state was not read from them, it is saved as it is. Read the state again before a
+   * second save: `before` stays the list of the read.
    */
   private workstreamsToSave(state: GovernanceState, onDisk: Record<string, unknown>, runtimeOnDisk: Record<string, unknown>): unknown[] {
     const before = this.readLists.get(state);
     const now = this.mergeHalves(onDisk, runtimeOnDisk).workstreams;
-    return before && Array.isArray(now) ? mergeLists(before, now, state.workstreams) : state.workstreams;
+    if (!before || !Array.isArray(now) || canonicalStringify(before) === canonicalStringify(now)) return state.workstreams;
+    return mergeLists(before, now, state.workstreams);
   }
 
   /**
@@ -448,9 +450,13 @@ export class GovernanceStateManager {
     const { synced, shared } = inStep
       ? { synced: this.fingerprint(rotatedState.workstreams), shared: rotatedState.workstreams }
       : this.sharedWorkstreams(runtimeOnDisk.data);
-    rotatedState.metadata.trackedWorkstreams = synced;
-    // Without the list a later merge still keeps everything, but cannot tell what was removed.
-    rotatedState.metadata.sharedWorkstreams = JSON.stringify(shared ?? null).length <= MAX_SHARED_CHARS ? shared : undefined;
+    // A key with no value would count in the checksum, but not be there when the file is read back.
+    delete rotatedState.metadata.trackedWorkstreams;
+    delete rotatedState.metadata.sharedWorkstreams;
+    if (synced !== undefined) rotatedState.metadata.trackedWorkstreams = synced;
+    // Without the list a later merge keeps every entry, but cannot tell who removed or changed what:
+    // then the values here stay.
+    if (shared && JSON.stringify(shared).length <= MAX_SHARED_CHARS) rotatedState.metadata.sharedWorkstreams = shared;
 
     // Add checksum for integrity (must be after all mutations)
     rotatedState.metadata.checksum = this.calculateChecksum(rotatedState);

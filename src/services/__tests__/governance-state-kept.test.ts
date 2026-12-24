@@ -402,6 +402,20 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
       expect(await settled()).toEqual([...progressed, { id: "w3" }]);
     });
 
+    it("saves a new order that the caller chose", async () => {
+      const state = await manager.readState();
+      state.workstreams.reverse();
+      await manager.writeState(state);
+      expect(await settled()).toEqual([BOTH[1], BOTH[0]]);
+    });
+
+    it("the checksum still matches for a plan too long to keep a second time", async () => {
+      put(STATE, file([{ ...BOTH[0], note: "x".repeat(1_100_000) }, BOTH[1]]));
+      await next();
+      expect((JSON.parse(read(RUNTIME)) as { metadata: object }).metadata).not.toHaveProperty("sharedWorkstreams");
+      expect(await manager.validateStateIntegrity()).toEqual({ valid: true });
+    });
+
     it("keeps the order of the fields in a file of another product", async () => {
       put(STATE, JSON.stringify({ project: { name: "p" }, workstreams: BOTH, version: "3.0.0" }));
       setRuntime(progressed);
