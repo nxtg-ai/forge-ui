@@ -132,8 +132,13 @@ export class VisionService extends BaseService {
     // Load canonical vision
     const loadResult = await this.loadCanonicalVision();
     if (loadResult.isErr()) {
-      // Create default vision if none exists
-      await this.createDefaultVision();
+      if (loadResult.error.code === "FILE_NOT_FOUND") {
+        // Create default vision if none exists
+        await this.createDefaultVision();
+      } else {
+        // The file is there but was not loaded: a default would replace what it holds.
+        logger.error(`${loadResult.error.message}. The file is left as it is.`);
+      }
     }
 
     // Load vision captures
