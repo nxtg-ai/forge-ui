@@ -31,6 +31,7 @@ forge-ui is a **Public preview**. This is a security release with two fixes. **U
 
 ### Fixed
 
+- "Test Coverage" and "Bundle Size" counted as passed when the run had failed. Now they read as failed, and "Gap Analysis" says when the tests failed. All three still show the last lines of the output.
 - When the orchestrator or the governance server ended right after its start, the dashboard server could stop with it. Now only that health score is missing.
 
 ### Known issues

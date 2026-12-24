@@ -19,7 +19,10 @@ import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import { findProgram, toolEnv } from "./tool-env";
+
+const execFileAsync = promisify(execFile);
 
 const TIMEOUT_MS = 10_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
@@ -84,26 +87,26 @@ const OUT_OF_REACH = [
 /** Reached by a plain git diff only; DIFF turns them off here, but not for a helper's own git. */
 const DIFF_PROGRAMS = /^diff\.(external|.*\.(command|textconv))$/;
 
+const PROGRAM_WORDS = ["clean", "smudge", "process", "command", "cmd", "program", "exec", "helper", "hook", "textconv", "driver"];
+
 /** A setting that names a program, by its last word, or by a value that git would hand to a shell. */
 function namesProgram(key: string, value: string): boolean {
   if (OUT_OF_REACH.some((pattern) => pattern.test(key))) return false;
   const last = key.slice(key.lastIndexOf(".") + 1);
-  return key.startsWith("hook.") || value.startsWith("!") || /clean|smudge|process|command|cmd|program|exec|helper|hook|textconv|driver/.test(last);
+  return key.startsWith("hook.") || value.startsWith("!") || PROGRAM_WORDS.some((word) => last.includes(word));
 }
 
 class NoGitError extends Error {}
 
-function runGit(root: string, args: string[]): Promise<string> {
+async function runGit(root: string, args: string[]): Promise<string> {
   const git = findProgram(root, "git");
-  if (!git) return Promise.reject(new NoGitError("git is not installed"));
-  return new Promise((resolve, reject) => {
-    execFile(
-      git,
-      [...SWITCHES, ...args],
-      { cwd: root, env: toolEnv(root, [], QUIET), encoding: "utf-8", timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true },
-      (error, stdout, stderr) => (error ? reject(Object.assign(error, { stdout, stderr })) : resolve(stdout)),
-    );
-  });
+  if (!git) throw new NoGitError("git is not installed");
+  const { stdout } = await execFileAsync(
+    git,
+    [...SWITCHES, ...args],
+    { cwd: root, env: toolEnv(root, [], QUIET), encoding: "utf-8", timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true },
+  );
+  return stdout;
 }
 
 /**

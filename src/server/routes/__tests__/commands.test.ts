@@ -42,10 +42,8 @@ vi.mock("../../../services/npm-outdated", () => ({
   },
 }));
 vi.mock("../../../services/tool-env", () => ({
-  envWithoutSecret: () => ({}),
   toolEnv: () => ({}),
-  findProgram: (_root: string, name: string) => name,
-  installedTool: (_root: string, name: string) => `node_modules/.bin/${name}`,
+  installedToolEnv: () => ({}),
 }));
 
 // Mock forge-commands module
@@ -363,7 +361,7 @@ describe("Command Routes", () => {
       expect(res.body.data.total).toBe(1);
 
       expect(mockExecSync).toHaveBeenCalledWith(
-        "node_modules/.bin/vitest run --reporter=verbose 2>&1",
+        "vitest run --reporter=verbose 2>&1",
         expect.objectContaining({
           cwd: "/test/project",
           timeout: 120000,
@@ -420,11 +418,11 @@ describe("Command Routes", () => {
       expect(res.body.data.stage).toBe("build-complete");
 
       expect(mockExecSync).toHaveBeenCalledWith(
-        "node_modules/.bin/tsc --noEmit 2>&1",
+        "tsc --noEmit 2>&1",
         expect.any(Object),
       );
       expect(mockExecSync).toHaveBeenCalledWith(
-        "node_modules/.bin/vite build 2>&1",
+        "vite build 2>&1",
         expect.any(Object),
       );
     });

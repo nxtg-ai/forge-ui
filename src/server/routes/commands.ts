@@ -16,7 +16,7 @@ import { getLogger } from "../../utils/logger";
 import { npmOutdated } from "../../services/npm-outdated";
 import { projectGit } from "../../services/project-git";
 import { StatusService } from "../../services/status-service";
-import { envWithoutSecret, findProgram, installedTool, toolEnv } from "../../services/tool-env";
+import { installedToolEnv, toolEnv } from "../../services/tool-env";
 
 const logger = getLogger("routes:commands");
 
@@ -29,11 +29,16 @@ function getExecOutput(error: unknown): string {
   return String(error);
 }
 
-/** A tool of the project, for a shell line. Only one that is installed: nothing is fetched for a command. */
-function tool(root: string, name: string): string {
-  const file = installedTool(root, name);
-  if (!file) throw new Error(`${name} is not installed in this project.`);
-  return file;
+/** The end of a long output. Not "| tail" in the command: then a failed run would count as passed. */
+function lastLines(output: string, count: number): string {
+  return output.trimEnd().split("\n").slice(-count).join("\n");
+}
+
+/** The environment for a tool of the project. Only one that is installed: nothing is fetched for a command. */
+function envFor(root: string, name: string): NodeJS.ProcessEnv {
+  const env = installedToolEnv(root, name);
+  if (!env) throw new Error(`${name} is not installed in this project.`);
+  return env;
 }
 
 export function createCommandRoutes(ctx: RouteContext): express.Router {
@@ -132,9 +137,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "frg-test": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync(`${tool(ctx.projectRoot, "vitest")} run --reporter=verbose 2>&1`, {
+        const output = execSync("vitest run --reporter=verbose 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "vitest"),
           timeout: 120000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
@@ -167,9 +172,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const { execSync } = await import("child_process");
       // Pre-flight: type check
       try {
-        execSync(`${tool(ctx.projectRoot, "tsc")} --noEmit 2>&1`, {
+        execSync("tsc --noEmit 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "tsc"),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -181,9 +186,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       }
       // Build
       try {
-        const output = execSync(`${tool(ctx.projectRoot, "vite")} build 2>&1`, {
+        const output = execSync("vite build 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "vite"),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -212,17 +217,20 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       // Test coverage
       try {
         const testOutput = execSync(
-          `${tool(ctx.projectRoot, "vitest")} run --reporter=verbose 2>&1 | tail -5`,
+          "vitest run --reporter=verbose 2>&1",
           {
             cwd: ctx.projectRoot,
-            env: envWithoutSecret(),
+            env: envFor(ctx.projectRoot, "vitest"),
             timeout: 120000,
             encoding: "utf-8",
+            maxBuffer: 1024 * 1024 * 5,
           },
         );
-        lines.push("## Test Coverage\n" + testOutput.trim());
-      } catch {
-        lines.push("## Test Coverage\nFailed to run tests");
+        lines.push("## Test Coverage\n" + lastLines(testOutput, 5));
+      } catch (error: unknown) {
+        // With an exit code the tests ran and did not pass; the report goes on and says so.
+        const ran = typeof (error as { status?: unknown } | null)?.status === "number";
+        lines.push(`## Test Coverage\n${ran ? "Tests failed" : "Failed to run tests"}\n${lastLines(getExecOutput(error), 5)}`);
       }
 
       // Doc coverage
@@ -311,9 +319,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-types": async () => {
       const { execSync } = await import("child_process");
       try {
-        execSync(`${tool(ctx.projectRoot, "tsc")} --noEmit 2>&1`, {
+        execSync("tsc --noEmit 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "tsc"),
           timeout: 60000,
           encoding: "utf-8",
         });
@@ -332,9 +340,9 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-lint": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync(`${tool(ctx.projectRoot, "eslint")} src --ext .ts,.tsx --format stylish 2>&1`, {
+        const output = execSync("eslint src --ext .ts,.tsx --format stylish 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "eslint"),
           timeout: 60000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
@@ -370,16 +378,16 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
     "analyze-bundle": async () => {
       const { execSync } = await import("child_process");
       try {
-        const output = execSync(`${tool(ctx.projectRoot, "vite")} build --mode production 2>&1 | tail -30`, {
+        const output = execSync("vite build --mode production 2>&1", {
           cwd: ctx.projectRoot,
-          env: envWithoutSecret(),
+          env: envFor(ctx.projectRoot, "vite"),
           timeout: 120000,
           encoding: "utf-8",
           maxBuffer: 1024 * 1024 * 5,
         });
-        return { success: true, output };
+        return { success: true, output: lastLines(output, 30) };
       } catch (error: unknown) {
-        return { success: false, output: getExecOutput(error) };
+        return { success: false, output: lastLines(getExecOutput(error), 30) };
       }
     },
 
@@ -389,18 +397,18 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const { execSync } = await import("child_process");
       try {
         const output = execSync(
-          `${tool(ctx.projectRoot, "vitest")} run --coverage --reporter=verbose 2>&1 | tail -40`,
+          "vitest run --coverage --reporter=verbose 2>&1",
           {
             cwd: ctx.projectRoot,
-            env: envWithoutSecret(),
+            env: envFor(ctx.projectRoot, "vitest"),
             timeout: 180000,
             encoding: "utf-8",
             maxBuffer: 1024 * 1024 * 5,
           },
         );
-        return { success: true, output };
+        return { success: true, output: lastLines(output, 40) };
       } catch (error: unknown) {
-        return { success: false, output: getExecOutput(error) };
+        return { success: false, output: lastLines(getExecOutput(error), 40) };
       }
     },
 
@@ -411,8 +419,8 @@ export function createCommandRoutes(ctx: RouteContext): express.Router {
       const os = await import("os");
       try {
         const nodeVersion = process.version;
-        const npmVersion = execSync(`"${findProgram(ctx.projectRoot, "npm") ?? "npm"}" --version 2>&1`, { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
-        const gitVersion = execSync(`"${findProgram(ctx.projectRoot, "git") ?? "git"}" --version 2>&1`, { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
+        const npmVersion = execSync("npm --version 2>&1", { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
+        const gitVersion = execSync("git --version 2>&1", { encoding: "utf-8", env: toolEnv(ctx.projectRoot) }).trim();
         const platform = `${os.platform()} ${os.release()}`;
         const memory = `${Math.round(os.totalmem() / 1024 / 1024 / 1024)}GB total, ${Math.round(os.freemem() / 1024 / 1024 / 1024)}GB free`;
         const cpus = `${os.cpus().length} cores (${os.cpus()[0]?.model || "unknown"})`;

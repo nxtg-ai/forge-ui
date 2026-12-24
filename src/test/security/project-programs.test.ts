@@ -509,6 +509,53 @@ describe.skipIf(process.platform === "win32")("npm takes no registry and no toke
   });
 });
 
+describe("the project's own tools, started on a click", () => {
+  /** A tool of the project that prints 60 lines, then one on stderr, and ends with `code`. */
+  const install = (name: string, code: number, mode = 0o755) =>
+    put(`node_modules/.bin/${name}`, `#!/bin/sh\ni=1; while [ $i -le 60 ]; do echo "line $i."; i=$((i+1)); done\necho "last words" >&2\nexit ${code}\n`, mode);
+
+  it.each([["test-coverage", "vitest", 40], ["analyze-bundle", "vite", 30]])("%s: a failed run reads as failed and keeps its last lines", async (command, name, count) => {
+    install(name, 1);
+    const { success, data } = await run(command);
+    expect(success).toBe(false);
+    const lines = data.output.split("\n");
+    expect(lines).toHaveLength(count);
+    expect(lines[0]).toBe(`line ${62 - count}.`);
+    expect(lines.at(-1)).toBe("last words");
+
+    install(name, 0);
+    const passed = await run(command);
+    expect(passed).toMatchObject({ success: true, data: { output: data.output } });
+  });
+
+  it("Gap Analysis says that the tests failed, passed or did not run", async () => {
+    expect((await run("frg-gap-analysis")).data.output).toContain("Failed to run tests\nvitest is not installed in this project.");
+    install("vitest", 1);
+    expect((await run("frg-gap-analysis")).data.output).toContain("## Test Coverage\nTests failed\nline 57.\nline 58.\nline 59.\nline 60.\nlast words\n");
+    install("vitest", 0);
+    expect((await run("frg-gap-analysis")).data.output).toContain("## Test Coverage\nline 57.");
+  });
+
+  it("the name of a folder is never part of a shell line", async () => {
+    dir = at(`a "$(touch hit)" \`touch hit\`; touch hit #'`);
+    install("vite", 0);
+    expect((await run("analyze-bundle")).success).toBe(true);
+    expect([...fs.readdirSync(dir), ...fs.readdirSync(base)]).not.toContain("hit");
+  });
+
+  it("no other tool of that name is used when the project's cannot be", async () => {
+    fs.mkdirSync(at("bin"), { recursive: true });
+    fs.copyFileSync(program(), at("bin/vite"));
+    vi.stubEnv("PATH", `${at("bin")}:${process.env.PATH}`);
+    install("vite", 0, 0o644);
+    expect((await run("analyze-bundle")).data.output).toBe("vite is not installed in this project.");
+    dir = at("with:colon");
+    install("vite", 0);
+    expect((await run("analyze-bundle")).data.output).toBe("vite is not installed in this project.");
+    expect(marks()).toEqual([]);
+  });
+});
+
 it("the installed governance server gets a small environment", async () => {
   put(".mcp.json", JSON.stringify({ mcpServers: { governance: {} } }));
   fs.writeFileSync(at("server.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(at("env"))}, JSON.stringify(process.env));`);

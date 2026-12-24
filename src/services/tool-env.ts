@@ -7,7 +7,7 @@
  *
  * NEXUS: GoPMO 1.18.7.7.13.
  */
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 
@@ -112,33 +112,42 @@ export function envWithoutSecret(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "FORGE_UI_SECRET"));
 }
 
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false; // not here
+  }
+}
+
 /** The absolute path of a program on PATH, or null. Never one of the project. */
 export function findProgram(root: string, name: string): string | null {
   const endings = WINDOWS ? (process.env.PATHEXT ?? ".EXE;.CMD").split(";") : [""];
   for (const folder of programPath(root).split(path.delimiter).filter(Boolean)) {
     for (const ending of endings) {
       const file = path.join(folder, name + ending);
-      try {
-        accessSync(file, constants.X_OK);
-        if (statSync(file).isFile()) return file;
-      } catch {
-        // not here
-      }
+      if (isProgram(file)) return file;
     }
   }
   return null;
 }
 
 /**
- * A tool the project has installed, as a path relative to root for a shell line, or null. It is looked
- * for like npx does, in node_modules/.bin of the folder and of the folders above it, but it is never
- * fetched: npx would ask the registry that the project names and run what that sends.
+ * The environment to run a tool that the project has installed, or null when it is not. The tool's folder
+ * comes first in PATH, as npm run does it, so a command names the tool and no path becomes part of a shell
+ * line. The tool is looked for like npx does, in node_modules/.bin of the folder and of the folders above
+ * it, but it is never fetched: npx would ask the registry that the project names and run what that sends.
  */
-export function installedTool(root: string, name: string): string | null {
-  const from = path.resolve(root);
-  for (let folder = from; ; folder = path.dirname(folder)) {
-    const file = path.join(folder, "node_modules", ".bin", WINDOWS ? `${name}.cmd` : name);
-    if (existsSync(file)) return path.relative(from, file);
+export function installedToolEnv(root: string, name: string): NodeJS.ProcessEnv | null {
+  for (let folder = path.resolve(root); ; folder = path.dirname(folder)) {
+    const bin = path.join(folder, "node_modules", ".bin");
+    // A folder with the separator in its name cannot stand in PATH; another tool would be found instead.
+    if (isProgram(path.join(bin, WINDOWS ? `${name}.cmd` : name)) && !bin.includes(path.delimiter)) {
+      const env = envWithoutSecret();
+      const key = Object.keys(env).find((variable) => variable.toUpperCase() === "PATH") ?? "PATH";
+      return { ...env, [key]: [bin, env[key]].filter(Boolean).join(path.delimiter) };
+    }
     if (path.dirname(folder) === folder) return null;
   }
 }
