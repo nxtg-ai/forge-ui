@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import matter from 'gray-matter';
 import { getLogger } from '../utils/logger';
+import { MAX_LISTED_FILE_BYTES, readCapped } from '../services/contained-fs';
 
 const logger = getLogger('agent-marketplace');
 
@@ -90,7 +91,7 @@ export class AgentMarketplace {
    */
   private async parseAgentFile(filename: string): Promise<MarketplaceAgent> {
     const filePath = path.join(this.agentsDir, filename);
-    const content = await fs.readFile(filePath, 'utf-8');
+    const content = await readCapped(filePath, { maxBytes: MAX_LISTED_FILE_BYTES });
 
     // Parse YAML frontmatter
     const { data } = matter(content);

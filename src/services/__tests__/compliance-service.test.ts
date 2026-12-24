@@ -13,9 +13,18 @@ import { execSync } from "child_process";
 // Mock child_process for npm commands
 vi.mock("child_process", async () => {
   const actual = await vi.importActual<typeof import("child_process")>("child_process");
+  const execSync = vi.fn();
   const mocked = {
     ...actual,
-    execSync: vi.fn(),
+    execSync,
+    // npm ls runs beside the server; the tests answer it through the same fake as execSync.
+    execFile: (file: string, args: string[], options: object, done: (error: unknown, stdout: string) => void) => {
+      try {
+        done(null, execSync([file, ...args].join(" "), options));
+      } catch (error) {
+        done(error, (error as { stdout?: string }).stdout ?? "");
+      }
+    },
   };
   return {
     ...mocked,

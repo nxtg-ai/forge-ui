@@ -31,6 +31,10 @@ const mockContained = vi.hoisted(() => ({
   replaceInside: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
 }));
 
+// The capped reader has its own tests; here it reads through the mocked readFileSync.
+vi.mock("../read-capped-sync", () => ({
+  readCappedSync: (file: string) => mockFs.readFileSync(file, "utf-8"),
+}));
 vi.mock("../../services/contained-fs", () => ({
   readInside: mockContained.readInside,
   replaceInside: mockContained.replaceInside,
@@ -870,7 +874,7 @@ describe("AlertingSystem", () => {
         mockProjectPath,
         ".claude/monitoring/alerts.json",
         expect.any(String),
-        { maxBytes: 16 * 1024 * 1024 },
+        { maxBytes: 16 * 1024 * 1024, keepOld: false },
       );
     });
 

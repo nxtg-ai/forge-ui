@@ -180,7 +180,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
         projectMemoryPath;
 
       try {
-        memoryContent = await fs.readFile(targetPath, "utf-8");
+        memoryContent = await readCapped(targetPath);
       } catch {
         // No memory file found
       }

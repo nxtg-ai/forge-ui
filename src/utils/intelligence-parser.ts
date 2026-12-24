@@ -161,7 +161,7 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
   const cards: IntelligenceCard[] = [];
 
   try {
-    const content = await fs.readFile(memoryPath, "utf-8");
+    const content = await readCapped(memoryPath);
     const stats = await fs.stat(memoryPath);
     const lastUpdated = stats.mtime.toISOString();
 

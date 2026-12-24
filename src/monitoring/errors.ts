@@ -8,6 +8,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "../utils/logger";
 import { replaceInside } from "../services/contained-fs";
+import { readCappedSync } from "./read-capped-sync";
 
 const logger = new Logger("ErrorTracker");
 
@@ -163,6 +164,8 @@ export class ErrorTracker extends EventEmitter {
   private startTime: number;
   private maxHistorySize = 1000;
   private persistPath: string;
+  /** The file on disk was not loaded, so the first write keeps it under another name. */
+  private keepUnloaded = false;
   private projectRoot: string;
   /** Writes run one at a time, in order (see flush()). */
   private writeQueue: Promise<void> = Promise.resolve();
@@ -567,7 +570,7 @@ export class ErrorTracker extends EventEmitter {
   private loadPersistedErrors(): void {
     try {
       if (fs.existsSync(this.persistPath)) {
-        const data = fs.readFileSync(this.persistPath, "utf-8");
+        const data = readCappedSync(this.persistPath, { maxBytes: MAX_JSON_BYTES });
         const persisted = JSON.parse(data);
 
         for (const error of persisted.errors) {
@@ -580,6 +583,7 @@ export class ErrorTracker extends EventEmitter {
         logger.info("Loaded persisted errors", { count: this.errors.size });
       }
     } catch (error) {
+      this.keepUnloaded = true;
       logger.error("Failed to load persisted errors", error);
     }
   }
@@ -610,7 +614,14 @@ export class ErrorTracker extends EventEmitter {
     }
 
     this.writeQueue = this.writeQueue
-      .then(async () => void (await replaceInside(this.projectRoot, ERRORS_FILE, json, { maxBytes: MAX_JSON_BYTES })))
+      .then(async () => {
+        const keptAs = await replaceInside(this.projectRoot, ERRORS_FILE, json, {
+          maxBytes: MAX_JSON_BYTES,
+          keepOld: this.keepUnloaded,
+        });
+        this.keepUnloaded = false;
+        if (keptAs) logger.warn(`${ERRORS_FILE} could not be loaded. It is kept as ${keptAs}, and a new one is written.`);
+      })
       .catch((error) => {
         logger.error("Failed to persist errors", error);
       });

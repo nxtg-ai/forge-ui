@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.17] - 2026-12-24
+
+forge-ui is a **Public preview**. This release extends the size limits of v3.5.15 to the other parts of forge-ui that read a project's files. Tools that forge-ui starts for you, such as `tsc` or `eslint`, still read the project in their own way. **Upgrade from v3.5.16.**
+
+**Who should upgrade first:** anyone who opens repositories written by someone else. We found this ourselves and know of no use of it.
+
+### Security
+
+- The compliance report, the vision service, the setup, the health check, the pattern scanner, the diagnostics, the error and alert stores, the agent marketplace, the parts that read `MEMORY.md`, and the API document read only ordinary files and stop at a size limit. Before, a very large file, or a link to a device or a pipe, could fill the server's memory or hang it.
+- The compliance report runs `npm ls` beside the server and stops it after 60 seconds. Before, the whole server waited for it.
+
+### Fixed
+
+- A `VISION.md` that could not be loaded is no longer replaced by the default one, and a partial update is refused until it loads again.
+- An error or alert file in `.claude/monitoring/` that could not be loaded is kept beside the new one, as `errors.json.unreadable-<time>-<random>` or `alerts.json.unreadable-<time>-<random>`, and the server log says where.
+
+### Changed
+
+- The limits are 64 MiB for a single file, 16 MiB for the error and alert files and the API document, and 1 MiB for each file of a folder that is read as a whole (agents, vision captures, task history, a dependency's `package.json`).
+
+### Known issues
+
+- When the hook has recorded progress and a pull changes the workstreams before forge-ui saves again, forge-ui keeps its own copy. A workstream that came with the pull then disappears from your working copy of `governance.json`; git still has it.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.16] - 2026-12-24
 
 forge-ui is a **Public preview**. This release fixes a loss of data: the first start in a fresh clone could replace a project's own governance file with the default one. **Upgrade from v3.5.15.**
