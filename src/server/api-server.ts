@@ -21,7 +21,7 @@ import { CoordinationService } from "../core/coordination";
 import { BootstrapService } from "../core/bootstrap";
 import { MCPSuggestionEngine } from "../orchestration/mcp-suggestion-engine";
 import { RunspaceManager } from "../core/runspace-manager";
-import { GovernanceStateManager } from "../services/governance-state-manager";
+import { GovernanceStateManager, isRefusedState } from "../services/governance-state-manager";
 import type { GovernanceState } from "../types/governance.types";
 import { AgentWorkerPool } from "./workers";
 import { DEFAULT_POOL_CONFIG } from "./workers/types";
@@ -549,14 +549,18 @@ server.listen(PORT, HOST, async () => {
   // versionedStateChanged guard means an already-migrated file is left
   // byte-identical, so this does not dirty the tree on a normal boot.
   let governanceState: GovernanceState;
+  let stateRefused: unknown;
   try {
     governanceState = await governanceStateManager.readState();
     logger.info("[Governance] Existing state loaded successfully");
-  } catch {
-    logger.info("[Governance] No valid state found, seeding initial state...");
+  } catch (err: unknown) {
+    if (isRefusedState(err)) stateRefused = err;
+    else logger.info("[Governance] No valid state found, seeding initial state...");
     governanceState = governanceStateManager.createInitialState();
   }
   try {
+    // A state file that was refused, not missing, stays as it is on disk.
+    if (stateRefused !== undefined) throw stateRefused;
     await governanceStateManager.writeState(governanceState);
     logger.info("[Governance] State persisted (migrated foreign fields / seeded)");
   } catch (err: unknown) {

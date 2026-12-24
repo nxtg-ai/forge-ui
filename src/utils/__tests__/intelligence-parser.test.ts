@@ -11,6 +11,10 @@ vi.mock("fs/promises", () => ({
   stat: vi.fn(),
 }));
 
+// The capped reader has its own tests; here it reads through the mocked readFile.
+vi.mock("../../services/contained-fs", () => ({
+  readCapped: async (file: string) => (await import("fs/promises")).readFile(file, "utf-8"),
+}));
 vi.mock("os", () => ({
   homedir: vi.fn(),
 }));

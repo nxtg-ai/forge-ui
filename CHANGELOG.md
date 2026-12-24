@@ -9,9 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.15] - 2026-12-24
+
+forge-ui is a **Public preview**. This release hardens how forge-ui reads and writes the files of the project it opens, and fixes vision goals that lost their priority. **Upgrade from v3.5.14.**
+
+**Who should upgrade first:** anyone who opens repositories written by someone else. We found these points ourselves while following up on v3.5.10 and know of no use of any of them.
+
+### Security
+
+- On Linux, a folder that is swapped for a symlink while forge-ui is using it no longer leads a read, a write or a removal outside the project, because forge-ui now works through the folder it checked. On macOS and Windows it has no way to do that. There it checks the opened file before it reads or writes, which makes the risk smaller but does not close it.
+- Vision files with more than one hard link are no longer read, because the other name can be a file outside the project. Writes already refused them.
+- State, configuration and status files are read with a size limit, and a link to a device or a pipe is refused. Such a file could fill the server's memory or hang it. A governance file that is refused is left as it is and never replaced with a new one.
+- The text of a goal description or the name of a success metric can no longer add or change a goal or a metric when `.claude/VISION.md` is loaded again.
+- Characters that show nothing (zero-width and tag characters) are removed from vision fields, since text can be hidden in them. Joiners and variation selectors that Persian, Indic and Mongolian text and emoji need stay.
+- One very large vision update no longer pushes the earlier entries out of `.claude/vision-events.json`. When the file is full, the largest entries lose their data first, the newest one included, and only then the oldest entries go.
+
+### Fixed
+
+- A vision goal keeps its priority. Every goal used to load as `medium`.
+
 ### Changed
 
+- `.claude/VISION.md` gets a line `escaped: true` at the top when forge-ui saves it. It says that backslashes in goal descriptions and metric names are escapes. A file without that line loads as it always did.
+- Governance state and config files over 16 MiB are refused instead of loaded. forge-ui then saves no governance state until the file is smaller.
 - Each release carries a `counts.json` with the number of tests that passed on the released code, written by a script, so no page has to type it by hand. The README no longer states the Forge plugin's numbers.
+
+### Known issues
+
+- The first start in a fresh clone can replace the project's own `.claude/governance.json` with the default one, if the file has no workstreams in it ([#153](https://github.com/nxtg-ai/forge-ui/issues/153)). A fix is planned for v3.5.16.
+  - To get the file back: stop forge-ui, run `git restore .claude/governance.json` (this works if it was committed), and start forge-ui again.
+  - To avoid it: before the first start in a fresh clone, copy `.forge/governance-runtime.json` from a working copy where forge-ui already ran.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
 
 ## [3.5.14] - 2026-12-23
 

@@ -26,7 +26,7 @@ import path from "node:path";
 // The global test setup mocks `fs`; this test touches the real filesystem
 // (temp fixture dirs the spawned server must actually read).
 vi.unmock("fs");
-const { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync, readFileSync, renameSync } =
+const { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync, readFileSync, renameSync, statSync, truncateSync } =
   await vi.importActual<typeof import("node:fs")>("node:fs");
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -321,6 +321,19 @@ describe("governance watchers — legacy single-file startup", () => {
       JSON.parse(readFileSync(runtimePath, "utf-8")).metadata.sessionId,
     ).toBe("rewrite-3");
   }, 100_000);
+
+  // NEXUS: DIRECTIVE-NXTG-20261224-01 part C.
+  it("starts, and leaves the state file as it is, when that file is over the read limit", async () => {
+    const constitutionPath = path.join(projectDir, ".claude/governance.json");
+    const size = 65 * 1024 * 1024;
+    truncateSync(constitutionPath, size); // sparse: takes no space
+
+    const { log } = await runServer(projectDir, 5194, (l) => l.includes("All services initialized successfully"), 55_000);
+
+    expect(log).toContain("All services initialized successfully");
+    expect(log).toContain("State not written");
+    expect(statSync(constitutionPath).size).toBe(size);
+  }, 60_000);
 
   it("took the legacy read path, not the seed path", async () => {
     const { log } = await runServer(

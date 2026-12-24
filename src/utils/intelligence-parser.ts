@@ -6,6 +6,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
+import { readCapped } from "../services/contained-fs";
 
 export interface IntelligenceCard {
   id: string;
@@ -204,7 +205,7 @@ export async function parseGovernanceJson(governancePath: string): Promise<Intel
   const cards: IntelligenceCard[] = [];
 
   try {
-    const content = await fs.readFile(governancePath, "utf-8");
+    const content = await readCapped(governancePath);
     const governance = JSON.parse(content);
     const lastUpdated = governance.constitution?.updatedAt || new Date().toISOString();
 

@@ -5,6 +5,7 @@
 
 import * as fs from "fs/promises";
 import * as path from "path";
+import { readCapped } from "../contained-fs";
 import { Result, IntegrationError } from "../../utils/result";
 import type { ProjectType, ProjectDetection, ExistingSetup } from "./types";
 
@@ -34,7 +35,7 @@ export async function detectProjectType(
       try {
         const packageJsonPath = path.join(projectRoot, "package.json");
         const packageJson = JSON.parse(
-          await fs.readFile(packageJsonPath, "utf-8"),
+          await readCapped(packageJsonPath),
         );
         const deps = {
           ...packageJson.dependencies,
@@ -131,7 +132,7 @@ export async function checkExistingSetup(
     }
 
     try {
-      claudeMdContent = await fs.readFile(claudeMdPath, "utf-8");
+      claudeMdContent = await readCapped(claudeMdPath);
       hasClaudeMd = true;
     } catch {
       // Doesn't exist

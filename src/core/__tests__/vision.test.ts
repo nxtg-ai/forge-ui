@@ -164,12 +164,9 @@ Test
       const vision = await manager.loadVision();
       expect(vision.strategicGoals.length).toBe(2);
       expect(vision.strategicGoals[0].title).toBe("Complete Infrastructure");
-      // Note: Priority parsing has a bug where "High" doesn't match enum keys
-      // so it defaults to MEDIUM. This tests actual behavior.
-      expect(vision.strategicGoals[0].priority).toBe(Priority.MEDIUM);
+      expect(vision.strategicGoals[0].priority).toBe(Priority.HIGH);
       expect(vision.strategicGoals[0].deadline).toBeInstanceOf(Date);
-      // Similarly, "Critical" doesn't match enum keys
-      expect(vision.strategicGoals[1].priority).toBe(Priority.MEDIUM);
+      expect(vision.strategicGoals[1].priority).toBe(Priority.CRITICAL);
     });
 
     it("should parse success metrics as strings and numbers", async () => {

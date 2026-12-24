@@ -11,6 +11,8 @@ export interface VisionFileMetadata {
   version: string;
   created: string;
   updated: string;
+  /** Goal descriptions and metric names carry backslash escapes (written since v3.5.15). */
+  escaped?: boolean;
 }
 
 // Vision file content
@@ -61,6 +63,7 @@ export function parseVisionFile(content: string): VisionFile {
       if (key.trim() === "version") metadata.version = value;
       if (key.trim() === "created") metadata.created = value;
       if (key.trim() === "updated") metadata.updated = value;
+      if (key.trim() === "escaped") metadata.escaped = value === "true";
     }
   }
 
@@ -78,6 +81,8 @@ export function extractVisionFromMarkdown(
 ): CanonicalVision {
   const content = visionFile.content;
   const sections = parseMarkdownSections(content);
+  // An older or handwritten file has no escapes, so its backslashes are text.
+  const escaped = visionFile.metadata.escaped === true;
 
   const vision: CanonicalVision = {
     version: visionFile.metadata.version,
@@ -85,9 +90,9 @@ export function extractVisionFromMarkdown(
     updated: new Date(visionFile.metadata.updated),
     mission: sections["mission"] || "",
     principles: parseList(sections["principles"] || ""),
-    strategicGoals: parseStrategicGoals(sections["strategic goals"] || ""),
+    strategicGoals: parseStrategicGoals(sections["strategic goals"] || "", escaped),
     currentFocus: sections["current focus"] || "",
-    successMetrics: parseMetrics(sections["success metrics"] || ""),
+    successMetrics: parseMetrics(sections["success metrics"] || "", escaped),
     metadata: {},
   };
 
@@ -152,7 +157,7 @@ export function parseList(content: string): string[] {
 /**
  * Parse strategic goals from markdown
  */
-export function parseStrategicGoals(content: string): StrategicGoal[] {
+export function parseStrategicGoals(content: string, escaped = false): StrategicGoal[] {
   const lines = content.split("\n");
   const goals: StrategicGoal[] = [];
   let currentGoal: Partial<StrategicGoal> | null = null;
@@ -184,21 +189,18 @@ export function parseStrategicGoals(content: string): StrategicGoal[] {
       const deadlineMatch = metadata.match(/Deadline:\s*([^,]+)/i);
 
       if (priorityMatch) {
-        const priorityStr = priorityMatch[1].toLowerCase();
-        if (priorityStr in Priority) {
-          currentGoal.priority =
-            Priority[priorityStr.toUpperCase() as keyof typeof Priority];
-        }
+        const priority = Object.values(Priority).find((p) => p === priorityMatch[1].toLowerCase());
+        if (priority) currentGoal.priority = priority;
       }
       if (deadlineMatch) {
         currentGoal.deadline = new Date(deadlineMatch[1]);
       }
     } else if (currentGoal && trimmed) {
-      // Add to description
+      // Add to description; in an escaped file, without the backslash escapeGoalDescription put there
       currentGoal.description =
         (currentGoal.description || "") +
         (currentGoal.description ? " " : "") +
-        trimmed;
+        (escaped ? trimmed.replace(/^\\(?=\\*(?:\d+\.\s+\[|---$))/, "") : trimmed);
     }
   }
 
@@ -226,15 +228,16 @@ function isCompleteGoal(goal: Partial<StrategicGoal>): goal is StrategicGoal {
 /**
  * Parse success metrics
  */
-export function parseMetrics(content: string): Record<string, string | number> {
+export function parseMetrics(content: string, escaped = false): Record<string, string | number> {
   const lines = content.split("\n");
   const metrics: Record<string, string | number> = {};
 
   for (const line of lines) {
     const trimmed = line.trim();
-    const match = trimmed.match(/^[-*]\s+([^:]+):\s*(.+)$/);
+    // In an escaped file the key may carry "\\:" and "\\\\" (escapeMetricKey in serializer.ts).
+    const match = trimmed.match(escaped ? /^[-*]\s+((?:\\.|[^:\\])+):\s*(.+)$/ : /^[-*]\s+([^:]+):\s*(.+)$/);
     if (match) {
-      const key = match[1].trim();
+      const key = (escaped ? match[1].replace(/\\([\\:])/g, "$1") : match[1]).trim();
       const value = match[2].trim();
 
       // Try to parse as number
