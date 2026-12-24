@@ -494,6 +494,66 @@ Maybe we should try this approach.
     });
   });
 
+  describe("parseMemoryContent RULE branch (via getIntelligenceContext)", () => {
+    const contextFor = async (content: string) => {
+      const { readFile, access } = await import("fs/promises");
+      vi.mocked(access).mockResolvedValue(undefined);
+      vi.mocked(readFile).mockResolvedValue(content);
+      return getIntelligenceContext({ minPriority: "low" });
+    };
+
+    it("should return a rule written as a ### block next to a decision", async () => {
+      const context = await contextFor(`## Rules
+
+### Always run the tests
+This is critical: run the tests before a commit.
+
+- Decision: we use npm
+`);
+
+      expect(context).toContain(
+        "- RULE: Always run the tests: This is critical: run the tests before a commit.",
+      );
+      expect(context).toContain("- DECISION: Decision: we use npm [high]");
+    });
+
+    it("should return two rules in a row as two cards", async () => {
+      const context = await contextFor(`## Rules
+
+### First rule
+You must do this.
+
+### Second rule
+You should do that.
+`);
+
+      expect(context.split("\n")).toEqual([
+        "[INTELLIGENCE]",
+        "- RULE: First rule: You must do this. [critical]",
+        "- RULE: Second rule: You should do that. [high]",
+        "[/INTELLIGENCE]",
+      ]);
+    });
+
+    it("should end a rule at the next ## section", async () => {
+      const context = await contextFor(`## Rules
+
+### Only rule
+You must do this.
+
+## Notes
+
+This line belongs to the next section.
+`);
+
+      expect(context.split("\n")).toEqual([
+        "[INTELLIGENCE]",
+        "- RULE: Only rule: You must do this. [critical]",
+        "[/INTELLIGENCE]",
+      ]);
+    });
+  });
+
   describe("getMemoryPath outer catch branch (via getIntelligenceContext)", () => {
     it("should return empty context when an Error is thrown while resolving the memory path", async () => {
       vi.mocked(os.homedir).mockImplementationOnce(() => {
