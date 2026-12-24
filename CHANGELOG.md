@@ -24,6 +24,7 @@ forge-ui is a **Public preview**. This release keeps the workstreams of both sid
 ### Known issues
 
 - When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When the list here was emptied and the pull changed its own, the pulled list counts as a whole.
 - When both sides had already changed before this version saves for the first time, it cannot tell what was removed, so removed workstreams can come back once. Nothing is lost.
 - forge-ui looks for `MEMORY.md` only in a few folders, not in that of the open project, so in most projects an agent's prompt gets no notes yet.
 - An edit inside a git submodule that is not committed there is not shown. A new commit in it is.

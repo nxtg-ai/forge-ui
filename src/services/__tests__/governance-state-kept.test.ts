@@ -346,6 +346,44 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
       expect(await settled()).toEqual([...BOTH, { name: "no id, theirs" }, "text", { name: "no id, mine" }, { id: "twice", n: 1 }, { id: "twice", n: 2 }]);
     });
 
+    it("does not mix up entries that share an id, or a number with a text", async () => {
+      const [first, second] = [{ id: "same", name: "First", progress: 0 }, { id: "same", name: "Second", progress: 0 }];
+      put(STATE, file([first, second]));
+      setRuntime([first, second]);
+      await next();
+      setRuntime([{ ...first, progress: 70 }, second, { id: 7, by: "here" }]);
+      put(STATE, file([second, { id: "7", by: "pull" }]));
+      expect(await settled()).toEqual([second, { id: "7", by: "pull" }, { ...first, progress: 70 }, { id: 7, by: "here" }]);
+    });
+
+    it("tells an empty value from none", async () => {
+      setRuntime([{ ...BOTH[0], owner: null }, BOTH[1]]);
+      put(STATE, file([{ ...BOTH[0], owner: "them" }, BOTH[1]]));
+      expect(await settled()).toEqual([{ ...BOTH[0], owner: null }, BOTH[1]]);
+    });
+
+    it.each([
+      ["readState", async () => manager.readState()],
+      ["the server's start", async () => (await manager.loadOrCreateState()).state],
+    ])("a state that %s read before both changed does not undo them, but its own change counts", async (_name, readIt) => {
+      const early = await readIt();
+      setRuntime(progressed);
+      put(STATE, file([...BOTH, { id: "w3" }]));
+      await manager.writeState(early);
+      expect(await settled()).toEqual([...progressed, { id: "w3" }]);
+
+      const mine = await readIt();
+      put(STATE, file([...progressed, { id: "w3" }, { id: "w4" }]));
+      mine.workstreams = [...mine.workstreams.slice(1), { id: "mine" } as unknown as (typeof mine.workstreams)[0]];
+      await manager.writeState(mine);
+      expect(await settled()).toEqual([BOTH[1], { id: "w3" }, { id: "w4" }, { id: "mine" }]);
+
+      const edited = await readIt();
+      edited.workstreams[0].progress = 5;
+      await manager.writeState(edited);
+      expect(await settled()).toEqual([{ ...BOTH[1], progress: 5 }, { id: "w3" }, { id: "w4" }, { id: "mine" }]);
+    });
+
     it("loses nothing with the runtime file of v3.5.18, which has no shared copy, or one that does not fit", async () => {
       for (const shared of [undefined, [{ id: "w3" }], "?"]) {
         put(STATE, file(BOTH));
@@ -362,6 +400,13 @@ describe("workstreams: a list forge-ui made up never replaces the project's own"
       await next();
       put(STATE, file([...BOTH, { id: "w3" }]));
       expect(await settled()).toEqual([...progressed, { id: "w3" }]);
+    });
+
+    it("keeps the order of the fields in a file of another product", async () => {
+      put(STATE, JSON.stringify({ project: { name: "p" }, workstreams: BOTH, version: "3.0.0" }));
+      setRuntime(progressed);
+      await next();
+      expect(Object.keys(JSON.parse(read(STATE)) as object).filter((key) => key !== "constitution")).toEqual(["project", "workstreams", "version"]);
     });
 
     it("never writes the shared copy to governance.json", async () => {

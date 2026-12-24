@@ -21,17 +21,28 @@ export function canonicalStringify(value: unknown): string {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const same = (a: unknown, b: unknown) => canonicalStringify(a) === canonicalStringify(b);
+/** A value that is not there is not the same as null. */
+const same = (a: unknown, b: unknown) => (a === undefined || b === undefined ? a === b : canonicalStringify(a) === canonicalStringify(b));
 
-/** Each entry under its id, or under its content when it has none; a number tells equal ones apart. */
-function byId(list: readonly unknown[]): Map<string, unknown> {
+/** The text of an entry's id, with its type: 7 is not "7". */
+const idOf = (entry: unknown) => (isObject(entry) && (typeof entry.id === "string" || typeof entry.id === "number") ? JSON.stringify(entry.id) : null);
+
+/** The ids that a list uses more than once. They do not say which entry is meant. */
+function doubled(list: readonly unknown[]): (string | null)[] {
+  const seen = new Set<string | null>();
+  return list.map(idOf).filter((id) => seen.has(id) || !seen.add(id));
+}
+
+/** Each entry under its id, or under its content where that does not tell; a number tells equal ones apart. */
+function byId(list: readonly unknown[], unclear: ReadonlySet<string | null>): Map<string, unknown> {
   const seen = new Map<string, number>();
   return new Map(
     list.map((entry) => {
-      const id = isObject(entry) && (typeof entry.id === "string" || typeof entry.id === "number") ? `id ${entry.id}` : canonicalStringify(entry);
-      const count = (seen.get(id) ?? 0) + 1;
-      seen.set(id, count);
-      return [`${count} ${id}`, entry];
+      const id = idOf(entry);
+      const name = id === null || unclear.has(id) ? canonicalStringify(entry) : `id ${id}`;
+      const count = (seen.get(name) ?? 0) + 1;
+      seen.set(name, count);
+      return [`${count} ${name}`, entry];
     }),
   );
 }
@@ -63,5 +74,6 @@ function mergeValue(base: unknown, other: unknown, own: unknown, depth: number):
 
 /** In the order of `other`, then what only `own` has. An empty `base` means that nothing counts as removed. */
 export function mergeLists(base: readonly unknown[], other: readonly unknown[], own: readonly unknown[], depth = 0): unknown[] {
-  return [...mergeEntries(byId(base), byId(other), byId(own), depth).values()];
+  const unclear = new Set([base, other, own].flatMap(doubled));
+  return [...mergeEntries(byId(base, unclear), byId(other, unclear), byId(own, unclear), depth).values()];
 }

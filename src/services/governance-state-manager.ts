@@ -135,8 +135,7 @@ export class GovernanceStateManager {
    */
   private mergeHalves(versioned: Record<string, unknown>, runtime: Record<string, unknown>): Record<string, unknown> {
     const own = new Set<string>(GovernanceStateManager.RUNTIME_ONLY_FIELDS);
-    // The tracked file's fields first, so that writing it back keeps their order.
-    const merged: Record<string, unknown> = { ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key) || !Object.hasOwn(versioned, key))) };
+    const merged = { ...runtime, ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key))) };
     if (Array.isArray(versioned.workstreams) && Array.isArray(runtime.workstreams)) {
       merged.workstreams = this.currentWorkstreams(versioned.workstreams, runtime.workstreams, this.sharedWorkstreams(runtime));
     }
@@ -216,6 +215,25 @@ export class GovernanceStateManager {
     this.backupDir = path.join(newRoot, ".claude/governance/backups");
   }
 
+  /** The workstreams of each state that was read from the files, as they were then. */
+  private readonly readLists = new WeakMap<GovernanceState, unknown[]>();
+
+  private asRead(state: GovernanceState): GovernanceState {
+    this.readLists.set(state, structuredClone(state.workstreams));
+    return state;
+  }
+
+  /**
+   * The workstreams to save. A pull or the hook may have changed the files since `state` was read: then
+   * only what the caller changed in it is applied to what they hold now. A state that was not read from
+   * them is saved as it is.
+   */
+  private workstreamsToSave(state: GovernanceState, onDisk: Record<string, unknown>, runtimeOnDisk: Record<string, unknown>): unknown[] {
+    const before = this.readLists.get(state);
+    const now = this.mergeHalves(onDisk, runtimeOnDisk).workstreams;
+    return before && Array.isArray(now) ? mergeLists(before, now, state.workstreams) : state.workstreams;
+  }
+
   /**
    * Read governance state with validation
    */
@@ -244,7 +262,7 @@ export class GovernanceStateManager {
 
       // A file that already satisfies forge-ui's schema is returned as-is.
       if (this.isValidState(state)) {
-        return state;
+        return this.asRead(state);
       }
 
       // Otherwise it may be ANOTHER product's governance.json — governance-mcp
@@ -260,7 +278,7 @@ export class GovernanceStateManager {
       if (this.looksLikeGovernance(parsed)) {
         state = this.normalizeForeignState(this.mergeHalves(parsed, runtime));
         if (this.isValidState(state)) {
-          return state;
+          return this.asRead(state);
         }
       }
 
@@ -290,10 +308,10 @@ export class GovernanceStateManager {
     const runtime = await this.readHalf(this.runtimePath);
     const kept: unknown = this.mergeHalves(versioned.data, runtime.data);
     if (versioned.status === "ok" && runtime.status !== "broken" && this.isValidState(kept)) {
-      return { state: kept, found: "whole" };
+      return { state: this.asRead(kept), found: "whole" };
     }
     return {
-      state: this.normalizeForeignState(kept as Record<string, unknown>),
+      state: this.asRead(this.normalizeForeignState(kept as Record<string, unknown>)),
       found: versioned.status === "missing" && runtime.status === "missing" ? "none" : "part",
     };
   }
@@ -414,6 +432,8 @@ export class GovernanceStateManager {
     const onDisk = await this.readHalf(this.statePath);
     const runtimeOnDisk = await this.readHalf(this.runtimePath);
 
+    rotatedState.workstreams = this.workstreamsToSave(state, onDisk.data, runtimeOnDisk.data) as GovernanceState["workstreams"];
+
     // The tracked half goes first: the runtime half records what the tracked file then holds. When
     // the tracked one cannot be written, the log is still saved, and the error is passed on after.
     let trackedError: unknown;
@@ -481,9 +501,12 @@ export class GovernanceStateManager {
       if (!Object.hasOwn(onDisk.data, "version") && state.version === 1) delete versioned.version;
       if (canonicalStringify(onDisk.data) === canonicalStringify(versioned)) return;
     }
+    // In the order the file has, so that git shows only what changed.
+    const has = Object.keys(onDisk.data).filter((key) => Object.hasOwn(versioned, key));
+    const ordered = Object.fromEntries([...new Set([...has, ...Object.keys(versioned)])].map((key) => [key, versioned[key]]));
     // Trailing newline keeps the file POSIX-clean and stable against tools
     // (jq, editors) that add one.
-    await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(versioned, null, 2) + "\n", {
+    await replaceInside(this.projectRoot, STATE_FILE, JSON.stringify(ordered, null, 2) + "\n", {
       maxBytes: MAX_STATE_BYTES,
     });
   }
