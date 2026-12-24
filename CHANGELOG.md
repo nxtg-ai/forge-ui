@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.16] - 2026-12-24
+
+forge-ui is a **Public preview**. This release fixes a loss of data: the first start in a fresh clone could replace a project's own governance file with the default one. **Upgrade from v3.5.15.**
+
+**Who should upgrade first:** teams that commit `.claude/governance.json`. Every new clone could lose the project's directive and vision on its first start, if the file had no workstreams in it.
+
+**If it happened to you:** stop forge-ui, run `git restore .claude/governance.json` (this works if the file was committed), upgrade, and start forge-ui again.
+
+### Fixed
+
+- The first start in a fresh clone keeps the project's `.claude/governance.json` exactly as it is and creates only the local file that is missing, `.forge/governance-runtime.json` (#153, #155).
+- A `governance.json` that cannot be read whole is never written over, for example one with a merge conflict or one that was cut off. forge-ui runs with what it can read, says so in the server log, and saves to the file again once it is repaired. Log entries are still saved meanwhile.
+- A `.forge/governance-runtime.json` that cannot be read whole is kept beside the new one, as `governance-runtime.json.unreadable-<time>-<random>`, and the server log says where. The log entries that can be read are carried over.
+- When `governance.json` is missing, the log and the workstreams in the local file are kept.
+- Workstreams that arrive in `governance.json` with a pull, a repair or a restore are no longer replaced by an older or empty list from the local file. One case is left, see Known issues.
+
+### Changed
+
+- When both files hold the same field, `governance.json` decides. The local file decides only the log and the session fields. Workstreams are in both files: the copy that changed since the two were last in step counts, and if both changed, the local one does, because it has the progress.
+- A field that `governance.json` does not have, such as `workstreams`, is no longer added to it empty.
+
+### Known issues
+
+- When the hook has recorded progress and a pull changes the workstreams before forge-ui saves again, forge-ui keeps its own copy. A workstream that came with the pull then disappears from your working copy of `governance.json`; git still has it. v3.5.15 does the same.
+- If the local file is from before v3.5.16 and has an empty list of workstreams, and `governance.json` has some, the list in `governance.json` is used the first time. forge-ui cannot tell whether that old list was emptied on purpose.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.15] - 2026-12-24
 
 forge-ui is a **Public preview**. This release hardens how forge-ui reads and writes the files of the project it opens, and fixes vision goals that lost their priority. **Upgrade from v3.5.14.**
