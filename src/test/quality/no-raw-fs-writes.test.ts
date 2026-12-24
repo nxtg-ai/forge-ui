@@ -505,6 +505,10 @@ const ALLOWLIST: Record<string, { members: Record<string, number>; reason: strin
     members: { "transports.File": 2 },
     reason: "production log files in FORGE_LOG_DIR or ~/.forge/logs, never the working folder (logDirectory())",
   },
+  "src/services/npm-outdated.ts": {
+    members: { mkdtemp: 1, writeFile: 1, rm: 1 },
+    reason: "a fresh private folder from mkdtemp under os.tmpdir() for npm outdated, removed after it",
+  },
   "src/orchestration/mcp-suggestion-engine.ts": {
     members: { mkdtemp: 1, rm: 1 },
     reason: "a fresh private folder from mkdtemp under os.tmpdir(), removed after the suggestion run",

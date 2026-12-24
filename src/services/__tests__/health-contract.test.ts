@@ -23,6 +23,18 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// git is asked about the project before a helper starts there, which needs the real files.
+vi.unmock("fs");
+
+// The server gets a small environment. The stub's two settings are let through on top of it.
+vi.mock("../tool-env", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../tool-env")>();
+  return {
+    ...actual,
+    toolEnv: (root: string, extra: string[] = [], set = {}) => actual.toolEnv(root, [...extra, "FORGE_GOV_STUB_MODE", "FORGE_GOV_STUB_SCORE"], set),
+  };
+});
+
 const ORCH_STUB = fileURLToPath(
   new URL("../../test/fixtures/forge-mcp-stub.mjs", import.meta.url),
 );

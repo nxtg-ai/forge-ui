@@ -9,6 +9,7 @@ import * as path from "path";
 import * as crypto from "crypto";
 import { Result } from "../utils/result.js";
 import { MAX_LISTED_FILE_BYTES, readCapped, writeInside } from "./contained-fs";
+import { findProgram, toolEnv } from "./tool-env";
 import type {
   LicenseRisk,
   DependencyInfo,
@@ -211,7 +212,7 @@ export class ComplianceService {
     // Detect node version
     let nodeVersion = "unknown";
     try {
-      nodeVersion = execSync("node --version", { encoding: "utf-8", cwd: this.projectRoot }).trim();
+      nodeVersion = execSync("node --version", { encoding: "utf-8", env: toolEnv(this.projectRoot) }).trim();
     } catch {
       // node not available
     }
@@ -251,17 +252,21 @@ export class ComplianceService {
    * beside the server and not for longer than npmTimeoutMs.
    */
   private npmLs(): Promise<string> {
+    const windows = process.platform === "win32"; // npm is npm.cmd there, which needs a shell
+    const npm = findProgram(this.projectRoot, "npm");
+    if (!npm) return Promise.resolve("");
     return new Promise((resolve) => {
       execFile(
-        "npm",
-        ["ls", "--json", "--all"],
+        windows ? `"${npm}"` : npm,
+        ["ls", "--json", "--all", "--no-update-notifier"],
         {
           encoding: "utf-8",
           cwd: this.projectRoot,
+          env: toolEnv(this.projectRoot),
           maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large trees
           timeout: this.npmTimeoutMs,
           killSignal: "SIGKILL",
-          shell: process.platform === "win32", // npm is npm.cmd there
+          shell: windows,
         },
         (_error, stdout) => resolve(stdout ?? ""),
       );

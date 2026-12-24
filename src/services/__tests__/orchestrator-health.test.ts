@@ -14,8 +14,12 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// git is asked about the project before a helper starts there, which needs the real files.
+vi.unmock("fs");
 
 const STUB = fileURLToPath(
   new URL("../../test/fixtures/forge-mcp-stub.mjs", import.meta.url),
@@ -23,16 +27,19 @@ const STUB = fileURLToPath(
 
 // Unique per run so the spawn counter never carries across runs.
 //
-// randomUUID rather than mkdtempSync, for two reasons: this is a file-path
-// PREFIX (tests derive siblings like `${COUNTER}-concurrent`), not a directory;
-// and the global setup mocks `fs`, so calling mkdtempSync at module scope would
-// reach the mock. randomUUID is collision-safe without touching the filesystem.
+// randomUUID rather than mkdtempSync: this is a file-path PREFIX (tests derive
+// siblings like `${COUNTER}-concurrent`), not a directory.
 const COUNTER = join(tmpdir(), `forge-stub-count-${process.pid}-${randomUUID()}`);
 
-// Cache keys, not directories on disk — the bridge memoizes per project root and
-// never stats these. Unique per process so no fixed temp path remains, but
-// STABLE within a test: the cache tests deliberately reuse one key to prove a hit.
-const probe = (name: string) => join(tmpdir(), `forge-probe-${process.pid}-${name}`);
+// Project folders. They exist, since git is asked about a project before the bridge
+// starts anything there. Unique per process, but STABLE within a test: the cache
+// tests deliberately reuse one to prove a hit.
+const PROBES = join(tmpdir(), `forge-probe-${process.pid}-${randomUUID()}`);
+const probe = (name: string) => {
+  const folder = join(PROBES, name);
+  mkdirSync(folder, { recursive: true });
+  return folder;
+};
 
 const originalBin = process.env.FORGE_BIN;
 const originalMode = process.env.FORGE_STUB_MODE;
@@ -41,12 +48,7 @@ let getOrchestratorHealth: typeof import("../orchestrator-health").getOrchestrat
 let clearOrchestratorHealthCache: typeof import("../orchestrator-health").clearOrchestratorHealthCache;
 let awaitPendingReaps: typeof import("../orchestrator-health").awaitPendingReaps;
 
-// The global test setup mocks `fs`; these assertions read files the stub really
-// wrote, so they need the unmocked module.
-let readFileSync: typeof import("node:fs").readFileSync;
-
 beforeEach(async () => {
-  ({ readFileSync } = await vi.importActual<typeof import("node:fs")>("node:fs"));
   ({ getOrchestratorHealth, clearOrchestratorHealthCache, awaitPendingReaps } =
     await import("../orchestrator-health"));
   clearOrchestratorHealthCache();
@@ -54,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterAll(() => {
+  rmSync(PROBES, { recursive: true, force: true });
   if (originalBin === undefined) delete process.env.FORGE_BIN;
   else process.env.FORGE_BIN = originalBin;
   if (originalMode === undefined) delete process.env.FORGE_STUB_MODE;

@@ -57,7 +57,7 @@ export const FORGE_COMMANDS: ForgeCommand[] = [
   {
     id: "frg-gap-analysis",
     name: "Gap Analysis",
-    description: "Test run summary, plus source and doc file counts",
+    description: "Runs the project's tests, then counts source and doc files",
     category: "analyze",
     iconName: "Search",
     hotkey: "g",
