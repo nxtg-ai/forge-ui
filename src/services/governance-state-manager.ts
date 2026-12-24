@@ -7,7 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { getLogger } from "../utils/logger";
-import { ContainedPathError, ensureDirInside, readCapped, readCappedBytes, removeInside, replaceInside, setAsideInside, writeInside } from "./contained-fs";
+import { ContainedPathError, ensureDirInside, readCapped, readCappedBytes, removeInside, replaceInside, writeInside } from "./contained-fs";
 
 const logger = getLogger("governance-state-manager");
 import type {
@@ -107,19 +107,29 @@ export class GovernanceStateManager {
       GovernanceStateManager.RUNTIME_MIRRORED_FIELDS,
     );
 
-    const versioned: Record<string, unknown> = {};
-    const runtime: Record<string, unknown> = {};
+    // Volatile → runtime file only. Everything else (constitution, version,
+    // and any foreign field another product owns) → tracked file.
+    // Shared working-copy fields additionally live in the runtime file.
+    // fromEntries, so that no key ("__proto__") sets an object's prototype instead.
+    const entries = Object.entries(state);
+    return {
+      versioned: Object.fromEntries(entries.filter(([key]) => !runtimeOnly.has(key))),
+      runtime: Object.fromEntries(entries.filter(([key]) => runtimeOnly.has(key) || runtimeMirrored.has(key))),
+    };
+  }
 
-    for (const [key, value] of Object.entries(state)) {
-      // Volatile → runtime file only. Everything else (constitution, version,
-      // and any foreign field another product owns) → tracked file.
-      if (runtimeOnly.has(key)) runtime[key] = value;
-      else versioned[key] = value;
-      // Shared working-copy fields additionally live in the runtime file.
-      if (runtimeMirrored.has(key)) runtime[key] = value;
-    }
+  /**
+   * Both halves as one state. The runtime file decides its own fields; for any other field it only
+   * fills in what the tracked file does not have, so it never undoes a change to that file.
+   */
+  private mergeHalves(versioned: Record<string, unknown>, runtime: Record<string, unknown>): Record<string, unknown> {
+    const own = new Set<string>([...GovernanceStateManager.RUNTIME_ONLY_FIELDS, ...GovernanceStateManager.RUNTIME_MIRRORED_FIELDS]);
+    return { ...runtime, ...versioned, ...Object.fromEntries(Object.entries(runtime).filter(([key]) => own.has(key))) };
+  }
 
-    return { versioned, runtime };
+  /** Strict: a lenient read would put U+FFFD in place of other bytes, and the next write save that. */
+  private decode(bytes: Buffer): string {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   }
 
   /**
@@ -167,16 +177,16 @@ export class GovernanceStateManager {
    */
   async readState(): Promise<GovernanceState> {
     try {
-      const data = await readCapped(this.statePath, { maxBytes: MAX_STATE_BYTES });
+      const bytes = await readCappedBytes(this.statePath, { maxBytes: MAX_STATE_BYTES });
 
       // Treat empty file same as missing
-      if (!data.trim()) {
+      if (!bytes.toString("utf-8").trim()) {
         throw new Error("Governance state not found");
       }
 
       let parsed: Record<string, unknown>;
       try {
-        parsed = JSON.parse(data) as Record<string, unknown>;
+        parsed = JSON.parse(this.decode(bytes)) as Record<string, unknown>;
       } catch (error) {
         throw new Error(`${STATE_FILE} is not valid JSON, so it is left as it is until it is repaired: ${error instanceof Error ? error.message : error}`);
       }
@@ -186,7 +196,7 @@ export class GovernanceStateManager {
       // transparently migrates projects written under the old single-file
       // layout — their first write moves those fields across.
       const runtime = await this.readRuntimeState();
-      let state = { ...parsed, ...runtime } as GovernanceState;
+      let state = this.mergeHalves(parsed, runtime) as unknown as GovernanceState;
 
       // A file that already satisfies forge-ui's schema is returned as-is.
       if (this.isValidState(state)) {
@@ -204,7 +214,7 @@ export class GovernanceStateManager {
       // from defaults and PRESERVE every field already present — the foreign
       // product's data wins on every key it set.
       if (this.looksLikeGovernance(parsed)) {
-        state = { ...this.normalizeForeignState(parsed), ...runtime };
+        state = this.normalizeForeignState(this.mergeHalves(parsed, runtime));
         if (this.isValidState(state)) {
           return state;
         }
@@ -234,12 +244,12 @@ export class GovernanceStateManager {
   async loadOrCreateState(): Promise<{ state: GovernanceState; found: "whole" | "part" | "none" }> {
     const versioned = await this.readHalf(this.statePath);
     const runtime = await this.readHalf(this.runtimePath);
-    const kept = { ...versioned.data, ...runtime.data };
+    const kept: unknown = this.mergeHalves(versioned.data, runtime.data);
     if (versioned.status === "ok" && runtime.status !== "broken" && this.isValidState(kept)) {
       return { state: kept, found: "whole" };
     }
     return {
-      state: { ...this.createInitialState(), ...kept } as GovernanceState,
+      state: this.normalizeForeignState(kept as Record<string, unknown>),
       found: versioned.status === "missing" && runtime.status === "missing" ? "none" : "part",
     };
   }
@@ -266,8 +276,7 @@ export class GovernanceStateManager {
     }
     let parsed: unknown;
     try {
-      // Strict: a lenient read would put U+FFFD in place of other bytes, and the next write save that.
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      const text = this.decode(bytes);
       if (!text.trim()) return { status: "missing", data: {} };
       parsed = JSON.parse(text);
     } catch {
@@ -308,13 +317,9 @@ export class GovernanceStateManager {
    * exist yet (fresh project, or one still on the legacy single-file layout)
    * so the caller can fall back to the versioned file's fields.
    */
-  private async readRuntimeState(): Promise<
-    Partial<Omit<GovernanceState, "version" | "constitution">>
-  > {
+  private async readRuntimeState(): Promise<Record<string, unknown>> {
     try {
-      const data = await readCapped(this.runtimePath, { maxBytes: MAX_STATE_BYTES });
-      if (!data.trim()) return {};
-      return JSON.parse(data);
+      return (await this.readHalf(this.runtimePath)).data;
     } catch (error) {
       // Over the limit is not the same as missing: the next write would replace the log it holds.
       if (error instanceof ContainedPathError && error.reason === "too-large") throw error;
@@ -370,20 +375,17 @@ export class GovernanceStateManager {
     const onDisk = await this.readHalf(this.statePath);
     const runtimeOnDisk = await this.readHalf(this.runtimePath);
 
-    // A runtime file that cannot be read whole is kept under another name, as it is.
-    if (runtimeOnDisk.status === "broken") {
-      const keptAs = await setAsideInside(this.projectRoot, RUNTIME_FILE);
-      logger.warn(`${RUNTIME_FILE} could not be read whole. It is kept as ${keptAs}, and a new one is written.`);
-    }
-
     // Fields that go to governance.json have nowhere to go while it is left alone: those that came
     // from the runtime file stay there.
     const kept = onDisk.status === "broken" ? runtimeOnDisk.data : {};
 
-    // Runtime half → untracked path. Atomic write via temp file.
-    await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...runtime }, null, 2), {
+    // Runtime half → untracked path. Atomic write via temp file. One that cannot be read whole is
+    // kept under another name, as it is.
+    const keptAs = await replaceInside(this.projectRoot, RUNTIME_FILE, JSON.stringify({ ...kept, ...runtime }, null, 2), {
       maxBytes: MAX_STATE_BYTES,
+      keepOld: runtimeOnDisk.status === "broken",
     });
+    if (keptAs) logger.warn(`${RUNTIME_FILE} could not be read whole. It is kept as ${keptAs}, and a new one is written.`);
 
     // Versioned half → written ONLY when it actually changed. Runtime activity
     // must never dirty the git tree, so an unchanged constitution is left

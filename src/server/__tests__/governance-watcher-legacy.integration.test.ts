@@ -353,13 +353,14 @@ describe("governance watchers — legacy single-file startup", () => {
     const constitutionPath = path.join(projectDir, ".claude/governance.json");
     const conflict = "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> other\n";
     writeFileSync(constitutionPath, conflict);
+    const port = 5192;
     let status = 0;
 
-    const { log, logAtWrite } = await runServer(projectDir, 5192, () => false, 90_000, {
+    const { log, logAtWrite } = await runServer(projectDir, port, () => false, 90_000, {
       readyMarker: "All services initialized successfully",
       settleMs: 1_500,
       afterReady: async () => {
-        const res = await fetch("http://127.0.0.1:5192/api/governance/sentinel", {
+        const res = await fetch(`http://127.0.0.1:${port}/api/governance/sentinel`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer test-secret-0123456789abcdef0123456789abcdef" },
           body: JSON.stringify({ type: "INFO", source: "test", message: "during the conflict", severity: "low" }),

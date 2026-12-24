@@ -14,7 +14,7 @@ vi.unmock("fs");
 vi.unmock("node:fs");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
-import { setAsideInside } from "../contained-fs";
+import { replaceInside } from "../contained-fs";
 import { GovernanceStateManager } from "../governance-state-manager";
 import type { SentinelEntry } from "../../types/governance.types";
 
@@ -114,6 +114,22 @@ describe("a governance.json that cannot be read whole is never written over", ()
     expect(kept()).toEqual([]);
   });
 
+  it("keeps the repaired file's own value of a field that the runtime file held meanwhile", async () => {
+    put(STATE, "<<<<<<< HEAD");
+    put(RUNTIME, JSON.stringify({ localReview: "draft", constitution: { directive: "older" }, onlyHere: 1 }));
+    await manager.appendSentinelLog(entry);
+    put(STATE, JSON.stringify({ ...OWN, localReview: "approved" }));
+    await manager.appendSentinelLog(entry);
+    expect(JSON.parse(read(STATE))).toEqual({ ...OWN, localReview: "approved", onlyHere: 1 });
+    expect((await manager.readState()).constitution.directive).toBe("Our own directive");
+    expect(messages()).toHaveLength(2);
+  });
+
+  it("does not read bytes that are not UTF-8 as other text", async () => {
+    put(STATE, Buffer.concat([Buffer.from('{"constitution":{"directive":"'), Buffer.from([0xff]), Buffer.from('"}}')]));
+    await expect(manager.readState()).rejects.toThrow(/not valid/);
+  });
+
   it("uses the parts that can be read", async () => {
     put(STATE, JSON.stringify({ ...OWN, workstreams: "?" }));
     expect((await start()).state.constitution.directive).toBe("Our own directive");
@@ -187,9 +203,9 @@ it("files set aside at the same moment do not replace each other", async () => {
   // The clock stands still, so only the name's random part can tell them apart.
   vi.useFakeTimers({ now: new Date(), toFake: ["Date"] });
   try {
-    await setAsideInside(dir, RUNTIME);
-    put(RUNTIME, "second");
-    await setAsideInside(dir, RUNTIME);
+    const names = await Promise.all(["second", "third"].map((text) => replaceInside(dir, RUNTIME, text, { maxBytes: 100, keepOld: true })));
+    expect(names.map((name) => read(name!))).toEqual(["first", "second"]);
+    expect(read(RUNTIME)).toBe("third");
   } finally {
     vi.useRealTimers();
   }
@@ -198,12 +214,26 @@ it("files set aside at the same moment do not replace each other", async () => {
 });
 
 it("keeps a field named like something every object has", async () => {
-  const text = JSON.stringify({ ...OWN, hasOwnProperty: "ours", toString: "ours too" });
+  const text = JSON.stringify({ ...OWN, hasOwnProperty: "ours", toString: "ours too" }).replace("{", '{"__proto__":{"a":1},');
   put(STATE, text);
   const { state } = await start();
   expect(Object.entries(state)).toContainEqual(["hasOwnProperty", "ours"]);
   expect(Object.entries(state)).toContainEqual(["toString", "ours too"]);
   expect(read(STATE)).toBe(text);
+
+  state.constitution.confidence = 41;
+  await manager.writeState(state);
+  expect(read(STATE)).toMatch(/"__proto__": \{\s*"a": 1/);
+  expect(read(STATE)).toContain('"confidence": 41');
+});
+
+it("a file that is to be set aside stays in place when the new one cannot be written", async () => {
+  put(RUNTIME, "{ broken");
+  await expect(replaceInside(dir, RUNTIME, "x".repeat(200), { maxBytes: 100, keepOld: true })).rejects.toThrow(/over the/);
+  fs.mkdirSync(p(`${RUNTIME}.tmp`)); // the new file cannot be staged
+  await expect(start()).rejects.toThrow(/EISDIR/);
+  expect(read(RUNTIME)).toBe("{ broken");
+  expect(kept()).toEqual([]);
 });
 
 it("a project with neither file still gets a new state", async () => {

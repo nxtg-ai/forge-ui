@@ -349,7 +349,7 @@ async function writeIn(dir: HeldDir, name: string, relPath: string, data: string
 }
 
 /** Pending replaces per target file, so two replaces of one file never share its temp file. */
-const replaceQueues = new Map<string, Promise<void>>();
+const replaceQueues = new Map<string, Promise<unknown>>();
 
 /**
  * Replace a project file atomically: write "<name>.tmp" next to it, then rename it over the file,
@@ -358,32 +358,42 @@ const replaceQueues = new Map<string, Promise<void>>();
  *   never what it points to, and the temp file is then created with O_EXCL.
  * - The file being replaced must be a regular file with one link, or missing, like writeInside.
  * - Replaces of the same file in this process run one after another.
+ * - With keepOld, the file being replaced gets another name beside the new one,
+ *   "<name>.unreadable-<time>-<random>", once the new one is written. Returns that path, relative to
+ *   the project, or null when there was no file. The random part keeps two servers that do this at
+ *   once from taking the same name.
  */
-export async function replaceInside(root: string, relPath: string, data: string, { maxBytes }: { maxBytes: number }): Promise<void> {
+export async function replaceInside(
+  root: string,
+  relPath: string,
+  data: string,
+  { maxBytes, keepOld = false }: { maxBytes: number; keepOld?: boolean },
+): Promise<string | null> {
   const key = path.resolve(root, relPath);
   const previous = replaceQueues.get(key) ?? Promise.resolve();
   // The earlier replace reports its own failure to its own caller; this one runs either way.
-  const run = previous.catch(() => undefined).then(() => replaceInsideNow(root, relPath, data, maxBytes));
+  const run = previous.catch(() => undefined).then(() => replaceInsideNow(root, relPath, data, maxBytes, keepOld));
   replaceQueues.set(key, run);
   try {
-    await run;
+    return await run;
   } finally {
     if (replaceQueues.get(key) === run) replaceQueues.delete(key);
   }
 }
 
-async function replaceInsideNow(root: string, relPath: string, data: string, maxBytes: number): Promise<void> {
+async function replaceInsideNow(root: string, relPath: string, data: string, maxBytes: number, keepOld: boolean): Promise<string | null> {
   const bytes = Buffer.byteLength(data, "utf-8");
   if (bytes > maxBytes) {
     throw new ContainedPathError(relPath, "too-large", `${relPath} would be ${bytes} bytes, over the ${maxBytes}-byte limit.`);
   }
   const { relDir, name } = splitFile(relPath);
-  await withDirInside(root, relDir, true, async (dir) => {
+  return withDirInside(root, relDir, true, async (dir) => {
     const finalPath = `${dir.base}/${name}`;
     const tempName = `${name}.tmp`;
     const tempPath = `${dir.base}/${tempName}`;
 
-    if (await assertRegularOrMissing(finalPath, relPath)) {
+    const exists = await assertRegularOrMissing(finalPath, relPath);
+    if (exists) {
       const stat = await fs.lstat(finalPath);
       if (stat.nlink > 1) throw hardLinked(relPath);
     }
@@ -395,24 +405,14 @@ async function replaceInsideNow(root: string, relPath: string, data: string, max
       if (errnoCode(error) !== "ENOENT") throw error;
     }
     await writeIn(dir, tempName, relDir ? `${relDir}/${tempName}` : tempName, data, "create", maxBytes);
+    let oldName: string | null = null;
+    if (keepOld && exists) {
+      oldName = `${name}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(6).toString("hex")}`;
+      await fs.rename(finalPath, `${dir.base}/${oldName}`);
+    }
     await fs.rename(tempPath, finalPath);
+    return oldName && relDir ? `${relDir}/${oldName}` : oldName;
   });
-}
-
-/**
- * Give a project file another name beside it, "<name>.unreadable-<time>-<random>", so a new one can take its
- * place and nothing in it is lost. Returns the new path, relative to the project.
- */
-export async function setAsideInside(root: string, relPath: string): Promise<string> {
-  const { relDir, name } = splitFile(relPath);
-  // Random, so two servers that do this at once cannot pick the same name and lose one of the two.
-  const newName = `${name}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(6).toString("hex")}`;
-  const moved = await withDirInside(root, relDir, false, async (dir) => {
-    await fs.rename(`${dir.base}/${name}`, `${dir.base}/${newName}`);
-    return relDir ? `${relDir}/${newName}` : newName;
-  });
-  if (moved === null) throw Object.assign(new Error(`ENOENT: ${relPath} does not exist`), { code: "ENOENT" });
-  return moved;
 }
 
 /**
