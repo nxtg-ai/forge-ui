@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.5.24] - 2026-12-25
+## [3.5.25] - 2026-12-25
 
-forge-ui is a **Public preview**. **Several numbers on the screen were made up:** fixed numbers, random ones, or a full score for something that nobody had measured. Now a number is measured, or a person wrote it, or the screen says "not measured". **The health number of your project can change with this version, up or down,** although nothing in the project changed. **Upgrade from v3.5.23.**
+forge-ui is a **Public preview**. **Several numbers on the screen were made up:** fixed numbers, random ones, or a full score for something that nobody had measured. Now a number is measured, or a person wrote it, or the screen says "not measured". **The health number of your project can change with this version, up or down,** although nothing in the project changed. **Upgrade from v3.5.23.** There is no release v3.5.24: its tag exists, but the last check of the package still asked for a health number where nothing can be measured, and stopped it. That check is the only change since the tag.
 
 ### What the numbers mean now
 
