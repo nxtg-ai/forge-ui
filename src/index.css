@@ -74,6 +74,15 @@
   --spacing-120: 30rem;
   --spacing-140: 35rem;
 
+  /* Tailwind looks up max-w-md in the spacing above before its own scale, which made forms 1rem wide
+     (the sign-in form, the feedback form, the messages). These come first. */
+  --max-width-xs: 20rem;
+  --max-width-sm: 24rem;
+  --max-width-md: 28rem;
+  --max-width-lg: 32rem;
+  --max-width-xl: 36rem;
+  --max-width-2xl: 42rem;
+
   /* ============================================
    * Elevation/Shadow System
    * ============================================ */
