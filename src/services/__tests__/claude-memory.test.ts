@@ -182,6 +182,16 @@ describe("the prompt, the view and the card have the same notes", () => {
     expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("LEARNING: x");
   });
 
+  it("a hundred thousand headings do not stop the server", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "### x\n".repeat(100_000));
+    const from = performance.now();
+    expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 99_995 }] });
+    expect((await getAllIntelligenceCards(project)).cards).toHaveLength(100_000);
+    expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("RULE: x");
+    expect(performance.now() - from).toBeLessThan(5_000);
+  });
+
   it("and the card says how many it leaves out", async () => {
     keep(nameOf(project), "X");
     const list = (count: number) => Array.from({ length: count }, (_, at) => `- note ${at}\n`).join("");
