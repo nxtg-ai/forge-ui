@@ -143,7 +143,7 @@ describe("the project that is open", () => {
 
   it("saves nothing when the text was written for a project that is no longer open", async () => {
     const b = (await server.add("b", B)).data.id;
-    const a = (await server.add("a", A)).data.id;
+    await server.add("a", A);
     await server.open(b);
     const refused = await server.save({ mission: "Words for a", forFolder: A }).expect(409);
     expect(refused.body).toMatchObject({ success: false, error: "Another project is open now, so nothing was saved." });
