@@ -6,6 +6,7 @@ import React from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImpactMatrix } from "../components/governance/ImpactMatrix";
+import { GovernanceHUD } from "../components/governance/GovernanceHUD";
 import { StrategicAdvisor } from "../components/governance/StrategicAdvisor";
 import { AppShell } from "../components/layout/AppShell";
 import { IntelligenceHub } from "../components/intelligence/IntelligenceHub";
@@ -19,6 +20,7 @@ import { ProposalForm } from "../pages/architect/ProposalForm";
 import type { ArchitectDecision } from "../pages/architect/types";
 import { AlignmentPanel, VisionContent } from "../pages/vision";
 import { apiClient } from "../services/api-client";
+import { wsManager } from "../services/ws-manager";
 import type { GovernanceState } from "../types/governance.types";
 
 const nothing = () => {};
@@ -179,6 +181,53 @@ it("the Intelligence view says how many notes it leaves out, and counts none of 
   expect(await screen.findByTestId("intelligence-more-notes")).toHaveTextContent(/^1.?203 more notes are in MEMORY\.md and not counted here\.$/);
   expect(screen.getByText("All (1)")).toBeInTheDocument();
   vi.restoreAllMocks();
+});
+
+describe("whatever stands in governance.json", () => {
+  const show = () => {
+    const files: { now: object } = { now: {} };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      String(url).endsWith("/governance/state") ? new Response(JSON.stringify({ success: true, data: files.now })) : new Response("{}", { status: 404 }));
+    const handlers: [string, (data: unknown) => void][] = [];
+    vi.spyOn(wsManager, "subscribe").mockImplementation((type, handler) => {
+      const entry = [type, handler] as (typeof handlers)[number];
+      handlers.push(entry);
+      return () => void handlers.splice(handlers.indexOf(entry), 1);
+    });
+    vi.spyOn(console, "error").mockImplementation(nothing);
+    return {
+      open: (constitution: unknown) => {
+        files.now = { constitution, workstreams: [], sentinelLog: [] };
+        render(<AppShell title="Dashboard" rightPanel={<GovernanceHUD />}><p>Page</p></AppShell>);
+      },
+      // As the server does it: it has moved to the project before it tells the windows.
+      switchTo: (constitution: unknown) => {
+        files.now = { constitution, workstreams: [], sentinelLog: [] };
+        act(() => {
+          for (const [type, data] of [["governance.update", files.now], ["runspace.activated", {}]]) [...handlers].filter(([of]) => of === type).forEach(([, handler]) => handler(data));
+        });
+      },
+    };
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a vision that is one text is one line", async () => {
+    show().open({ directive: "Sell", vision: "Shoes for all" });
+    expect(await screen.findByTestId("constitution-vision-item-0")).toHaveTextContent("Shoes for all");
+  });
+
+  it("the page and the header stay, and the panel comes back with the next project by itself", async () => {
+    const project = show();
+    project.open({ directive: { not: "a text" } });
+    expect(await screen.findByText("Governance: this panel cannot be shown")).toBeInTheDocument();
+    expect(screen.getByText("Page")).toBeInTheDocument();
+    expect(screen.getByTestId("app-shell-header")).toBeInTheDocument();
+    project.switchTo({ directive: ["still"], vision: "x", status: { no: 1 } });
+    expect(await screen.findByText("Governance: this panel cannot be shown")).toBeInTheDocument();
+    project.switchTo({ directive: "Sell shoes" });
+    expect(await screen.findByText("Sell shoes")).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be shown/)).not.toBeInTheDocument();
+  });
 });
 
 describe("the panels at the sides", () => {

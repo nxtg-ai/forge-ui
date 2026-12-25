@@ -30,7 +30,8 @@ forge-ui is a **Public preview**. **Several numbers on the screen were made up:*
 ### Fixed
 
 - Vision shows the timeframe that you gave in the five steps, and the version and the date of the file. The Dashboard counts your goals and metrics; it always said 0. Vision lists the metrics too.
-- One broken entry in the lists of `governance.json`, for example `null`, no longer takes the Governance panel away. Counts in `test-results.json` that are no numbers count as not measured.
+- Whatever stands in `governance.json`, the menu, the project switcher and the page stay. Some content took all of them away, for example a vision that is one text and not a list; that vision is one line now, and a `null` in a list is left out. What the Governance panel cannot show makes only the panel say so, until you open another project or the file is right.
+- Counts in `test-results.json` that are no numbers count as not measured.
 - A phase that was set over the API is shown, whatever word it is.
 - The choice of MCP servers says that Claude read your five answers. It got only the mission and the goals; now it gets all five.
 - What you type into the directive or into the alignment check of Vision is still there when its panel closes and opens again, for example when you turn a phone.

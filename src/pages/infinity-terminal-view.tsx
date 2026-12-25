@@ -33,7 +33,6 @@ import type { SessionState } from "../components/infinity-terminal/InfinityTermi
 import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { GovernanceHUD } from "../components/governance";
 import { ContextWindowHUD } from "../components/terminal";
-import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useToast } from "../components/feedback/ToastSystem";
 import { AppShell } from "../components/layout";
 import { useLayout } from "../contexts/LayoutContext";
@@ -188,13 +187,11 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate 
     </div>
   );
 
-  // Right Panel Content - Governance HUD
+  // Right Panel Content - Governance HUD. AppShell keeps an error of a panel inside the panel.
   const rightPanelContent = (
-    <ErrorBoundary fallbackMessage="Governance HUD encountered an error.">
-      <div className="h-full p-2 overflow-y-auto">
-        <GovernanceHUD />
-      </div>
-    </ErrorBoundary>
+    <div className="h-full p-2 overflow-y-auto">
+      <GovernanceHUD />
+    </div>
   );
 
   return (

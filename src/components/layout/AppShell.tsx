@@ -20,6 +20,7 @@
 
 import React, { useCallback, useEffect } from "react";
 import { PanelLeft, PanelRight } from "lucide-react";
+import { PanelBoundary } from "./PanelBoundary";
 import { Panel, PanelMode } from "../infinity-terminal/Panel";
 import { FooterPanel } from "../infinity-terminal/FooterPanel";
 import { KeyboardShortcutsHelp, type KeyboardShortcut } from "../ui/KeyboardShortcutsHelp";
@@ -328,7 +329,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={leftPanelTitle}
             className="h-full"
           >
-            {leftPanel}
+            <PanelBoundary name={leftPanelTitle ?? "Context"}>{leftPanel}</PanelBoundary>
           </Panel>
         )}
 
@@ -361,7 +362,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={rightPanelTitle}
             className="h-full"
           >
-            {rightPanel}
+            <PanelBoundary name={rightPanelTitle ?? "Governance"}>{rightPanel}</PanelBoundary>
           </Panel>
         )}
       </div>

@@ -66,7 +66,8 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
 }) => {
   const isSample = isSampleConstitution(constitution);
   const confidence = writtenConfidence(constitution);
-  const vision = constitution.vision ?? [];
+  // The file is written by hand too: one text instead of a list is one line.
+  const vision = [constitution.vision ?? []].flat().filter((line) => typeof line === "string");
 
   const getStatusColor = (status: string) => {
     switch (status) {
