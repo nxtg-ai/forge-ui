@@ -29,7 +29,7 @@ import { detectBackend } from "../adapters/backend-detector";
 import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
-import { inTurn } from "./open-project";
+import { inTurn, lastTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
 import {
   initSentryServer,
@@ -639,7 +639,7 @@ process.on("SIGTERM", async () => {
     logger.info("Worker pool shutdown complete");
   }
 
-  await runspaceManager.shutdown();
+  await lastTurn(ctx, () => runspaceManager.shutdown());
   logger.info("RunspaceManager shutdown complete");
 
   if (governanceWatcher) {

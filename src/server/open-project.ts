@@ -6,6 +6,7 @@
  *
  * NEXUS: GoPMO 1.18.7.7.23.
  */
+import { realpath } from "node:fs/promises";
 import type { NextFunction, Request, Response } from "express";
 import type { RouteContext } from "./route-context";
 import { getLogger } from "../utils/logger";
@@ -15,13 +16,28 @@ const logger = getLogger("OpenProject");
 type Projects = Pick<RouteContext, "runspaceManager">;
 type Followers = Pick<RouteContext, "projectRoot" | "runspaceManager" | "governanceStateManager" | "visionSystem" | "broadcast">;
 
+/** What a save gets as an answer when its text was written for a project that is not the open one. */
+export const OTHER_PROJECT = "Another project is open now, so nothing was saved.";
+
 /** The last turn of each list of projects. Its own object, because a context can be extended by another. */
 const lastTurns = new WeakMap<object, Promise<unknown>>();
+const ended = new WeakSet<object>();
 
 /** Run this once everything before it is done, whether that worked or not. Never from inside a turn. */
 export function inTurn<T>(ctx: Projects, work: () => Promise<T>): Promise<T> {
+  if (ended.has(ctx.runspaceManager)) return Promise.reject(new Error("forge-ui is stopping, so nothing was saved."));
   const turn = (lastTurns.get(ctx.runspaceManager) ?? Promise.resolve()).then(work, work);
   lastTurns.set(ctx.runspaceManager, turn.catch(() => undefined));
+  return turn;
+}
+
+/**
+ * The last turn, when the server stops: after the saves that are under way. A later one is refused, because
+ * then no project is open any more and it would end in the start folder.
+ */
+export function lastTurn<T>(ctx: Projects, work: () => Promise<T>): Promise<T> {
+  const turn = inTurn(ctx, work);
+  ended.add(ctx.runspaceManager);
   return turn;
 }
 
@@ -33,8 +49,8 @@ export const takingTurns =
   (ctx: Projects, handler: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
     void inTurn(ctx, () => handler(req, res)).catch(next);
 
-/** Point the vision and the governance at the open project, and tell every window. */
-export async function followOpenProject(ctx: Followers): Promise<void> {
+/** Point the vision and the governance at the open project, and tell every window. `write`: also create what is missing. */
+export async function followOpenProject(ctx: Followers, { write = true } = {}): Promise<void> {
   const root = ctx.projectRoot;
   ctx.governanceStateManager.setProjectRoot(root);
   ctx.visionSystem.setProjectRoot(root);
@@ -48,7 +64,7 @@ export async function followOpenProject(ctx: Followers): Promise<void> {
     }
   };
   await orNull("vision", () => ctx.visionSystem.initialize());
-  ctx.broadcast("governance.update", await orNull("governance", () => ctx.governanceStateManager.prepare()));
+  ctx.broadcast("governance.update", await orNull("governance", () => (write ? ctx.governanceStateManager.prepare() : ctx.governanceStateManager.readState())));
   ctx.broadcast("vision.change", ctx.visionSystem.getVisionForClient());
 }
 
@@ -66,7 +82,10 @@ export async function followingAfter<T>(ctx: Followers, change: () => Promise<T>
     opened = always;
     return result;
   } finally {
-    if (opened || ctx.projectRoot !== before.root) await followOpenProject(ctx);
+    // The same folder can be open by another path, a link in the list. Then nothing is missing in it.
+    const same = async () => (await realpath(before.root).catch(() => 0)) === (await realpath(ctx.projectRoot).catch(() => 1));
+    if (opened) await followOpenProject(ctx);
+    else if (ctx.projectRoot !== before.root) await followOpenProject(ctx, { write: !(await same()) });
     // The windows ask again on this, so it comes last.
     const runspace = openNow();
     if (opened || runspace?.id !== before.id) ctx.broadcast("runspace.activated", { runspaceId: runspace?.id ?? null, runspace });

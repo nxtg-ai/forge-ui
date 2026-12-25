@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Runspace } from "../core/runspace";
 import { apiClient } from "../services/api-client";
+import { setOpenFolder } from "../services/open-folder";
 import { wsManager } from "../services/ws-manager";
 
 interface ProjectList {
@@ -40,7 +41,10 @@ export function useProjects() {
   const reload = useCallback(async () => {
     setLoading(true);
     const response = await apiClient.get<ProjectList>("/runspaces");
-    if (response.success && response.data) setList({ ...response.data, runspaces: response.data.runspaces ?? [] });
+    if (response.success && response.data) {
+      setList({ ...response.data, runspaces: response.data.runspaces ?? [] });
+      setOpenFolder(response.data.openFolder);
+    }
     setLoading(false);
   }, []);
 

@@ -48,7 +48,7 @@ import {
 
 const logger = new Logger("VisionManager");
 
-/** The project has a vision of its own, and this save was meant only for a project without one. */
+/** There is a vision that this save must not write over. */
 export class VisionExistsError extends Error {}
 
 export class VisionManager {
@@ -220,6 +220,10 @@ export class VisionManager {
     const markdown = own ? updateVisionMarkdown(content!, saved, fields) : visionToMarkdown(saved);
     if (Buffer.byteLength(markdown, "utf-8") > MAX_VISION_FILE_BYTES) {
       throw new Error("Vision document exceeds maximum allowed size");
+    }
+    // Once more, right before the write: a git pull can have put another file there since the first look.
+    if ((await readInside(root, VISION_FILE, { maxBytes: MAX_VISION_FILE_BYTES })) !== content) {
+      throw new VisionExistsError("The vision was changed by somebody else at this moment, so nothing was saved. Look at it and save again.");
     }
     await writeInside(root, VISION_FILE, markdown, { mode: previous ? "replace" : "create", maxBytes: MAX_VISION_FILE_BYTES });
     logger.info("Vision saved to file");

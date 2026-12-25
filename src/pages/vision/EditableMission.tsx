@@ -5,11 +5,13 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { Edit3, Save, X } from "lucide-react";
+import { getOpenFolder } from "../../services/open-folder";
 
 interface EditableMissionProps {
   mission: string;
   isEditing: boolean;
-  onSave: (mission: string) => void;
+  /** `forFolder`: the project that was open when the person began to write. */
+  onSave: (mission: string, forFolder?: string) => void;
   onCancel: () => void;
   onStartEdit: () => void;
   isLocked: boolean;
@@ -25,10 +27,13 @@ export const EditableMission: React.FC<EditableMissionProps> = ({
 }) => {
   const [editValue, setEditValue] = useState(mission);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** Set while the text in the field is the person's own. News from another window must not replace it. */
+  const written = useRef<{ forFolder: string | undefined } | null>(null);
 
   useEffect(() => {
-    setEditValue(mission);
-  }, [mission]);
+    if (!isEditing) written.current = null;
+    if (!written.current) setEditValue(mission);
+  }, [mission, isEditing]);
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -43,7 +48,10 @@ export const EditableMission: React.FC<EditableMissionProps> = ({
         <textarea
           ref={inputRef}
           value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
+          onChange={(e) => {
+            written.current ??= { forFolder: getOpenFolder() };
+            setEditValue(e.target.value);
+          }}
           className="w-full px-4 py-3 bg-gray-900 border border-gray-700 rounded-lg
                      text-lg text-gray-200 leading-relaxed resize-none
                      focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20 outline-none"
@@ -53,7 +61,7 @@ export const EditableMission: React.FC<EditableMissionProps> = ({
         />
         <div className="flex gap-2">
           <button
-            onClick={() => onSave(editValue)}
+            onClick={() => onSave(editValue, written.current?.forFolder)}
             className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white
                        rounded-lg text-sm font-medium transition-all flex items-center gap-2"
             data-testid="vision-mission-save-btn"

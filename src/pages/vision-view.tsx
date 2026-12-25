@@ -161,9 +161,9 @@ const VisionView: React.FC = () => {
   }, [toast]);
 
   // Handle mission save
-  const handleMissionSave = useCallback(async (newMission: string) => {
+  const handleMissionSave = useCallback(async (newMission: string, forFolder?: string) => {
     if (!newMission.trim()) return;
-    const success = await updateVision({ mission: newMission });
+    const success = await updateVision({ mission: newMission }, forFolder);
     if (success) {
       setIsEditing(false);
       toast.success("Mission updated", { message: "Vision has been saved" });
@@ -171,7 +171,7 @@ const VisionView: React.FC = () => {
         sendMessage({ type: "vision.update", payload: { mission: newMission } });
       }
     } else {
-      toast.error("Failed to save", { message: "Please try again" });
+      toast.error("Failed to save", { message: "Nothing was saved. If another project was opened meanwhile, open this one again." });
     }
   }, [updateVision, isConnected, sendMessage, toast]);
 

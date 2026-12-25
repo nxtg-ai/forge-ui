@@ -111,8 +111,8 @@ export const visionCaptureSchema = z.object({
 });
 
 export const visionUpdateSchema = z.object({
-  /** The project the text was written for. Nothing is saved when another one is open by now. */
-  projectId: z.string().max(200).optional(),
+  /** The folder of the project the text was written for. Nothing is saved when another one is open by now. */
+  forFolder: z.string().max(4096).optional(),
   /** Save only a first vision. One that is there by now, or came with a git pull, stays as it is. */
   onlyIfNone: z.boolean().optional(),
   mission: z.string().max(10000).optional(),

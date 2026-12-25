@@ -444,6 +444,11 @@ export class RunspaceManager extends EventEmitter {
 
       // Convert date strings back to Date objects
       for (const runspace of registry.runspaces) {
+        // One damaged entry must not keep the server from starting, or the others out of the list.
+        if (typeof runspace?.id !== "string" || typeof runspace.path !== "string") {
+          logger.warn("[RunspaceManager] An entry without an id or a path is left out", { entry: runspace });
+          continue;
+        }
         runspace.createdAt = new Date(runspace.createdAt);
         runspace.lastActive = new Date(runspace.lastActive);
         if (runspace.state?.lastUpdate) {

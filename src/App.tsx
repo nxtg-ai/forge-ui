@@ -87,7 +87,7 @@ function IntegratedApp() {
     async (visionData: VisionData) => {
       // Saved only while the project that the steps are for is the open one, and has no vision by then. Not
       // saved means that the steps stay on screen with the reason, so this rejects before anything else.
-      const saved = await apiClient.put("/vision", { ...visionFromSteps(visionData), projectId: stepsFor?.id, onlyIfNone: true });
+      const saved = await apiClient.put("/vision", { ...visionFromSteps(visionData), forFolder: stepsFor?.path, onlyIfNone: true });
       if (!saved.success) throw new Error(saved.error || "The vision was not saved");
       setCapturedVision(visionData);
 
@@ -183,13 +183,16 @@ function IntegratedApp() {
     async (runspaceId: string) => {
       try {
         await projects.switchTo(runspaceId);
+        // Back to the project that the steps are for, after another window opened a different one: the
+        // answers stay, now they can be saved.
+        if (runspaceId === stepsFor?.id) return;
         setStepsFor(null);
         setCurrentView((view) => (view === "vision-capture" || view === "mcp-selection" ? "dashboard" : view));
       } catch (error) {
         toast.error("Failed to open project", { message: error instanceof Error ? error.message : "Unknown error", duration: 5000 });
       }
     },
-    [projects.switchTo, toast],
+    [projects.switchTo, stepsFor, toast],
   );
 
   // "New Project": the form first, and the five steps only for a project without a vision of its own

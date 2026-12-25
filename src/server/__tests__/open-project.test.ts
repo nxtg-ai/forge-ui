@@ -24,10 +24,12 @@ vi.unmock("fs");
 
 import { RunspaceManager } from "../../core/runspace-manager";
 import { VisionManager } from "../../core/vision";
+import { CanonicalVisionSchema } from "../../types/vision";
 import { GovernanceStateManager } from "../../services/governance-state-manager";
 import { SAMPLE_VISIONS } from "../../core/sample-texts";
 import { visionFromSteps } from "../../components/project-vision";
 import { writeLimiter } from "../middleware";
+import { lastTurn } from "../open-project";
 import type { RouteContext } from "../route-context";
 import { createVisionRoutes } from "../routes/features/vision";
 import { createGovernanceRoutes } from "../routes/governance";
@@ -66,6 +68,7 @@ async function startInA() {
     events,
     runspaceManager,
     governance: ctx.governanceStateManager,
+    vision: ctx.visionSystem,
     add: async (name: string, folder: unknown) => (await request(app).post("/runspaces").send({ name, path: folder })).body,
     open: (id: string) => request(app).post(`/runspaces/${id}/switch`).expect(200),
     stop: (id: string) => request(app).post(`/runspaces/${id}/stop`).expect(200),
@@ -142,12 +145,12 @@ describe("the project that is open", () => {
     const b = (await server.add("b", B)).data.id;
     const a = (await server.add("a", A)).data.id;
     await server.open(b);
-    const refused = await server.save({ mission: "Words for a", projectId: a }).expect(409);
+    const refused = await server.save({ mission: "Words for a", forFolder: A }).expect(409);
     expect(refused.body).toMatchObject({ success: false, error: "Another project is open now, so nothing was saved." });
     expect([missionIn(A), missionIn(B)]).toEqual(["Mission of a", "Mission of b"]);
-    await server.save({ mission: "Words for b", projectId: b }).expect(200);
+    await server.save({ mission: "Words for b", forFolder: B }).expect(200);
     expect([missionIn(A), missionIn(B)]).toEqual(["Mission of a", "Words for b"]);
-    expect(fs.readFileSync(path.join(B, ".claude/VISION.md"), "utf-8")).not.toContain(b);
+    expect(fs.readFileSync(path.join(B, ".claude/VISION.md"), "utf-8")).not.toContain(B);
   });
 });
 
@@ -160,24 +163,24 @@ async function atEveryPoint(run: (wait: () => Promise<void>, at: string) => Prom
   }
 }
 
-describe("several things at once", () => {
-  /** Stop the first call of a method until it is let go, and say when it got there. */
-  const hold = (target: object, method: string) => {
-    let letGo = () => {};
-    let arrived = () => {};
-    const there = new Promise<void>((ok) => (arrived = ok));
-    const held = new Promise<void>((ok) => (letGo = ok));
-    const methods = target as Record<string, (...args: unknown[]) => Promise<unknown>>;
-    const real = methods[method];
-    vi.spyOn(methods, method).mockImplementationOnce(async function (this: unknown, ...args) {
-      arrived();
-      await held;
-      return real.apply(this, args);
-    });
-    return { there, letGo };
-  };
-  const aMoment = () => new Promise((next) => setTimeout(next, 150));
+/** Stop the first call of a method until it is let go, and say when it got there. */
+const hold = (target: object, method: string) => {
+  let letGo = () => {};
+  let arrived = () => {};
+  const there = new Promise<void>((ok) => (arrived = ok));
+  const held = new Promise<void>((ok) => (letGo = ok));
+  const methods = target as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const real = methods[method];
+  vi.spyOn(methods, method).mockImplementationOnce(async function (this: unknown, ...args) {
+    arrived();
+    await held;
+    return real.apply(this, args);
+  });
+  return { there, letGo };
+};
+const aMoment = () => new Promise((next) => setTimeout(next, 150));
 
+describe("several things at once", () => {
   it("a save for the project that is just being opened waits for it, and ends there", async () => {
     await server.open((await server.add("a", A)).data.id);
     const b = (await server.add("b", B)).data.id;
@@ -185,7 +188,7 @@ describe("several things at once", () => {
     const { there, letGo } = hold(server.runspaceManager, "saveRegistry");
     const switching = server.open(b).then(() => undefined);
     await there;
-    const saving = server.save({ mission: "Words for b", projectId: b }).then((answer) => answer.status);
+    const saving = server.save({ mission: "Words for b", forFolder: B }).then((answer) => answer.status);
     await aMoment();
     expect([missionIn(A), missionIn(B)]).toEqual(["Mission of a", "Mission of b"]);
     letGo();
@@ -234,6 +237,48 @@ describe("several things at once", () => {
   }, 30_000);
 });
 
+describe("what a person wrote for the project before", () => {
+  it.each<[string, (forFolder?: string) => request.Test]>([
+    ["a mission", (forFolder) => server.save({ mission: "Words for a", forFolder })],
+    ["a directive", (forFolder) => request(server.app).put("/governance/directive").send({ directive: "Words for a", forFolder })],
+  ])("%s is not saved in the one that another window opened", async (_what, save) => {
+    await server.open((await server.add("b", B)).data.id);
+    expect((await save(A).expect(409)).body.error).toBe("Another project is open now, so nothing was saved.");
+    const all = () => ["VISION.md", "governance.json"].map((file) => path.join(B, ".claude", file)).filter((at) => fs.existsSync(at) && fs.readFileSync(at, "utf-8").includes("Words for a"));
+    expect(all()).toEqual([]);
+    await save(B).expect(200);
+    expect(all()).toHaveLength(1);
+  });
+
+  it("is saved before the server stops, and refused with a sentence after that", async () => {
+    await server.open((await server.add("b", B)).data.id);
+    const { there, letGo } = hold(server.vision, "updateVision");
+    const saving = server.save({ mission: "Words for b" }).then((answer) => answer.status);
+    await there;
+    const stopping = lastTurn({ runspaceManager: server.runspaceManager }, () => server.runspaceManager.shutdown());
+    const late = await server.save({ mission: "Late words" });
+    expect(late.status).toBe(500);
+    letGo();
+    await stopping;
+    expect(await saving).toBe(200);
+    expect([missionIn(A), missionIn(B)]).toEqual(["Mission of a", "Words for b"]);
+  });
+});
+
+describe("a list with a damaged entry", () => {
+  it("starts, and shows the others", async () => {
+    const good = (await server.add("b", B)).data;
+    const list = JSON.parse(fs.readFileSync(REGISTRY, "utf-8"));
+    // The last one is as an older version left it: no realPath, and no name, which the API took then.
+    list.runspaces = [null, { id: "x", path: null }, { path: B }, { ...good, realPath: undefined, name: undefined }];
+    fs.writeFileSync(REGISTRY, JSON.stringify(list));
+    server = await startInA();
+    expect((await server.list()).runspaces.map((entry: { id: string }) => entry.id)).toEqual([good.id]);
+    await server.open(good.id);
+    expect(await server.mission()).toBe("Mission of b");
+  });
+});
+
 describe("the first vision of a project", () => {
   const first = { mission: "First words", onlyIfNone: true };
 
@@ -243,6 +288,17 @@ describe("the first vision of a project", () => {
     expect(await server.mission()).toBeNull();
     fs.writeFileSync(path.join(A, ".claude/VISION.md"), vision("Pulled words"));
     expect((await server.save(first).expect(409)).body.error).toBe("This project has a vision by now, so nothing was saved. You find it in the Vision view.");
+    expect(fs.readFileSync(path.join(A, ".claude/VISION.md"), "utf-8")).toBe(vision("Pulled words"));
+  });
+
+  it("is not written over one that comes between the look at the file and the write", async () => {
+    fs.writeFileSync(path.join(A, ".claude/VISION.md"), SAMPLE_VISIONS[0]);
+    const real = CanonicalVisionSchema.safeParse.bind(CanonicalVisionSchema);
+    vi.spyOn(CanonicalVisionSchema, "safeParse").mockImplementationOnce((value) => {
+      fs.writeFileSync(path.join(A, ".claude/VISION.md"), vision("Pulled words"));
+      return real(value);
+    });
+    await server.save(first).expect(409);
     expect(fs.readFileSync(path.join(A, ".claude/VISION.md"), "utf-8")).toBe(vision("Pulled words"));
   });
 
@@ -291,14 +347,16 @@ describe("a governance write that is under way while another project is opened",
   it("the runtime half that is made from an older file ends beside that file", async () => {
     await atEveryPoint(async (wait, at) => {
       for (const folder of [A, B]) fs.rmSync(path.join(folder, ".forge"), { recursive: true, force: true });
-      fs.writeFileSync(path.join(A, ".claude/governance.json"), JSON.stringify({ version: 1, constitution: { directive: "Words for a" }, workstreams: [] }));
+      const older = JSON.stringify({ version: 1, constitution: { directive: "Words for a" }, workstreams: [] }, null, 2) + "\n";
+      fs.writeFileSync(path.join(A, ".claude/governance.json"), older);
       const manager = new GovernanceStateManager(A);
       const writing = manager.ensureRuntimeState();
       await wait();
       manager.setProjectRoot(B);
       expect(await writing, at).toBe(true);
       expect(governance(B), at).toEqual([null, null]);
-      expect(governance(A)[1], at).not.toBeNull();
+      expect(governance(A)[1], at).toMatchObject({ sentinelLog: [] });
+      expect(fs.readFileSync(path.join(A, ".claude/governance.json"), "utf-8"), at).toBe(older);
     });
   });
 });
@@ -312,10 +370,10 @@ describe("a new project", () => {
     expect(await server.mission()).toBeNull();
 
     const answers = { mission: "Sell shoes", goals: ["Open the shop"], constraints: ["No debt"], successMetrics: ["3 months of rent"], timeframe: "2 weeks for the shelves" };
-    await server.save({ ...visionFromSteps(answers), projectId: data.id }).expect(200);
+    await server.save({ ...visionFromSteps(answers), forFolder: shop }).expect(200);
     server = await startInA();
     await server.open(data.id);
-    const read = (await server.save({ projectId: data.id }).expect(200)).body.data;
+    const read = (await server.save({ forFolder: shop }).expect(200)).body.data;
     expect(read).toMatchObject({
       mission: "Sell shoes",
       strategicGoals: [{ title: "Open the shop" }],
@@ -367,6 +425,14 @@ describe("a new project", () => {
       // A is the start folder: it is still open after it left the list, and is not written to for that.
       expect(files(folder)).toEqual(before);
     }
+    // The same when the start folder is in the list by a link.
+    fs.symlinkSync(A, path.join(HOME, "to-a"));
+    const id = (await server.add("x", path.join(HOME, "to-a"))).data.id;
+    await server.open(id);
+    const before = files(A);
+    await server.remove(id);
+    expect(files(A)).toEqual(before);
+    expect(await server.mission()).toBe("Mission of a");
   });
 
   it.each<[string, () => void, string]>([

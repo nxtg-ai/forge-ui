@@ -27,7 +27,8 @@ If you add and switch projects through the API: after `POST /api/runspaces/:id/s
 - "New Project" asks for a folder and a name, adds the project and opens it. When the folder that is open now is not in the list yet, it offers to add that one too, so that you can come back to it.
 - The five steps come after that, only for a project without a vision, and never write over one. You can leave them or skip a list. Each answer has its own place in `VISION.md`. The last answer is saved now; before, it was lost.
 - The disk's root, your home folder and a folder that holds it are refused as a project, also a file, a path that is not whole, and a folder that is in the list already.
-- The vision, the governance, the setup and the compliance report are always those of the project that is open, also after a stop, a delete or a crash. After a start that is the folder where you started forge-ui. Opening and saving take turns, so a save does not end in a project that is being opened at that moment.
+- The vision, the governance, the setup and the compliance report are always those of the project that is open, also after a stop, a delete or a crash. After a start that is the folder where you started forge-ui. Opening and saving take turns. A mission, a directive and the answers of the five steps are saved only in the project that was open when you began to write.
+- One damaged entry in the list of projects no longer keeps forge-ui from starting properly.
 - A project is not opened when its folder is gone, or when its path leads to another folder than before. Before, forge-ui made a missing folder anew.
 - "Manage Projects" no longer takes the whole app down when there is a project in the list. Its buttons Start, Stop, Delete and Refresh did nothing; now they work.
 - "Delete" takes a project off the list. It touches no file in it, and it says so before you confirm.
@@ -40,7 +41,8 @@ If you add and switch projects through the API: after `POST /api/runspaces/:id/s
 - The Intelligence view leaves out a list that has no `##` or `###` heading above it, so for many projects it stays empty. The Memory card leaves out `###` headings that have no `##` heading above them.
 - The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
 - When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
-- When you write a mission in one window and open another project in a second window before you save, the mission is saved in the project that is open then. The five steps after "New Project" are guarded against this, the field on the Dashboard and in the Vision view is not.
+- When you type a mission or a directive in one window and open another project in a second window before you save, the text can disappear from the field. It is never saved in the other project.
+- The feedback form says that your feedback was submitted, but it stays in your browser: the server refuses what the form sends. Until this is repaired, please write to us in the [GitHub Discussions](https://github.com/nxtg-ai/forge-ui/discussions).
 - After you open another project, the project phase and its history are still those of the folder where you started forge-ui.
 - Claude Code uses one notes folder for paths that differ only in signs, for example `my-shop` and `my.shop`. forge-ui cannot tell them apart either.
 - Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.

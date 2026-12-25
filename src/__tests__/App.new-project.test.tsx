@@ -36,7 +36,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const created = (needsVision: boolean) => ({ project: { id: "b", displayName: "Shop" }, needsVision }) as CreatedProject;
+const created = (needsVision: boolean) => ({ project: { id: "b", displayName: "Shop", path: "/work/b" }, needsVision }) as CreatedProject;
 const answered = { mission: "Sell shoes", goals: [], constraints: [], successMetrics: [], timeframe: "" } as unknown as Parameters<AppContentProps["handleVisionCapture"]>[0];
 
 it("asks for the folder first, and saves nothing for it", async () => {
@@ -56,7 +56,7 @@ it("goes to the steps only for a project without a vision", () => {
 it("saves the steps for the project they were opened for, and only as its first vision", async () => {
   act(() => app.handleProjectCreated(created(true)));
   await act(() => app.handleVisionCapture(answered));
-  expect(sent[0]).toEqual({ call: "PUT /api/vision", body: { mission: "Sell shoes", projectId: "b", onlyIfNone: true } });
+  expect(sent[0]).toEqual({ call: "PUT /api/vision", body: { mission: "Sell shoes", forFolder: "/work/b", onlyIfNone: true } });
   await waitFor(() => expect(app.currentView).toBe("dashboard"));
 });
 
@@ -75,6 +75,12 @@ it.each([
   act(() => app.handleProjectCreated(created(true)));
   await act(leave);
   expect([app.currentView, app.stepsFor]).toEqual(["dashboard", null]);
+});
+
+it("keeps the steps when the person opens their project again, after another window had opened a different one", async () => {
+  act(() => app.handleProjectCreated(created(true)));
+  await act(() => app.handleRunspaceSwitch("b"));
+  expect([app.currentView, app.stepsFor?.displayName]).toEqual(["vision-capture", "Shop"]);
 });
 
 it("says why a project could not be opened, and leaves the steps as they are", async () => {

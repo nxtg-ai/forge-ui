@@ -21,7 +21,7 @@ import { readCapped } from "../../services/contained-fs";
 import { MAX_DIRECTIVE_LENGTH, sanitizeInitText } from "../../services/init/types";
 import { getLogger } from "../../utils/logger";
 import { rateLimit, writeLimiter } from "../middleware";
-import { takingTurns } from "../open-project";
+import { OTHER_PROJECT, takingTurns } from "../open-project";
 import type { GovernanceState } from "../../types/governance.types";
 
 const logger = getLogger("governance-routes");
@@ -62,7 +62,8 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
   router.put("/directive", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     const timestamp = new Date().toISOString();
     try {
-      const given: unknown = (req.body as { directive?: unknown } | undefined)?.directive;
+      const { directive: given, forFolder } = (req.body ?? {}) as { directive?: unknown; forFolder?: unknown };
+      if (forFolder !== undefined && forFolder !== ctx.projectRoot) return res.status(409).json({ success: false, error: OTHER_PROJECT, timestamp });
       const directive = typeof given === "string" ? sanitizeInitText(given, MAX_DIRECTIVE_LENGTH).trim() : "";
       if (!directive) return res.status(400).json({ success: false, error: "A directive needs some text", timestamp });
       if (!(await ctx.governanceStateManager.setDirective(directive))) {

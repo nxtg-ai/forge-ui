@@ -12,7 +12,7 @@ import {
   visionCaptureSchema,
   visionUpdateSchema,
 } from "../../middleware";
-import { takingTurns } from "../../open-project";
+import { OTHER_PROJECT, takingTurns } from "../../open-project";
 import { VisionExistsError } from "../../../core/vision";
 
 export function createVisionRoutes(ctx: RouteContext): express.Router {
@@ -43,11 +43,11 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     takingTurns(ctx, async (req, res) => {
       try {
         // The parsed body: only the schema's fields, never unknown request keys.
-        const { projectId, onlyIfNone, ...updates } = visionUpdateSchema.parse(req.body);
-        if (projectId !== undefined && projectId !== ctx.runspaceManager.getActiveRunspace()?.id) {
+        const { forFolder, onlyIfNone, ...updates } = visionUpdateSchema.parse(req.body);
+        if (forFolder !== undefined && forFolder !== ctx.projectRoot) {
           return res.status(409).json({
             success: false,
-            error: "Another project is open now, so nothing was saved.",
+            error: OTHER_PROJECT,
             timestamp: new Date().toISOString(),
           });
         }
