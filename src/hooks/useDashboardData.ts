@@ -28,6 +28,8 @@ export interface VisionData {
   isSample?: boolean;
   /** The server could not read it. That is not the same as having none. */
   notRead?: boolean;
+  /** Not asked for yet: nothing is known about it. */
+  pending?: boolean;
 }
 
 /**
@@ -54,6 +56,7 @@ export interface DashboardData {
     timeframe: string;
     isSample?: boolean;
     notRead?: boolean;
+    pending?: boolean;
   };
   forgeStatus: ForgeStatus | null;
   agents: Agent[];
@@ -89,7 +92,7 @@ const DEFAULT_PROJECT_STATE: DashboardData["projectState"] = {
 export function useDashboardData(): DashboardData {
   const [projectState, setProjectState] =
     useState<DashboardData["projectState"]>(DEFAULT_PROJECT_STATE);
-  const [visionData, setVisionData] = useState<VisionData>(DEFAULT_VISION);
+  const [visionData, setVisionData] = useState<VisionData>({ ...DEFAULT_VISION, pending: true });
   const [forgeStatus, setForgeStatus] = useState<ForgeStatus | null>(null);
   const [agents, setAgents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);

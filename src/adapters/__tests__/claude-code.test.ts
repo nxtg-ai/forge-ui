@@ -641,38 +641,29 @@ describe('ClaudeCodeAdapter', () => {
     });
   });
 
+  // Which file belongs to a project has its own tests (services/__tests__/claude-memory.test.ts).
   describe('getNativeMemoryPath', () => {
-    it('should return null when .claude directory does not exist', async () => {
-      mockFsReaddir.mockRejectedValue(new Error('ENOENT'));
+    const own = process.cwd().replace(/[^A-Za-z0-9]/g, '-');
 
+    it('should return the file of the project it runs in', async () => {
       const result = await adapter.getNativeMemoryPath();
 
-      expect(result).toBeNull();
+      expect(result?.endsWith(path.join('projects', own, 'memory', 'MEMORY.md'))).toBe(true);
     });
 
-    it('should return most recent memory file path', async () => {
+    it('should not take the most recent file of another project', async () => {
       mockFsReaddir.mockResolvedValue(['project1', 'project2'] as any);
-      mockFsStat
-        .mockResolvedValueOnce({ mtimeMs: 1000 } as any)
-        .mockResolvedValueOnce({ mtimeMs: 2000 } as any);
+      mockFsStat.mockResolvedValue({ mtimeMs: 2000 } as any);
 
-      const result = await adapter.getNativeMemoryPath();
-
-      expect(result).toBeTruthy();
-      expect(result).toContain('project2');
-      expect(result).toContain('MEMORY.md');
+      expect(await adapter.getNativeMemoryPath()).not.toContain('project2');
+      expect(mockFsReaddir).not.toHaveBeenCalled();
     });
 
-    it('should skip projects without memory files', async () => {
-      mockFsReaddir.mockResolvedValue(['project1', 'project2'] as any);
-      mockFsStat
-        .mockRejectedValueOnce(new Error('ENOENT'))
-        .mockResolvedValueOnce({ mtimeMs: 2000 } as any);
+    it('should return null when Claude Code has no usable config folder', async () => {
+      vi.stubEnv('CLAUDE_CONFIG_DIR', 'relative');
 
-      const result = await adapter.getNativeMemoryPath();
-
-      expect(result).toBeTruthy();
-      expect(result).toContain('project2');
+      expect(await adapter.getNativeMemoryPath()).toBeNull();
+      vi.unstubAllEnvs();
     });
   });
 

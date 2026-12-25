@@ -127,8 +127,8 @@ const READERS: Record<string, Reader> = {
     read: () => parseMemoryMd(p("MEMORY.md")),
   },
   "intelligence for a prompt": {
-    file: ".claude/projects/a-nxtg-forge/memory/MEMORY.md", content: SECTION, limit: MAX_PROJECT_READ_BYTES,
-    read: () => { home.dir = dir; return getIntelligenceContext(); },
+    file: ".claude/projects/-x-proj/memory/MEMORY.md", content: SECTION, limit: MAX_PROJECT_READ_BYTES,
+    read: () => { home.dir = dir; return getIntelligenceContext({ projectRoot: "/x/proj" }); },
   },
   "memory insights route": {
     file: ".claude/projects/-x-proj/memory/MEMORY.md", content: SECTION, limit: MAX_PROJECT_READ_BYTES,

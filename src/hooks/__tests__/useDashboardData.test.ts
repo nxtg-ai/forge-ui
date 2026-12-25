@@ -216,8 +216,11 @@ describe("useDashboardData", () => {
     const others = createFetchMock();
     global.fetch = vi.fn(async (url: string) => (url.includes("/api/vision") ? answer : others(url))) as unknown as typeof fetch;
     const { result } = renderHook(() => useDashboardData());
+    // Until the server answered, nothing is said about it.
+    expect(result.current.visionData).toMatchObject({ mission: "", pending: true });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.visionData).toMatchObject({ mission: "", notRead });
+    expect(result.current.visionData.pending).toBeFalsy();
   });
 
   it("should use fallback data when API returns null", async () => {

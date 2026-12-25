@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import * as os from "os";
+import { claudeMemoryPath } from "../../services/claude-memory";
 import {
   getIntelligenceContext,
   formatCardForInjection,
@@ -25,12 +25,11 @@ vi.mock("../../services/contained-fs", async () => {
   return { readCapped: async (file: string) => fsp.readFile(file, "utf-8") };
 });
 
-// Partially mock "os" so homedir() can be forced to throw for outer-catch branch tests,
-// while keeping the real implementation for every other test in this file.
-vi.mock("os", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("os")>();
-  return { ...actual, homedir: vi.fn(actual.homedir) };
-});
+// Which file belongs to a project has its own tests (claude-memory.test.ts); here it is a fixed one.
+vi.mock("../../services/claude-memory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../services/claude-memory")>()),
+  claudeMemoryPath: vi.fn(async (root: string): Promise<string | null> => `/notes${root}/MEMORY.md`),
+}));
 
 describe("Intelligence Injector", () => {
   beforeEach(() => {
@@ -232,15 +231,16 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
     });
 
     it("should return empty string when MEMORY.md not found", async () => {
-      const { access } = await import("fs/promises");
-      vi.mocked(access).mockRejectedValue(new Error("File not found"));
+      const { readFile } = await import("fs/promises");
+      vi.mocked(readFile).mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
       expect(context).toBe("");
     });
 
     it("should return formatted intelligence block", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         maxTokens: 500,
         minPriority: "high",
       });
@@ -252,6 +252,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
     it("should include critical and high priority items", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         maxTokens: 500,
         minPriority: "high",
       });
@@ -265,6 +266,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
     it("should respect token budget", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         maxTokens: 100,
       });
 
@@ -274,6 +276,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
     it("should filter by category", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         categories: ["RULE"],
         maxTokens: 500,
       });
@@ -286,6 +289,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
     it("should use context keywords for relevance", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         contextKeywords: ["terminal", "dashboard", "ui"],
         maxTokens: 300,
       });
@@ -301,6 +305,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
       for (const priority of priorities) {
         const context = await getIntelligenceContext({
+          projectRoot: "/shop",
           minPriority: priority,
           maxTokens: 500,
         });
@@ -315,6 +320,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
 
     it("should return empty string when no cards match filters", async () => {
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         categories: ["LEARNING"], // Not present in mock content
         maxTokens: 500,
       });
@@ -326,7 +332,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
       const { readFile } = await import("fs/promises");
       vi.mocked(readFile).mockRejectedValue(new Error("Permission denied"));
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
       expect(context).toBe("");
     });
   });
@@ -394,7 +400,7 @@ Our Result<T,E> type uses .error property, NOT .unwrapErr() method.
       vi.mocked(readFile).mockResolvedValue("Just some random text");
       vi.mocked(access).mockResolvedValue(undefined);
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
       expect(context).toBe("");
     });
 
@@ -413,6 +419,7 @@ Maybe we should try this approach.
       vi.mocked(access).mockResolvedValue(undefined);
 
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         minPriority: "critical",
       });
 
@@ -427,6 +434,7 @@ Maybe we should try this approach.
       vi.mocked(access).mockResolvedValue(undefined);
 
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         maxTokens: 200,
       });
 
@@ -444,6 +452,7 @@ Maybe we should try this approach.
       vi.mocked(access).mockResolvedValue(undefined);
 
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         categories: ["DECISION"],
         maxTokens: 500,
         minPriority: "high",
@@ -454,40 +463,28 @@ Maybe we should try this approach.
       );
     });
 
-    it("should detect a DECISION card from a content line mentioning 'Decision' after scanning project directories", async () => {
-      const { readFile, access, readdir } = await import("fs/promises");
+    it("should detect a DECISION card from a content line mentioning 'Decision', from the open project's file only", async () => {
+      const { readFile, readdir } = await import("fs/promises");
       const content = `## Notes\n- Decision: adopt event sourcing\n`;
       vi.mocked(readFile).mockResolvedValue(content);
-      vi.mocked(readdir).mockResolvedValue([
-        "unrelated-project",
-        "-home-axw-projects-nxtg-forge-scan-test",
-      ] as never);
-      vi.mocked(access).mockImplementation((p: unknown) => {
-        const target = String(p);
-        if (target.includes("NXTG-Forge-v3")) {
-          return Promise.reject(new Error("known path missing"));
-        }
-        if (target.includes("nxtg-forge-scan-test")) {
-          return Promise.resolve(undefined);
-        }
-        return Promise.reject(new Error("not found"));
-      });
 
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         categories: ["DECISION"],
         maxTokens: 500,
         minPriority: "high",
       });
 
       expect(context).toContain("- DECISION: Decision: adopt event sourcing [high]");
+      expect(vi.mocked(readFile).mock.calls).toEqual([["/notes/shop/MEMORY.md", "utf-8"]]);
+      expect(readdir).not.toHaveBeenCalled();
     });
 
-    it("should return empty context when no project directory matches and the known path is unavailable", async () => {
-      const { readFile, access, readdir } = await import("fs/promises");
-      vi.mocked(readdir).mockResolvedValue(["totally-unrelated-app"] as never);
-      vi.mocked(access).mockRejectedValue(new Error("not found"));
+    it("should return empty context when there is no folder to look in", async () => {
+      const { readFile } = await import("fs/promises");
+      vi.mocked(claudeMemoryPath).mockResolvedValueOnce(null);
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
 
       expect(context).toBe("");
       expect(readFile).not.toHaveBeenCalled();
@@ -499,7 +496,7 @@ Maybe we should try this approach.
       const { readFile, access } = await import("fs/promises");
       vi.mocked(access).mockResolvedValue(undefined);
       vi.mocked(readFile).mockResolvedValue(content);
-      return getIntelligenceContext({ minPriority: "low" });
+      return getIntelligenceContext({ projectRoot: "/shop", minPriority: "low" });
     };
 
     it("should return a rule written as a ### block next to a decision", async () => {
@@ -556,21 +553,21 @@ This line belongs to the next section.
 
   describe("getMemoryPath outer catch branch (via getIntelligenceContext)", () => {
     it("should return empty context when an Error is thrown while resolving the memory path", async () => {
-      vi.mocked(os.homedir).mockImplementationOnce(() => {
+      vi.mocked(claudeMemoryPath).mockImplementationOnce(() => {
         throw new Error("home directory unavailable");
       });
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
       expect(context).toBe("");
     });
 
     it("should return empty context when a non-Error value is thrown while resolving the memory path", async () => {
-      vi.mocked(os.homedir).mockImplementationOnce(() => {
+      vi.mocked(claudeMemoryPath).mockImplementationOnce(() => {
         // Intentionally throw a non-Error to exercise the `error instanceof Error` false branch.
         throw "disk unmounted";
       });
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
       expect(context).toBe("");
     });
   });
@@ -581,7 +578,7 @@ This line belongs to the next section.
       vi.mocked(access).mockResolvedValue(undefined);
       vi.mocked(readFile).mockRejectedValue("disk read failure");
 
-      const context = await getIntelligenceContext();
+      const context = await getIntelligenceContext({ projectRoot: "/shop" });
 
       expect(context).toBe("");
     });
@@ -595,6 +592,7 @@ This line belongs to the next section.
       vi.mocked(access).mockResolvedValue(undefined);
 
       const context = await getIntelligenceContext({
+        projectRoot: "/shop",
         maxTokens: 1,
         categories: ["DECISION"],
         minPriority: "high",

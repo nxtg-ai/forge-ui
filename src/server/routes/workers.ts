@@ -242,11 +242,12 @@ export function createWorkerRoutes(ctx: RouteContext): express.Router {
           .filter((w) => w.length > 3)
           .slice(0, 10); // Limit to 10 keywords
 
-        // Get intelligence context (defaults: high+ priority, 500 tokens)
+        // The project's own notes, the most important and fitting ones first, up to 500 tokens
         const intelligence = await getIntelligenceContext({
+          projectRoot: ctx.projectRoot,
           contextKeywords,
           maxTokens: 500,
-          minPriority: "high",
+          minPriority: "low",
         });
 
         // Inject intelligence into task

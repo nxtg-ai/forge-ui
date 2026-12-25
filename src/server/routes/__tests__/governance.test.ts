@@ -40,12 +40,6 @@ vi.mock("fs/promises", () => ({
   stat: mockStat,
 }));
 
-// Mock glob at module level
-const mockGlob = vi.fn();
-vi.mock("glob", () => ({
-  glob: mockGlob,
-}));
-
 // Import after mocks are set up
 const { createGovernanceRoutes } = await import("../governance");
 
@@ -211,7 +205,6 @@ describe("Governance Routes", () => {
       mtime: new Date("2026-02-06T10:00:00Z"),
     });
 
-    mockGlob.mockResolvedValue([]);
 
     // Create mock context with all required services
     mockCtx = {
@@ -563,9 +556,6 @@ TypeScript for type safety
 ### Discovery 1: Claude Memory
 Found native memory system`;
 
-      mockGlob.mockResolvedValue([
-        "/home/.claude/projects/test/memory/MEMORY.md",
-      ]);
       mockReadFile.mockImplementation(async (path: any) => {
         if (path.includes("MEMORY.md")) {
           return memoryContent;
@@ -590,8 +580,7 @@ Found native memory system`;
     });
 
     it("returns empty insights when no memory file found", async () => {
-      mockGlob.mockResolvedValue([]);
-      mockReadFile.mockRejectedValue(
+        mockReadFile.mockRejectedValue(
         Object.assign(new Error("ENOENT"), { code: "ENOENT" })
       );
 
@@ -606,7 +595,6 @@ Found native memory system`;
     it("parses memory sections correctly", async () => {
       const memoryContent = `## Rule Section\n### Rule 1\n### Rule 2\n## Decision Section\n### Dec 1`;
 
-      mockGlob.mockResolvedValue(["/test/MEMORY.md"]);
       mockReadFile.mockImplementation(async (path: any) => {
         if (path.includes("MEMORY.md")) return memoryContent;
         if (path.includes("governance.json")) return JSON.stringify(mockGovernanceState);
@@ -642,7 +630,6 @@ Found native memory system`;
         (_, i) => `## Section ${i}\n### Item ${i}`
       ).join("\n");
 
-      mockGlob.mockResolvedValue(["/test/MEMORY.md"]);
       mockReadFile.mockImplementation(async (path: any) => {
         if (path.includes("MEMORY.md")) return manySection;
         if (path.includes("governance.json")) return JSON.stringify(mockGovernanceState);
@@ -659,7 +646,6 @@ Found native memory system`;
     it("limits section items to 5 per section", async () => {
       const manyItems = `## Test Section\n${Array.from({ length: 10 }, (_, i) => `### Item ${i}`).join("\n")}`;
 
-      mockGlob.mockResolvedValue(["/test/MEMORY.md"]);
       mockReadFile.mockImplementation(async (path: any) => {
         if (path.includes("MEMORY.md")) return manyItems;
         if (path.includes("governance.json")) return JSON.stringify(mockGovernanceState);
@@ -676,27 +662,21 @@ Found native memory system`;
     });
 
     it("handles filesystem errors gracefully", async () => {
-      mockGlob.mockRejectedValue(new Error("Permission denied"));
+      mockReadFile.mockResolvedValue("## Notes\n- one\n");
+      mockStat.mockRejectedValue(new Error("Permission denied"));
 
-      const res = await request(app).get("/api/governance/memory-insights");
+      const res = await request(app).get("/api/governance/memory-insights").expect(500);
 
-      // Should handle error gracefully
-      expect([200, 500]).toContain(res.status);
-      if (res.status === 500) {
-        expect(res.body.success).toBe(false);
-        expect(res.body.error).toBe("Failed to read memory insights");
-      }
+      expect(res.body).toMatchObject({ success: false, error: "Failed to read memory insights", message: "Permission denied" });
     });
 
     it("handles unknown errors", async () => {
-      mockGlob.mockRejectedValue("String error");
+      mockReadFile.mockResolvedValue("## Notes\n- one\n");
+      mockStat.mockRejectedValue("String error");
 
-      const res = await request(app).get("/api/governance/memory-insights");
+      const res = await request(app).get("/api/governance/memory-insights").expect(500);
 
-      if (res.status === 500) {
-        expect(res.body.success).toBe(false);
-        expect(res.body.message).toBe("Unknown error");
-      }
+      expect(res.body).toMatchObject({ success: false, message: "Unknown error" });
     });
   });
 

@@ -6,10 +6,8 @@
  * Design goal: Smallest possible token footprint with maximum intelligence value.
  */
 
-import * as fs from "fs/promises";
-import * as path from "path";
-import * as os from "os";
 import { Result } from "./result";
+import { claudeMemoryPath, listItemText } from "../services/claude-memory";
 import { readCapped } from "../services/contained-fs";
 
 /**
@@ -43,6 +41,8 @@ export interface IntelligenceCard {
  * Options for intelligence context generation
  */
 export interface IntelligenceOptions {
+  /** The open project. Only its own notes are used. */
+  projectRoot: string;
   maxTokens?: number; // Approximate token limit (default: 500)
   categories?: IntelligenceCategory[]; // Filter by category
   minPriority?: IntelligencePriority; // Minimum priority level
@@ -138,6 +138,7 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
   let inRule = false;
   let ruleBuffer: string[] = [];
   let ruleTitle = "";
+  let inCode = false;
 
   // Save the current rule, if it has any content, and end it
   const finishRule = () => {
@@ -157,6 +158,8 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
+    if (line.startsWith("```")) inCode = !inCode;
+    const before = cards.length;
 
     // "##" starts a section, "###" starts a rule, deeper headings are skipped
     const heading = /^(#{2,})\s*(.*)$/.exec(line);
@@ -226,6 +229,12 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
         source: currentSection,
       });
     }
+
+    // Any other item of a plain list. Claude Code writes most notes this way, without "###" headings.
+    const item = inRule || inCode || cards.length > before ? null : listItemText(line);
+    if (item) {
+      cards.push({ category: "LEARNING", priority: extractPriority(item), content: item, tags: extractTags(item), source: currentSection });
+    }
   }
 
   finishRule();
@@ -234,70 +243,13 @@ function parseMemoryContent(content: string): IntelligenceCard[] {
 }
 
 /**
- * Get the path to Claude's MEMORY.md for this project
+ * Read and parse intelligence cards from the project's MEMORY.md
  */
-async function getMemoryPath(): Promise<Result<string, string>> {
+async function readIntelligenceCards(projectRoot: string): Promise<Result<IntelligenceCard[], string>> {
   try {
-    // Claude Code stores memories at ~/.claude/projects/{hash}/memory/MEMORY.md
-    const claudeDir = path.join(os.homedir(), ".claude", "projects");
-
-    // For NXTG-Forge, the hash is -home-axw-projects-NXTG-Forge-v3
-    // But we should try to find it dynamically
-    const projectName = "NXTG-Forge";
-    const cwd = process.cwd();
-
-    // Try the known path first
-    const knownPath = path.join(
-      claudeDir,
-      "-home-axw-projects-NXTG-Forge-v3",
-      "memory",
-      "MEMORY.md",
-    );
-
-    try {
-      await fs.access(knownPath);
-      return Result.ok(knownPath);
-    } catch {
-      // Known path doesn't exist, try to find it
-    }
-
-    // Scan for matching project directories
-    try {
-      const projects = await fs.readdir(claudeDir);
-      for (const project of projects) {
-        if (project.includes(projectName.toLowerCase())) {
-          const memoryPath = path.join(claudeDir, project, "memory", "MEMORY.md");
-          try {
-            await fs.access(memoryPath);
-            return Result.ok(memoryPath);
-          } catch {
-            continue;
-          }
-        }
-      }
-    } catch {
-      // Claude directory doesn't exist or is not accessible
-    }
-
-    return Result.err("MEMORY.md not found in Claude project directories");
-  } catch (error) {
-    return Result.err(
-      error instanceof Error ? error.message : "Failed to locate MEMORY.md",
-    );
-  }
-}
-
-/**
- * Read and parse intelligence cards from MEMORY.md
- */
-async function readIntelligenceCards(): Promise<Result<IntelligenceCard[], string>> {
-  const pathResult = await getMemoryPath();
-  if (pathResult.isErr()) {
-    return Result.err(pathResult.error);
-  }
-
-  try {
-    const content = await readCapped(pathResult.value);
+    const memoryPath = await claudeMemoryPath(projectRoot);
+    if (!memoryPath) return Result.err("Claude Code has no usable configuration folder");
+    const content = await readCapped(memoryPath);
     const cards = parseMemoryContent(content);
     return Result.ok(cards);
   } catch (error) {
@@ -423,9 +375,10 @@ export function formatCardForInjection(card: IntelligenceCard): string {
  * Get intelligence context for agent task injection
  */
 export async function getIntelligenceContext(
-  options: IntelligenceOptions = {},
+  options: IntelligenceOptions,
 ): Promise<string> {
   const {
+    projectRoot,
     maxTokens = 500,
     categories = [],
     minPriority = "high",
@@ -433,7 +386,7 @@ export async function getIntelligenceContext(
   } = options;
 
   // Read intelligence cards
-  const cardsResult = await readIntelligenceCards();
+  const cardsResult = await readIntelligenceCards(projectRoot);
   if (cardsResult.isErr()) {
     // Silently fail - no intelligence available
     return "";

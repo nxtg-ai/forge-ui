@@ -30,8 +30,8 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import * as path from "node:path";
+import { claudeConfigDir } from "./claude-memory";
 import { readInside } from "./contained-fs";
 import { reapChild } from "./orchestrator-health";
 import { gitSwitchEnv, mayStartHelper } from "./project-git";
@@ -116,18 +116,6 @@ async function installedPluginEntry(): Promise<string | null> {
     }
   }
   return null;
-}
-
-/**
- * Claude Code's config folder: CLAUDE_CONFIG_DIR when set, else ~/.claude. Null
- * when the one that applies is not an absolute path (a relative CLAUDE_CONFIG_DIR,
- * or an empty or relative home), which would resolve inside the working folder.
- */
-function claudeConfigDir(): string | null {
-  const configured = process.env.CLAUDE_CONFIG_DIR;
-  if (configured) return path.isAbsolute(configured) ? configured : null;
-  const home = homedir();
-  return home && path.isAbsolute(home) ? path.join(home, ".claude") : null;
 }
 
 /**
