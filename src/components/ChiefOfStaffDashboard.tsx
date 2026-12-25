@@ -49,6 +49,7 @@ export interface VisionData {
   /** The text that an older forge-ui wrote into projects without a vision, unchanged */
   isSample?: boolean;
   notRead?: boolean;
+  pending?: boolean;
 }
 
 export interface ProjectState {
@@ -231,9 +232,11 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 data-testid="dashboard-mission-text"
               >
                 {visionData.mission ||
-                  (visionData.notRead
-                    ? "The vision in .claude/VISION.md could not be read. The file is left as it is."
-                    : "This project has no vision yet.")}
+                  (visionData.pending
+                    ? "Loading…"
+                    : visionData.notRead
+                      ? "The vision in .claude/VISION.md could not be read. The file is left as it is."
+                      : "This project has no vision yet.")}
               </p>
               {visionData.isSample && (
                 <p className="text-sm text-amber-400 mb-4" data-testid="dashboard-vision-sample">
@@ -241,7 +244,7 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                   wrote it to .claude/VISION.md.
                 </p>
               )}
-              {onOpenVision && (visionData.isSample || (!visionData.mission && !visionData.notRead)) && (
+              {onOpenVision && (visionData.isSample || (!visionData.mission && !visionData.notRead && !visionData.pending)) && (
                 <button
                   onClick={onOpenVision}
                   className="mb-4 px-3 py-1.5 rounded-lg text-sm bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30"

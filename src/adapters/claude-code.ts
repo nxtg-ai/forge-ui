@@ -17,6 +17,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import { Result } from '../utils/result';
+import { claudeMemoryPath } from '../services/claude-memory';
 import { ContainedPathError, ensureDirInside, readCapped, relInside, writeInside } from '../services/contained-fs';
 import {
   BaseAdapter,
@@ -413,37 +414,10 @@ export class ClaudeCodeAdapter extends BaseAdapter {
   }
 
   /**
-   * Get the path to Claude Code's native memory file
+   * Where Claude Code keeps the notes of the project that this adapter runs in
    */
   async getNativeMemoryPath(): Promise<string | null> {
-    const claudeDir = path.join(os.homedir(), '.claude');
-
-    try {
-      // Claude stores project memory in ~/.claude/projects/{hash}/memory/MEMORY.md
-      const projectsDir = path.join(claudeDir, 'projects');
-      const entries = await fs.readdir(projectsDir);
-
-      // Find the most recently modified project
-      let latestProject: string | null = null;
-      let latestTime = 0;
-
-      for (const entry of entries) {
-        const memoryPath = path.join(projectsDir, entry, 'memory', 'MEMORY.md');
-        try {
-          const stat = await fs.stat(memoryPath);
-          if (stat.mtimeMs > latestTime) {
-            latestTime = stat.mtimeMs;
-            latestProject = memoryPath;
-          }
-        } catch {
-          // Memory file doesn't exist for this project
-        }
-      }
-
-      return latestProject;
-    } catch {
-      return null;
-    }
+    return claudeMemoryPath(process.cwd());
   }
 
   /**

@@ -5,8 +5,8 @@
 
 import * as fs from "fs/promises";
 import * as path from "path";
-import * as os from "os";
 import { isSampleConstitution } from "../core/sample-texts";
+import { claudeMemoryPath } from "../services/claude-memory";
 import { readCapped } from "../services/contained-fs";
 
 export interface IntelligenceCard {
@@ -299,24 +299,14 @@ export async function parseGovernanceJson(governancePath: string): Promise<Intel
 export async function getAllIntelligenceCards(
   projectRoot: string
 ): Promise<IntelligenceCardBudget> {
-  // Determine memory path (Claude Code native location)
-  const homeDir = os.homedir();
-  const projectHash = path.basename(projectRoot).replace(/[^a-zA-Z0-9]/g, "-");
-  const memoryPath = path.join(
-    homeDir,
-    ".claude",
-    "projects",
-    `-home-axw-projects-NXTG-Forge-v3`,
-    "memory",
-    "MEMORY.md"
-  );
+  const memoryPath = await claudeMemoryPath(projectRoot);
 
   // Governance path
   const governancePath = path.join(projectRoot, ".claude", "governance.json");
 
   // Parse all sources
   const [memoryCards, governanceCards] = await Promise.all([
-    parseMemoryMd(memoryPath),
+    memoryPath ? parseMemoryMd(memoryPath) : [],
     parseGovernanceJson(governancePath),
   ]);
 

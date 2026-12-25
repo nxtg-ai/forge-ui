@@ -16,6 +16,7 @@ import express from "express";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { RouteContext } from "../route-context";
+import { claudeMemoryPath, listItemText } from "../../services/claude-memory";
 import { readCapped } from "../../services/contained-fs";
 import { MAX_DIRECTIVE_LENGTH, sanitizeInitText } from "../../services/init/types";
 import { getLogger } from "../../utils/logger";
@@ -172,37 +173,12 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
   // GET /memory-insights - Parse and analyze Claude's native memory file
   router.get("/memory-insights", async (req, res) => {
     try {
-      const os = await import("os");
-      const homeDir = os.default.homedir();
-
-      // Derive Claude memory path from active project root
-      // Claude Code stores memory at ~/.claude/projects/-{path-with-dashes}/memory/MEMORY.md
-      const projectSlug = ctx.projectRoot.replace(/\//g, "-");
-      const projectMemoryPath = path.join(
-        homeDir,
-        `.claude/projects/${projectSlug}/memory/MEMORY.md`,
-      );
-
-      // Also search all memory files as fallback
-      const memoryGlob = path.join(
-        homeDir,
-        ".claude/projects/*/memory/MEMORY.md",
-      );
-      const { glob } = await import("glob");
-      const memoryFiles = await glob(memoryGlob);
-
-      // Prefer project-specific path, then search by project directory name
-      const projectDirName = path.basename(ctx.projectRoot);
+      const memoryPath = await claudeMemoryPath(ctx.projectRoot);
       let memoryContent = "";
-      const targetPath =
-        memoryFiles.find((f) => f.includes(projectSlug)) ||
-        memoryFiles.find((f) => f.includes(projectDirName)) ||
-        projectMemoryPath;
-
       try {
-        memoryContent = await readCapped(targetPath);
+        if (memoryPath) memoryContent = await readCapped(memoryPath);
       } catch {
-        // No memory file found
+        // The project has none, or it cannot be read
       }
 
       // Parse sections from MEMORY.md
@@ -214,6 +190,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
       const lines = memoryContent.replace(/\r/g, "").split("\n");
       let currentSection = "";
       let currentItems: string[] = [];
+      let inItem = false;
       let currentType: "rule" | "decision" | "discovery" | "other" = "other";
 
       for (const line of lines) {
@@ -234,8 +211,15 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
           else if (currentSection.toLowerCase().includes("discovery"))
             currentType = "discovery";
           else currentType = "other";
+          inItem = false;
         } else if (line.startsWith("### ")) {
           currentItems.push(line.replace(/^#+\s*/, ""));
+          inItem = true;
+        } else if (!inItem) {
+          // Most notes of Claude Code are plain lists, often without any "##" above them.
+          const item = listItemText(line);
+          if (item) currentItems.push(item);
+          if (item) currentSection ||= "Notes";
         }
       }
       if (currentSection && currentItems.length > 0) {
@@ -258,7 +242,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
             .filter((s) => s.type === "decision")
             .reduce((sum, s) => sum + s.items.length, 0),
           lastModified: memoryContent.length > 0
-            ? (await fs.stat(targetPath)).mtime.toISOString()
+            ? (await fs.stat(memoryPath!)).mtime.toISOString()
             : null,
         },
         timestamp: new Date().toISOString(),

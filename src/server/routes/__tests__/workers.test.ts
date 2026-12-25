@@ -524,9 +524,10 @@ describe("Worker Routes", () => {
       expect(res.body.success).toBe(true);
       expect(intelligenceInjector.getIntelligenceContext).toHaveBeenCalledWith(
         expect.objectContaining({
+          projectRoot: "/test/project",
           contextKeywords: expect.any(Array),
           maxTokens: 500,
-          minPriority: "high",
+          minPriority: "low",
         })
       );
       expect(intelligenceInjector.injectIntelligence).toHaveBeenCalledWith(

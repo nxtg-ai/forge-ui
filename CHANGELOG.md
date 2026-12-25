@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.21] - 2026-12-25
+
+forge-ui is a **Public preview**. This release uses the notes that Claude Code keeps for the project that is open, and never those of another project. **Upgrade from v3.5.20.**
+
+### Fixed
+
+- Claude Code keeps notes for each project in a `MEMORY.md`. forge-ui looked for that file in a folder of ours and in folders with a similar name, so most projects got none, and some got the notes of another project. Now the Intelligence view, the Memory card and the tasks of the worker pool use the file of the open project or none. They also follow `CLAUDE_CONFIG_DIR`.
+- Plain lists in `MEMORY.md` are read, which is how Claude Code writes most notes. Before, only `###` headings counted for a prompt. The most important lines that fit the task come first, up to about 500 tokens.
+- The Memory card also works when forge-ui is installed without its development packages.
+- While the Dashboard loads, it no longer says that the project has no vision.
+
+### Known issues
+
+- When you have a `~/.claude` folder, which Claude Code makes, forge-ui switches its worker pool off and runs no agent tasks. So the notes reach the prompt of an agent only when you start forge-ui with `FORGE_BACKEND=node-worker`. The Intelligence view and the Memory card show them in every case.
+- The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
+- When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
+- Claude Code uses one notes folder for paths that differ only in signs, for example `my-shop` and `my.shop`. forge-ui cannot tell them apart either.
+- "New Project" does not add a project yet. What you enter replaces the mission and the current focus of the project that is open.
+- Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.
+- In a `VISION.md` from before v3.5.15 that has a backslash in its goals or success metrics, saving one of the two also writes the other anew: "99.9%" becomes 99.9, and free text between the entries is lost. This happens only through the API; the dashboard saves the mission.
+- When you open a project, forge-ui makes a copy of its `governance.json` in `.claude/governance/backups`, also when that holds our old sample text. Git does not see the copies, and the 10 newest are kept.
+- When `forge init` runs after forge-ui, it writes its own `.forge/.gitignore`, and `.forge/governance-runtime.json` shows up in `git status` again.
+- Some values on the dashboard are still fixed and not measured, for example "Velocity". We are working on them.
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.20] - 2026-12-24
 
 forge-ui is a **Public preview**. This release stops forge-ui from writing its own sample text into your projects. **Upgrade from v3.5.19.**

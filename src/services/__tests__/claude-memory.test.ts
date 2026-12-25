@@ -1,0 +1,166 @@
+/**
+ * The notes that Claude Code keeps for a project (MEMORY.md) are found from the folder of that project,
+ * in every place that uses them, and those of another project are never used. NEXUS: GoPMO 1.18.7.7.17.
+ * @vitest-environment node
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import type { AddressInfo } from "node:net";
+import * as nodeOs from "node:os";
+import * as path from "node:path";
+
+vi.unmock("fs");
+vi.unmock("node:fs");
+const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+const home = vi.hoisted(() => ({ dir: "" }));
+vi.mock("os", async (original) => {
+  const os = await original<typeof import("os")>();
+  return { ...os, homedir: () => home.dir, default: { ...os, homedir: () => home.dir } };
+});
+vi.mock("node:os", async (original) => {
+  const os = await original<typeof import("node:os")>();
+  return { ...os, homedir: () => home.dir, default: { ...os, homedir: () => home.dir } };
+});
+
+import { ClaudeCodeAdapter } from "../../adapters/claude-code";
+import { createGovernanceRoutes } from "../../server/routes/governance";
+import type { RouteContext } from "../../server/route-context";
+import { getAllIntelligenceCards } from "../../utils/intelligence-parser";
+import { getIntelligenceContext } from "../../utils/intelligence-injector";
+import { claudeMemoryPath } from "../claude-memory";
+
+let base: string;
+let project: string;
+const notes = (word: string) => `# Memory\n\n## Rules\n\n### Rule ${word}\nYou must wrap ${word} in brown paper before it leaves the shop.\n`;
+/** Notes in the folder that Claude Code uses for a path: every other character becomes "-". */
+const keep = (name: string, word: string, at = path.join(home.dir, ".claude")) => {
+  const dir = path.join(at, "projects", name, "memory");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "MEMORY.md"), notes(word));
+};
+const nameOf = (folder: string) => folder.replace(/[^A-Za-z0-9]/g, "-");
+
+async function card(root: string): Promise<string> {
+  const app = express();
+  app.use("/", createGovernanceRoutes({ projectRoot: root } as unknown as RouteContext));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((ok) => server.once("listening", ok));
+  try {
+    return await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/memory-insights`)).text();
+  } finally {
+    server.close();
+  }
+}
+const PLACES: Record<string, (root: string) => Promise<string>> = {
+  "the prompt of an agent": (projectRoot) => getIntelligenceContext({ projectRoot, minPriority: "low" }),
+  "the Intelligence view": async (root) => JSON.stringify(await getAllIntelligenceCards(root)),
+  "the Memory card": card,
+  "the Claude Code adapter": async (root) => {
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+    try {
+      return JSON.stringify(await new ClaudeCodeAdapter().getMemory());
+    } finally {
+      cwd.mockRestore();
+    }
+  },
+};
+
+beforeEach(() => {
+  base = fs.realpathSync(fs.mkdtempSync(path.join(nodeOs.tmpdir(), "claude-memory-")));
+  home.dir = path.join(base, "home");
+  project = path.join(base, "work", "my_shop.v2");
+  fs.mkdirSync(project, { recursive: true });
+  vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+describe.each(Object.entries(PLACES))("%s", (_place, read) => {
+  it("uses the notes of the open project", async () => {
+    keep(nameOf(project), "BREAD");
+    expect(await read(project)).toContain("BREAD");
+  });
+
+  it.each(["my_shop.v2", "shop"])("uses nobody else's when the project has none: %s", async (name) => {
+    project = path.join(base, "work", name);
+    fs.mkdirSync(project, { recursive: true });
+    keep("-home-axw-projects-NXTG-Forge-v3", "OURS");
+    keep("-somewhere-nxtg-forge-app", "FORGE");
+    keep(`${nameOf(project)}-old`, "LONGER");
+    keep(nameOf(path.join(base, "else", name)), "SAMENAME");
+    keep(nameOf(path.dirname(project)), "PARENT");
+    expect(await read(project)).not.toMatch(/OURS|FORGE|LONGER|SAMENAME|PARENT/);
+  });
+
+  it("follows Claude Code's own configuration folder", async () => {
+    const config = path.join(base, "config");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    keep(nameOf(project), "BREAD", config);
+    keep(nameOf(project), "OLDHOME");
+    const text = await read(project);
+    expect(text).toContain("BREAD");
+    expect(text).not.toContain("OLDHOME");
+  });
+});
+
+describe("the folder", () => {
+  it("is that of the real path, also when the project is opened through a link", async () => {
+    const link = path.join(base, "link");
+    fs.symlinkSync(project, link);
+    const expected = path.join(home.dir, ".claude", "projects", nameOf(project), "memory", "MEMORY.md");
+    expect(await claudeMemoryPath(link)).toBe(expected);
+    expect(await claudeMemoryPath(`${project}/`)).toBe(expected);
+  });
+
+  it("is none when the configuration folder is relative, because that depends on who asks", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "config");
+    expect(await claudeMemoryPath(project)).toBeNull();
+  });
+
+  it("no fixed folder of ours stands in the code", () => {
+    const root = path.resolve(__dirname, "../..");
+    const files = (fs.readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|__tests__/.test(f));
+    expect(files.length).toBeGreaterThan(200);
+    expect(files.filter((f) => /home[-/]axw/.test(fs.readFileSync(path.join(root, f), "utf-8")))).toEqual([]);
+  });
+});
+
+it("the Memory card shows the items of a plain list too, but not those below a ### heading", async () => {
+  keep(nameOf(project), "X");
+  fs.writeFileSync((await claudeMemoryPath(project))!, "# Memory\n\n- [Opening hours](hours.md) — from 7\n\n## Rules\n### Paper\n- brown\n## Decisions\n- no plastic\n");
+  expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({
+    hasMemory: true,
+    totalRules: 1,
+    totalDecisions: 1,
+    sections: [
+      { title: "Notes", items: ["Opening hours — from 7"] },
+      { title: "Rules", items: ["Paper"] },
+      { title: "Decisions", items: ["no plastic"] },
+    ],
+  });
+});
+
+describe("what an agent gets from the notes", () => {
+  const prompt = async (text: string, options = {}) => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, text);
+    return (await getIntelligenceContext({ projectRoot: project, minPriority: "low", ...options })).split("\n").slice(1, -1);
+  };
+
+  it("lines of a plain list, which is what Claude Code writes, without the link targets", async () => {
+    expect(await prompt("# Memory\n\n- [Opening hours](hours.md) — the shop opens at 7\n* Flour must stay dry\n\n## Notes\n\n  - Ana bakes on Mondays\n")).toEqual([
+      "- LEARNING: Flour must stay dry [critical]",
+      "- LEARNING: Opening hours — the shop opens at 7 [low]",
+      "- LEARNING: Ana bakes on Mondays [low]",
+    ]);
+  });
+
+  it("each line once, no code, and the lines of a rule only with the rule", async () => {
+    expect(await prompt("## Rules\n### Paper\n- You must use brown paper\n\n## Notes\n- Decision: no plastic\n```\n- not a note\n```\n- \n")).toEqual([
+      "- RULE: Paper: You must use brown paper [critical]",
+      "- DECISION: Decision: no plastic [high]",
+    ]);
+  });
+});
