@@ -18,7 +18,7 @@ const logger = getLogger("routes:workers");
 
 /** Why there is no pool, in one sentence. The panels show it as it is. */
 export const POOL_OFF =
-  "The worker pool is off, because Claude Code runs its agents itself; to use the pool, start forge-ui with FORGE_BACKEND=node-worker.";
+  "The worker pool is off, because it runs only when you ask for it: start forge-ui with FORGE_BACKEND=node-worker to use it.";
 
 export function createWorkerRoutes(ctx: RouteContext): express.Router {
   const router = express.Router();

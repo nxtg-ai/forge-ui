@@ -44,7 +44,7 @@ export interface NotePart {
 
 /** More of one line than any of the three shows. The patterns below would be slow on a line without end. */
 const LINE_LENGTH = 2000;
-const plainWords = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*(.+?)\*\*/g, "$1").trim();
+const plainWords = (text: string) => text.replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1").replace(/\*\*(.+?)\*\*/g, "$1").trim();
 
 /**
  * The notes of a MEMORY.md in their parts. The one reader of that file: the Memory card, the
@@ -67,8 +67,10 @@ export function readNotes(markdown: string): NotePart[] {
 
   for (const whole of markdown.split(/\r?\n/)) {
     const line = whole.slice(0, LINE_LENGTH);
-    const mark = /^\s*(```|~~~)/.exec(line)?.[1];
-    if (mark && (fence === null || fence === mark)) {
+    // A longer row of marks ends a block, a shorter one is a part of the code in it.
+    const [, mark, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    const turns = fence === null ? mark?.[0] !== "`" || !rest.includes("`") : mark?.startsWith(fence) && rest.trim() === "";
+    if (mark && turns) {
       fence = fence === null ? mark : null;
       lines.push(whole);
       open = false;

@@ -87,7 +87,8 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
   const [reading, setReading] = useState(false);
   /** The person followed the link. Whether they posted anything there cannot be known here. */
   const [followed, setFollowed] = useState(false);
-  const [copied, setCopied] = useState<"text" | "picture" | null>(null);
+  /** What was copied last. A text that was changed after that is not copied. */
+  const [copied, setCopied] = useState<string | File | null>(null);
   const [pictureUrl, setPictureUrl] = useState<string | null>(null);
   const [kept, setKept] = useState<KeptText[]>([]);
 
@@ -115,12 +116,9 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
     if (isOpen) setKept(keptTexts());
   }, [isOpen]);
 
-  const handleClose = useCallback(() => {
+  /** Closes the form and keeps what is in it for the next time. */
+  const close = useCallback(() => {
     setIsOpen(false);
-    setRating(0);
-    setCategory("Feature Request");
-    setDescription("");
-    setScreenshot(null);
     setErrorMessage("");
     setReading(false);
     setFollowed(false);
@@ -128,17 +126,20 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
     onClose?.();
   }, [onClose]);
 
-  /** A click beside the form or the Escape key does not throw away what somebody has written. */
-  const closeIfEmpty = useCallback(() => {
-    if (description.trim() === "" && !screenshot) handleClose();
-  }, [description, screenshot, handleClose]);
+  const clearAndClose = () => {
+    setRating(0);
+    setCategory("Feature Request");
+    setDescription("");
+    setScreenshot(null);
+    close();
+  };
 
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && closeIfEmpty();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [isOpen, closeIfEmpty]);
+  }, [isOpen, close]);
 
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -162,17 +163,17 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
     setKept(keptTexts());
   };
 
-  const copy = async (what: "text" | "picture") => {
+  const copy = async (what: string | File) => {
     setErrorMessage("");
     try {
-      if (what === "text") await navigator.clipboard.writeText(text.body);
-      else if (screenshot) await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(screenshot) })]);
+      if (typeof what === "string") await navigator.clipboard.writeText(what);
+      else await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(what) })]);
       setCopied(what);
     } catch (error) {
       logger.warn("Could not copy:", error);
       setCopied(null);
       setErrorMessage(
-        what === "text"
+        typeof what === "string"
           ? "This browser did not let us copy. Mark the text above and copy it yourself."
           : "This browser did not let us copy the picture. Drag the file into the text field on GitHub.",
       );
@@ -228,7 +229,7 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
               className="fixed inset-0 z-50 flex items-center justify-center p-4"
               data-testid="feedback-around"
-              onClick={(e) => e.target === e.currentTarget && closeIfEmpty()}
+              onClick={(e) => e.target === e.currentTarget && close()}
             >
               <div
                 ref={dialog}
@@ -246,7 +247,7 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
                     </h2>
                     <p className="text-sm text-gray-400 mt-1">Help us improve NXTG-Forge by sharing your thoughts</p>
                   </div>
-                  <button onClick={handleClose} aria-label="Close" className="p-2 rounded-lg hover:bg-gray-800 transition-colors">
+                  <button onClick={close} aria-label="Close" className="p-2 rounded-lg hover:bg-gray-800 transition-colors">
                     <X className="w-5 h-5 text-gray-400" />
                   </button>
                 </div>
@@ -284,8 +285,8 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
                             A link cannot carry a picture. Copy it and paste it into the text on GitHub, or drag the file{" "}
                             <span className="break-all">{screenshot.name}</span> there.
                           </p>
-                          <button type="button" onClick={() => copy("picture")} className={QUIET_BUTTON}>
-                            {copied === "picture" ? "Picture copied" : "Copy picture"}
+                          <button type="button" onClick={() => copy(screenshot)} className={QUIET_BUTTON}>
+                            {copied === screenshot ? "Picture copied" : "Copy picture"}
                           </button>
                         </div>
                       )}
@@ -297,7 +298,7 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
                       {followed && (
                         <p role="status" className="text-sm text-gray-200" data-testid="feedback-followed">
                           GitHub opens in a new tab. Everybody can read your feedback once you press "Start discussion" there; we cannot
-                          see from here whether you did. The text stays here until you close this form.
+                          see from here whether you did. The text stays in this form until you clear it or load the page anew.
                         </p>
                       )}
                     </div>
@@ -418,16 +419,16 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
                   {reading ? (
                     <>
                       {followed && (
-                        <button type="button" onClick={handleClose} className={QUIET_BUTTON}>
+                        <button type="button" onClick={close} className={QUIET_BUTTON}>
                           Close
                         </button>
                       )}
                       <button type="button" onClick={() => show(false)} className={QUIET_BUTTON}>
                         Back
                       </button>
-                      <button type="button" onClick={() => copy("text")} className={MAIN_BUTTON}>
+                      <button type="button" onClick={() => copy(text.body)} className={MAIN_BUTTON}>
                         <Copy className="w-4 h-4" />
-                        {copied === "text" ? "Text copied" : "Copy text"}
+                        {copied === text.body ? "Text copied" : "Copy text"}
                       </button>
                       <a
                         href={link.href}
@@ -443,8 +444,8 @@ export const BetaFeedback: React.FC<BetaFeedbackProps> = ({ onClose, open, showT
                     </>
                   ) : (
                     <>
-                      <button type="button" onClick={handleClose} className={QUIET_BUTTON}>
-                        Cancel
+                      <button type="button" onClick={clearAndClose} className={QUIET_BUTTON}>
+                        {description.trim() === "" && !screenshot ? "Cancel" : "Clear and close"}
                       </button>
                       <button
                         type="button"

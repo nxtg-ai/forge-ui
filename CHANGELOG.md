@@ -34,7 +34,9 @@ forge-ui is a **Public preview**. **The feedback form never worked:** nothing th
 ### Known issues
 
 - The notes reach the prompt of an agent only when the worker pool is on. The Memory card and the Intelligence view show them without that.
-- The Intelligence view shows the beginning of a long section, up to 250 characters.
+- The Intelligence view shows the beginning of a long section, up to 250 characters. The Memory card shows only the heading of a `###` block. The prompt of an agent gets the first 100 characters of each note, and about 500 tokens in all.
+- A task of the worker pool that runs into its time limit is tried again, up to three times.
+- The archive of a release (`.tar.gz`, `.zip`) is the API server only. When you run `npm start` in it and open its address, you get "Cannot GET /". For the dashboard, clone the tag as the README says.
 - The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
 - When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
 - When you type a mission or a directive in one window and open another project in a second window before you save, the text can disappear from the field. It is never saved in the other project.

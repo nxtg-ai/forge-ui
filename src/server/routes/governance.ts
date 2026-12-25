@@ -191,7 +191,8 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
           const type = (["rule", "decision", "discovery"] as const).find((kind) => title.toLowerCase().includes(kind)) ?? "other";
           sections.push({ title, items: [], type });
         }
-        sections.at(-1)?.items.push(...(block === null ? items : [block]));
+        const last = sections[sections.length - 1];
+        last.items = last.items.concat(block ?? items);
       }
       const count = (kind: string) => sections.filter(({ type }) => type === kind).reduce((sum, { items }) => sum + items.length, 0);
       const filled = sections.filter(({ items }) => items.length > 0);

@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, within } from "@testing-library/react";
 import { BetaFeedback } from "../BetaFeedback";
 import { logger } from "../../../utils/browser-logger";
 
@@ -401,19 +401,48 @@ describe("BetaFeedback", () => {
       }
     });
 
-    test("Escape and a click beside the form close it only while it is empty", () => {
-      const onClose = vi.fn();
-      render(<BetaFeedback open onClose={onClose} />);
+    test("closing keeps what was written, and only the button that says so clears it", () => {
+      render(<BetaFeedback />);
+      const openForm = () => fireEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+      openForm();
       write("Good work");
-      fireEvent.keyDown(document, { key: "Escape" });
-      fireEvent.click(screen.getByTestId("feedback-around"));
-      expect(onClose).not.toHaveBeenCalled();
-
-      fireEvent.change(screen.getByLabelText("Description"), { target: { value: "" } });
+      for (const leave of [
+        () => fireEvent.keyDown(document, { key: "Escape" }),
+        () => fireEvent.click(screen.getByTestId("feedback-around")),
+        () => fireEvent.click(screen.getByRole("button", { name: "Close" })),
+        () => {
+          read();
+          fireEvent.keyDown(document, { key: "Escape" });
+        },
+      ]) {
+        leave();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        openForm();
+        expect(screen.getByLabelText("Description")).toHaveValue("Good work");
+      }
       fireEvent.click(screen.getByRole("dialog"));
-      expect(onClose).not.toHaveBeenCalled();
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(onClose).toHaveBeenCalledOnce();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Clear and close" }));
+      openForm();
+      expect(screen.getByLabelText("Description")).toHaveValue("");
+    });
+
+    test("does not call a changed text copied", async () => {
+      let done = () => {};
+      vi.stubGlobal("navigator", { clipboard: { writeText: () => new Promise<void>((ok) => (done = ok)) } });
+      try {
+        render(<BetaFeedback open />);
+        write("First words");
+        read();
+        fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+        fireEvent.click(screen.getByRole("button", { name: "Back" }));
+        write("Other words");
+        read();
+        await act(async () => done());
+        expect(screen.getByRole("button", { name: "Copy text" })).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 
@@ -497,7 +526,7 @@ describe("BetaFeedback", () => {
       const textarea = screen.getByPlaceholderText("Tell us what you think...");
       fireEvent.change(textarea, { target: { value: "Some text" } });
 
-      fireEvent.click(screen.getByText("Cancel"));
+      fireEvent.click(screen.getByText("Clear and close"));
       fireEvent.click(screen.getByRole("button", { name: "Send feedback" }));
 
       expect(screen.getByDisplayValue("Feature Request")).toBeInTheDocument();

@@ -64,6 +64,8 @@ npm install
 npm run dev
 ```
 
+The archive on the release page (`.tar.gz`, `.zip`) is the API server only: `npm start` in it serves no page. For the dashboard, use the clone above.
+
 Runs standalone without the Forge plugin or orchestrator (verified in a clean `node:22-slim` container with `python3`, `make`, and `g++`). With [Forge Orchestrator](https://github.com/nxtg-ai/forge-orchestrator) (L2) installed, the Governance HUD reads live orchestrator state automatically.
 
 ### Sign-In and Network Access

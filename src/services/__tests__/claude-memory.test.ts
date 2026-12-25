@@ -165,6 +165,23 @@ describe("the prompt, the view and the card have the same notes", () => {
     }
   });
 
+  it("four short sentences in one section, and none is cut in silence", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "## Packing\n- Use bags.\n- Use tape.\n- Use string.\n- Use BREAD boxes.\n\n## Long\n" + "One sentence of some length. ".repeat(10));
+    for (const read of Object.values(PLACES).slice(0, 3)) expect(await read(project)).toContain("BREAD");
+    const cards = (await getAllIntelligenceCards(project)).cards;
+    expect(cards.find(({ title }) => title === "Long")?.content).toMatch(/\.\.\.$/);
+  });
+
+  it("a very long file breaks none of them", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "- x\n".repeat(160_000));
+    expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 159_995 }] });
+    const cards = (await getAllIntelligenceCards(project)).cards;
+    expect([cards.length, cards.at(-1)?.content]).toEqual([201, "159800 more notes are in the file."]);
+    expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("LEARNING: x");
+  });
+
   it("and the card says how many it leaves out", async () => {
     keep(nameOf(project), "X");
     const list = (count: number) => Array.from({ length: count }, (_, at) => `- note ${at}\n`).join("");
@@ -192,6 +209,16 @@ describe("readNotes", () => {
   it("takes no code, table, line or comment for a note, and has them in the text", () => {
     const text = "## A\n| a | b |\n|---|---|\n\n---\n* * *\n<!-- hidden -->\n~~~\n- code\n```\n~~~\n#### Deeper\n- kept";
     expect(readNotes(text)).toEqual([{ section: "A", block: null, items: ["kept"], text: text.slice(5) }]);
+  });
+
+  it("ends a block of code only at a row of marks that is long enough", () => {
+    expect(items("````md\n- code\n```\n- code too\n````\n- a note\n```js\n```not the end\n- code again\n```\n- another\n\n```npm test```\n- the last")).toEqual(["a note", "another", "```npm test```", "the last"]);
+  });
+
+  it("is quick with marks that belong to nothing", () => {
+    const from = performance.now();
+    for (const odd of ["[", "**", "[a](", "- ", "> ", "# ", "`"]) readNotes(`${odd.repeat(Math.floor(2000 / odd.length))}\n`.repeat(3000));
+    expect(performance.now() - from).toBeLessThan(1500);
   });
 
   it("has nothing for a file without notes", () => {

@@ -127,11 +127,11 @@ function parseSection(
     return null;
   }
 
-  // Create distilled content (first 2-3 sentences or 200 chars, whichever is shorter)
+  // Create distilled content (all of a short one; of a longer one the first 3 sentences or 250 chars, and "..." for the rest)
   let distilledContent = trimmedContent;
   const sentences = trimmedContent.split(/[.!?]\s+/);
-  if (sentences.length > 3) {
-    distilledContent = sentences.slice(0, 3).join(". ") + ".";
+  if (sentences.length > 3 && trimmedContent.length > 200) {
+    distilledContent = sentences.slice(0, 3).join(". ") + ". ...";
   }
   if (distilledContent.length > 250) {
     distilledContent = distilledContent.substring(0, 247) + "...";
@@ -154,6 +154,9 @@ function parseSection(
   };
 }
 
+/** So many notes without a heading get a card of their own; one more card says how many are left. */
+const LOOSE_NOTES = 200;
+
 /**
  * Parse MEMORY.md file into intelligence cards
  */
@@ -169,9 +172,12 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
       const heading = block ?? section;
       // Notes without a heading of their own are one card each. A heading alone is a note too.
       const found = heading === null
-        ? items.map((item) => parseSection("Notes", item, "native-memory", lastUpdated))
+        ? items.slice(0, LOOSE_NOTES).map((item) => parseSection("Notes", item, "native-memory", lastUpdated))
         : [parseSection(heading, text || heading, "native-memory", lastUpdated)];
-      cards.push(...found.filter((card) => card !== null));
+      if (heading === null && items.length > LOOSE_NOTES) {
+        found.push(parseSection("Notes", `${items.length - LOOSE_NOTES} more notes are in the file.`, "native-memory", lastUpdated));
+      }
+      for (const card of found) if (card) cards.push(card);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {

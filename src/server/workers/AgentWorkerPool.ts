@@ -419,7 +419,7 @@ export class AgentWorkerPool extends EventEmitter {
     });
   }
 
-  /** The worker is done with the task, well or not. It is not tried again: an agent may have done half of it. */
+  /** The worker is done with the task, well or not. It is not tried again here: an agent may have done half of it. */
   private handleTaskComplete(taskId: string, result: TaskResult): void {
     const running = this.runningTasks.get(taskId);
     if (!running) return;
