@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiClient, WSMessageType } from "../services/api-client";
 import type {
+  Goal,
   VisionData,
   ProjectState,
   AgentActivity,
@@ -22,13 +23,16 @@ import type {
  */
 interface BackendVision {
   mission?: string;
-  strategicGoals?: Array<string | { title: string; description: string }>;
+  strategicGoals?: Array<string | { title: string; description: string; status?: string; progress?: number }>;
+  timeframe?: string;
   principles?: string[];
   created?: string;
   updated?: string;
   version?: string | number;
   isSample?: boolean;
 }
+
+const GOAL_STATES = ["in-progress", "completed", "blocked"] as const;
 
 /**
  * Maps backend vision response to frontend VisionData structure
@@ -39,23 +43,26 @@ function mapBackendVisionToFrontend(backendData: BackendVision | null): VisionDa
   return {
     mission: backendData.mission || "",
     goals: (backendData.strategicGoals || []).map(
-      (goal: string | { title: string; description: string }, index: number) => ({
-        id: `goal-${index}`,
-        title: typeof goal === 'string' ? goal : goal.title,
-        description: typeof goal === 'string' ? '' : (goal.description || ''),
-        status: "pending" as const,
-        progress: 0,
-        dependencies: [],
-      }),
+      (goal, index): Goal => {
+        const { title, description, status, progress } = typeof goal === "string" ? { title: goal, description: "" } : { ...goal };
+        return {
+          id: `goal-${index}`,
+          title,
+          description: description || "",
+          status: GOAL_STATES.find((state) => state === status) ?? "pending",
+          progress: progress ?? 0,
+          dependencies: [],
+          // VISION.md has no place for the two: "not-started" and 0 are what the reader fills in.
+          measured: (progress ?? 0) > 0 || GOAL_STATES.some((state) => state === status),
+        };
+      },
     ),
     constraints: backendData.principles || [],
     successMetrics: [],
-    timeframe: "Not set",
-    createdAt: backendData.created ? new Date(backendData.created) : new Date(),
-    lastUpdated: backendData.updated
-      ? new Date(backendData.updated)
-      : new Date(),
-    version: typeof backendData.version === "string" ? 1 : backendData.version,
+    timeframe: backendData.timeframe ?? "",
+    createdAt: backendData.created ? new Date(backendData.created) : undefined,
+    lastUpdated: backendData.updated ? new Date(backendData.updated) : undefined,
+    version: backendData.version,
     isSample: backendData.isSample === true,
   };
 }

@@ -32,6 +32,7 @@ export const GoalsGrid: React.FC<GoalsGridProps> = ({
         status: "pending" as const,
         progress: 0,
         dependencies: [],
+        measured: false,
       };
     }
     return goal;
@@ -64,7 +65,7 @@ export const GoalsGrid: React.FC<GoalsGridProps> = ({
                 px-2 py-1 rounded-lg text-xs font-medium border
                 ${getStatusColor(goal.status)}
               `}>
-                {(goal.status || "pending").replace("-", " ")}
+                {goal.measured === false ? "state not measured" : (goal.status || "pending").replace("-", " ")}
               </span>
               {goal.dependencies && goal.dependencies.length > 0 && (
                 <span className="px-2 py-1 rounded-lg bg-gray-800 text-gray-500
@@ -75,7 +76,7 @@ export const GoalsGrid: React.FC<GoalsGridProps> = ({
               )}
             </div>
             <span className="text-sm font-medium text-gray-300">
-              {goal.progress || 0}%
+              {goal.measured === false ? "—" : `${goal.progress || 0}%`}
             </span>
           </div>
 

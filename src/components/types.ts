@@ -11,7 +11,7 @@ export interface VisionData {
   engagementMode?: EngagementMode;
   createdAt?: Date;
   lastUpdated?: Date;
-  version?: number;
+  version?: number | string;
   /** The text that an older forge-ui wrote into projects without a vision, unchanged */
   isSample?: boolean;
 }
@@ -23,6 +23,8 @@ export interface Goal {
   status: "pending" | "in-progress" | "completed" | "blocked";
   progress: number;
   dependencies: string[];
+  /** False when the vision says neither the state nor the progress, so both are only placeholders. */
+  measured?: boolean;
 }
 
 export interface Metric {

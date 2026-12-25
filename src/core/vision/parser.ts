@@ -144,7 +144,7 @@ export function parseList(content: string): string[] {
       trimmed.startsWith("* ") ||
       /^\d+\. /.test(trimmed)
     ) {
-      const item = trimmed.replace(/^[-*]\s+/, "").replace(/^\d+\.\s+/, "");
+      const item = trimmed.replace(/^(?:[-*]|\d+\.)\s+/, "");
       if (item) items.push(item);
     }
   }

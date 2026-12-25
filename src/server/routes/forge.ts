@@ -7,6 +7,7 @@
 
 import express from "express";
 import type { RouteContext } from "../route-context";
+import { NoPackageJsonError } from "../../services/compliance-service";
 import { rateLimit, writeLimiter, validateRequest, feedbackSchema } from "../middleware";
 import { takingTurns } from "../open-project";
 import { getLogger } from "../../utils/logger";
@@ -497,6 +498,8 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
       const result = await ctx.complianceService.getComplianceReport();
       if (result.ok) {
         res.json(result.value);
+      } else if (result.error instanceof NoPackageJsonError) {
+        res.status(404).json({ error: result.error.message });
       } else {
         logger.error("[Compliance] Report generation failed:", result.error);
         res.status(500).json({ error: "Failed to generate compliance report" });
@@ -514,6 +517,8 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
       if (result.ok) {
         res.setHeader("Content-Type", "application/vnd.cyclonedx+json");
         res.json(result.value);
+      } else if (result.error instanceof NoPackageJsonError) {
+        res.status(404).json({ error: result.error.message });
       } else {
         logger.error("[Compliance] SBOM generation failed:", result.error);
         res.status(500).json({ error: "Failed to generate SBOM" });
@@ -535,6 +540,8 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
           conflicts: result.value.conflicts,
           summary: result.value.summary,
         });
+      } else if (result.error instanceof NoPackageJsonError) {
+        res.status(404).json({ error: result.error.message });
       } else {
         logger.error("[Compliance] Conflicts check failed:", result.error);
         res.status(500).json({ error: "Failed to check license conflicts" });

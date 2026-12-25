@@ -70,7 +70,8 @@ describe("useDashboardData", () => {
     global.fetch = createFetchMock({
       "/api/forge/status": { git: { hasUncommitted: false, modified: 0, untracked: 0 }, tests: { passing: 10, total: 10 }, build: { status: "success" } },
       "/api/vision": { mission: "Build amazing features", goals: ["Goal 1", "Goal 2"], constraints: ["C1"], successMetrics: ["M1"], timeframe: "Q1 2026" },
-      "/api/state": { phase: "building", progress: 50, blockers: [], recentDecisions: [] },
+      "/api/state": { phase: "building", blockers: [], recentDecisions: [] },
+      "/api/governance/state": { workstreams: [{ progress: 100 }, { progress: 1 }, { name: "no progress written" }, { progress: 49 }] },
       "/api/agents/active": [{ id: "agent-1", name: "Agent 1", role: "developer" }],
     });
 
@@ -81,7 +82,8 @@ describe("useDashboardData", () => {
     });
 
     expect(result.current.projectState.phase).toBe("building");
-    expect(result.current.projectState.progress).toBe(50);
+    // The average of the three that have one
+    expect(result.current.projectState).toMatchObject({ progress: 50, progressFrom: 3 });
     expect(result.current.visionData.mission).toBe("Build amazing features");
     expect(result.current.visionData.goals).toHaveLength(2);
     expect(result.current.agents).toHaveLength(1);
@@ -223,6 +225,19 @@ describe("useDashboardData", () => {
     expect(result.current.visionData.pending).toBeFalsy();
   });
 
+  // NEXUS: GoPMO 1.18.7.7.23.
+  it("reads goals and metrics as the server sends them, and the phase that was set", async () => {
+    global.fetch = createFetchMock({
+      "/api/vision": { mission: "Sell", strategicGoals: [{ title: "Open the bar" }], successMetrics: { "cups a day": 50, returns: "few" }, timeframe: "2 weeks" },
+      "/api/state": { metadata: { currentPhase: "testing" } },
+      "/api/forge/status": { health: { score: 70, source: "estimate", factors: [{}, {}] } },
+    });
+    const { result } = renderHook(() => useDashboardData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.visionData).toMatchObject({ goals: ["Open the bar"], successMetrics: ["cups a day", "returns"], timeframe: "2 weeks" });
+    expect(result.current.projectState).toMatchObject({ phase: "testing", healthScore: 70, healthParts: 2 });
+  });
+
   it("should use fallback data when API returns null", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -235,7 +250,8 @@ describe("useDashboardData", () => {
       expect(result.current.loading).toBe(false);
     });
 
-    expect(result.current.projectState.phase).toBe("planning");
+    // Nobody set a phase, and nobody measured a progress.
+    expect(result.current.projectState).toMatchObject({ phase: null, progress: null, progressFrom: 0 });
     expect(result.current.visionData.mission).toBe("");
   });
 
@@ -252,7 +268,9 @@ describe("useDashboardData", () => {
     expect(wsManager.subscribe).toHaveBeenCalledWith("vision.change", expect.any(Function));
     expect(wsManager.subscribe).toHaveBeenCalledWith("runspace.activated", expect.any(Function));
 
-    // Verify it was called exactly 4 times (once per event type)
-    expect(wsManager.subscribe).toHaveBeenCalledTimes(4);
+    expect(wsManager.subscribe).toHaveBeenCalledWith("governance.update", expect.any(Function));
+
+    // Verify it was called exactly 5 times (once per event type)
+    expect(wsManager.subscribe).toHaveBeenCalledTimes(5);
   });
 });

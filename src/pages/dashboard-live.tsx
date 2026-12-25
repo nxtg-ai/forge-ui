@@ -340,7 +340,8 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
   // Announce connection status changes
   useEffect(() => {
     if (connectionState.status === "connected") {
-      setAnnouncement(`Connected to Forge. Latency ${connectionState.latency} milliseconds.`);
+      const { latency } = connectionState;
+      setAnnouncement(`Connected to Forge.${latency > 0 ? ` Latency ${latency} milliseconds.` : ""}`);
     } else if (connectionState.status === "reconnecting") {
       setAnnouncement("Connection lost. Attempting to reconnect.");
     } else if (connectionState.status === "disconnected") {
@@ -352,7 +353,7 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
     <AppShell
       title="Dashboard"
       icon={<BarChart3 className="w-6 h-6" />}
-      badge="Live"
+      badge={isConnected ? "Live" : "Offline"}
       leftPanel={<ContextWindowHUD />}
       rightPanel={<GovernanceHUD />}
       customShortcuts={DASHBOARD_SHORTCUTS}
@@ -562,6 +563,7 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
           healthScore: projectState.healthScore,
           // Provenance travels WITH the number so the estimate label renders.
           healthSource: projectState.healthSource,
+          healthParts: projectState.healthParts,
           lastActivity: new Date(),
         }}
         isExecuting={isExecuting}

@@ -24,7 +24,8 @@ describe("ConstitutionCard", () => {
     answer(true, { success: true });
     render(<ConstitutionCard constitution={constitution} />);
     expect(screen.getByText("No directive yet")).toBeInTheDocument();
-    expect(screen.queryByText(/%|Strategic Vision|Confidence/)).toBeNull();
+    expect(screen.queryByText(/%|Strategic Vision/)).toBeNull();
+    expect(screen.getByText("Confidence: not measured")).toBeInTheDocument();
     save("Sell shoes");
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/api/governance/directive", expect.objectContaining({ method: "PUT", body: JSON.stringify({ directive: "Sell shoes" }) })));
   });
@@ -46,9 +47,28 @@ describe("ConstitutionCard", () => {
     answer(false, { error: "Too many requests" });
     render(<ConstitutionCard constitution={SAMPLE} />);
     expect(screen.getByTestId("constitution-sample-notice")).toHaveTextContent("not about your project");
-    expect(screen.queryByText(/%|Confidence/)).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.getByText("Confidence: not measured")).toBeInTheDocument();
     save("Sell shoes");
     expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests");
+  });
+
+  // GoPMO 1.18.7.7.23: up to v3.5.23 our own setup wrote 100 into every new project.
+  it.each([
+    ["the 100 of our setup", { confidence: 100, updatedBy: "/frg-init wizard" }, null],
+    ["another number after our setup", { confidence: 60, updatedBy: "/frg-init wizard" }, "60%"],
+    ["a person's 100", { confidence: 100, updatedBy: "Ana" }, "100%"],
+    ["a number out of range", { confidence: 250 }, "100%"],
+    ["no number", { confidence: "high" }, null],
+  ])("shows a confidence only when a person wrote it: %s", (_name, constitution, shown) => {
+    render(<ConstitutionCard constitution={{ directive: "Sell", ...constitution } as never} />);
+    if (shown) {
+      expect(screen.getByText(shown)).toBeInTheDocument();
+      expect(screen.getByText("Confidence, as written in governance.json")).toBeInTheDocument();
+    } else {
+      expect(screen.getByText("Confidence: not measured")).toBeInTheDocument();
+      expect(screen.queryByText(/%/)).toBeNull();
+    }
   });
 
   it("shows a person's own values and asks for nothing", () => {

@@ -45,5 +45,7 @@ export interface ProjectContext {
    * (DIRECTIVE-NXTG-20260718-04 item 2, as amended to source labeling).
    */
   healthSource: HealthSource | null;
+  /** How many parts of the estimate were measured. */
+  healthParts?: number;
   lastActivity: Date | null;
 }

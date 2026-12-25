@@ -13,7 +13,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
-import { useResponsiveLayout } from "../components/infinity-terminal/hooks/useResponsiveLayout";
+import { BREAKPOINTS, useResponsiveLayout } from "../components/infinity-terminal/hooks/useResponsiveLayout";
 import type { LayoutConfig } from "../components/infinity-terminal/hooks/useResponsiveLayout";
 
 // Storage keys
@@ -61,15 +61,20 @@ export const LayoutProvider: React.FC<LayoutProviderProps> = ({
   defaultFooterVisible = true,
   onPanelChange,
 }) => {
+  // In a narrow window a panel lies over the page, so both begin closed there, whatever was saved. What
+  // happens there is not saved either: it would open or close the panels of the wide window.
+  const narrowRef = useRef(window.innerWidth < BREAKPOINTS.md);
+  const savedPanel = (key: string, otherwise: boolean) => {
+    const saved = localStorage.getItem(key);
+    return saved !== null ? saved === "true" : otherwise;
+  };
   // Load from localStorage on mount, fallback to defaults
   const [contextPanelVisible, setContextPanelVisibleState] = useState<boolean>(() => {
-    const saved = localStorage.getItem(CONTEXT_PANEL_STORAGE_KEY);
-    return saved !== null ? saved === "true" : defaultContextPanelVisible;
+    return !narrowRef.current && savedPanel(CONTEXT_PANEL_STORAGE_KEY, defaultContextPanelVisible);
   });
 
   const [governancePanelVisible, setGovernancePanelVisibleState] = useState<boolean>(() => {
-    const saved = localStorage.getItem(GOVERNANCE_PANEL_STORAGE_KEY);
-    return saved !== null ? saved === "true" : defaultGovernancePanelVisible;
+    return !narrowRef.current && savedPanel(GOVERNANCE_PANEL_STORAGE_KEY, defaultGovernancePanelVisible);
   });
 
   const [footerVisible, setFooterVisibleState] = useState<boolean>(() => {
@@ -89,13 +94,22 @@ export const LayoutProvider: React.FC<LayoutProviderProps> = ({
     defaultSidebarVisible: contextPanelVisible,
   });
 
+  // The window became narrow or wide
+  const narrow = responsiveLayout.layout.panelMode === "overlay";
+  useEffect(() => {
+    if (narrow === narrowRef.current) return;
+    narrowRef.current = narrow;
+    setContextPanelVisibleState(!narrow && savedPanel(CONTEXT_PANEL_STORAGE_KEY, defaultContextPanelVisible));
+    setGovernancePanelVisibleState(!narrow && savedPanel(GOVERNANCE_PANEL_STORAGE_KEY, defaultGovernancePanelVisible));
+  }, [narrow, defaultContextPanelVisible, defaultGovernancePanelVisible]);
+
   // Persist to localStorage whenever panel visibility changes
   useEffect(() => {
-    localStorage.setItem(CONTEXT_PANEL_STORAGE_KEY, String(contextPanelVisible));
+    if (!narrowRef.current) localStorage.setItem(CONTEXT_PANEL_STORAGE_KEY, String(contextPanelVisible));
   }, [contextPanelVisible]);
 
   useEffect(() => {
-    localStorage.setItem(GOVERNANCE_PANEL_STORAGE_KEY, String(governancePanelVisible));
+    if (!narrowRef.current) localStorage.setItem(GOVERNANCE_PANEL_STORAGE_KEY, String(governancePanelVisible));
   }, [governancePanelVisible]);
 
   useEffect(() => {

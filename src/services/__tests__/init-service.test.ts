@@ -235,6 +235,8 @@ describe("InitService", () => {
       expect(governance.constitution.directive).toBe(directive);
       expect(governance.constitution.vision).toEqual(goals);
       expect(governance.constitution.status).toBe("ACTIVE");
+      // Nobody measured one, so the setup writes none (GoPMO 1.18.7.7.23).
+      expect(governance.constitution).not.toHaveProperty("confidence");
       expect(governance.workstreams).toEqual([]);
     });
   });

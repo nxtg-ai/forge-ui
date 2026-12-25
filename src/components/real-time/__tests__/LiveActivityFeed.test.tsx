@@ -207,7 +207,7 @@ describe("LiveActivityFeed", () => {
       await waitFor(() => {
         expect(screen.getByText("No activities yet")).toBeInTheDocument();
         expect(
-          screen.getByText("Activities will appear here when agents start working")
+          screen.getByText(/Nothing is sent here yet|Connecting to activity stream/)
         ).toBeInTheDocument();
       });
     });

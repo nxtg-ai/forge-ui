@@ -139,6 +139,7 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
         data: {
           decision,
           aligned: result.aligned,
+          checked: result.checked,
           score: result.score,
           violations: result.violations?.map((v: { reason?: string; principle?: string }) => v.reason || v.principle),
           suggestions: result.suggestions,

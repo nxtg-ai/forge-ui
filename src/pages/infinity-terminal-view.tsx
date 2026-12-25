@@ -30,7 +30,7 @@ import {
   ConnectionBadge,
 } from "../components/infinity-terminal";
 import type { SessionState } from "../components/infinity-terminal/InfinityTerminal";
-import type { OracleMessage } from "../components/infinity-terminal/OracleFeedMarquee";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { GovernanceHUD } from "../components/governance";
 import { ContextWindowHUD } from "../components/terminal";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -78,21 +78,8 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate 
   const [reconnectFn, setReconnectFn] = useState<(() => void) | null>(null);
   const [isTerminalExpanded, setIsTerminalExpanded] = useState(false);
 
-  // Mock oracle messages (will be replaced with real data from governance state)
-  const [oracleMessages] = useState<OracleMessage[]>([
-    {
-      id: "1",
-      type: "info",
-      message: "System initialized successfully",
-      timestamp: new Date(),
-    },
-    {
-      id: "2",
-      type: "success",
-      message: "Governance state loaded",
-      timestamp: new Date(),
-    },
-  ]);
+  const terminalConnected = terminalState?.connected === true;
+  const connectionMessage = useConnectionMessage(terminalConnected);
 
   // Check for previous session on mount
   useEffect(() => {
@@ -234,9 +221,9 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate 
         rightPanelTitle="Governance HUD"
         // Footer configuration
         showFooter={footerVisible}
-        sessionName="nxtg-forge-v3"
-        isConnected={true}
-        oracleMessages={oracleMessages}
+        sessionName={terminalState?.sessionName || "No session"}
+        isConnected={terminalConnected}
+        oracleMessages={connectionMessage}
         onToggleContext={toggleContextPanel}
         onToggleGovernance={toggleGovernancePanel}
         contextVisible={contextPanelVisible}

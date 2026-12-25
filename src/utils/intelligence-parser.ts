@@ -154,8 +154,8 @@ function parseSection(
   };
 }
 
-/** So many notes without a heading get a card of their own; one more card says how many are left. */
-const LOOSE_NOTES = 200;
+/** So many cards a file gets at most; one more says how many notes are left. */
+const MAX_CARDS = 200;
 
 /**
  * Parse MEMORY.md file into intelligence cards
@@ -168,16 +168,16 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
     const stats = await fs.stat(memoryPath);
     const lastUpdated = stats.mtime.toISOString();
 
-    for (const { section, block, items, text } of readNotes(content)) {
+    // Notes without a heading of their own are one card each. A heading alone is a note too.
+    const notes = readNotes(content).flatMap(({ section, block, items, text }) => {
       const heading = block ?? section;
-      // Notes without a heading of their own are one card each. A heading alone is a note too.
-      const found = heading === null
-        ? items.slice(0, LOOSE_NOTES).map((item) => parseSection("Notes", item, "native-memory", lastUpdated))
-        : [parseSection(heading, text || heading, "native-memory", lastUpdated)];
-      if (heading === null && items.length > LOOSE_NOTES) {
-        found.push(parseSection("Notes", `${items.length - LOOSE_NOTES} more notes are in the file.`, "native-memory", lastUpdated));
-      }
-      for (const card of found) if (card) cards.push(card);
+      return heading === null ? items.map((item) => ["Notes", item]) : [[heading, text || heading]];
+    });
+    const shown = notes.slice(0, MAX_CARDS);
+    if (notes.length > MAX_CARDS) shown.push(["Notes", `${notes.length - MAX_CARDS} more notes are in the file.`]);
+    for (const [heading, text] of shown) {
+      const card = parseSection(heading, text, "native-memory", lastUpdated);
+      if (card) cards.push(card);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {

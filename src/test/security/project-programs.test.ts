@@ -317,7 +317,7 @@ describe("git still answers for ordinary projects", () => {
     put("folder/one", "1");
     put("folder/two", "2");
     const { live, status, commands } = await askGit();
-    expect(status).toEqual({ branch: "main", ahead: 1, behind: 0, staged: 2, modified: 2, untracked: 3, hasUncommitted: true });
+    expect(status).toEqual({ branch: "main", ahead: 1, behind: 0, staged: 2, modified: 2, untracked: 3, hasUncommitted: true, measured: true, followsRemote: true });
     expect(live).toMatchObject({ branch: "main", ahead: 1, behind: 0, uncommittedCount: 7, lastCommit: { message: "two, not pushed", author: "t" } });
     expect(live.lastCommit?.hash).toBe(git("rev-parse", "HEAD").slice(0, 7));
     expect(commands[0].data.output).toContain("Ahead of remote: 1 commits");

@@ -42,7 +42,6 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { ProgressBar } from "../components/ui/ProgressBar";
 
 // ============= Types =============
 
@@ -51,7 +50,6 @@ interface Architect {
   name: string;
   specialty: string;
   avatar: string;
-  confidence: number;
 }
 
 interface Message {
@@ -85,28 +83,24 @@ const DEMO_ARCHITECTS: Architect[] = [
     name: "System Architect",
     specialty: "Distributed Systems",
     avatar: "SA",
-    confidence: 92,
   },
   {
     id: "sec-arch",
     name: "Security Architect",
     specialty: "Security & Compliance",
     avatar: "SC",
-    confidence: 88,
   },
   {
     id: "data-arch",
     name: "Data Architect",
     specialty: "Data Flow & Storage",
     avatar: "DA",
-    confidence: 85,
   },
   {
     id: "cloud-arch",
     name: "Cloud Architect",
     specialty: "Infrastructure & DevOps",
     avatar: "CA",
-    confidence: 90,
   },
 ];
 
@@ -415,14 +409,7 @@ const ArchitectDemo: React.FC = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-2 text-xs">
-                        <ProgressBar
-                          value={architect.confidence}
-                          max={100}
-                          className="flex-1 h-1"
-                          fillColor="bg-gradient-to-r from-blue-500 to-green-500"
-                          animated={false}
-                        />
-                        <span className="text-gray-400">{architect.confidence}%</span>
+                        <span className="text-gray-400">Confidence: not measured</span>
                       </div>
                       {isTyping === architect.id && (
                         <div className="mt-2 text-xs text-purple-400 italic flex items-center gap-1">

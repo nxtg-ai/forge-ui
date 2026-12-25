@@ -324,8 +324,8 @@ describe("ChiefOfStaffDashboard", () => {
       );
 
       expect(screen.getByText("Q1 2026")).toBeInTheDocument();
-      expect(screen.getByText("2 defined")).toBeInTheDocument();
-      expect(screen.getByText("2 tracked")).toBeInTheDocument();
+      // Goals and metrics: both are counted, nobody tracks them.
+      expect(screen.getAllByText("2 written")).toHaveLength(2);
     });
 
     test("displays timeframe for founder mode", () => {
@@ -562,7 +562,7 @@ describe("ChiefOfStaffDashboard", () => {
         />
       );
 
-      expect(screen.getByText("All systems optimal")).toBeInTheDocument();
+      expect(screen.getByText("Good")).toBeInTheDocument();
     });
 
     test("displays health status for medium score", () => {

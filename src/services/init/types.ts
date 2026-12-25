@@ -72,7 +72,6 @@ export interface GovernanceConstitution {
   directive: string;
   vision: string[];
   status: string;
-  confidence: number;
   updatedBy: string;
   updatedAt: string;
 }

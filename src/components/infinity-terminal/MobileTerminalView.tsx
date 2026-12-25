@@ -244,11 +244,11 @@ const QuickStatsPanel: React.FC<{ isConnected: boolean }> = ({
     <div className="grid grid-cols-2 gap-2">
       <div className="bg-gray-800/50 rounded-lg p-3">
         <p className="text-xs text-gray-500">Session</p>
-        <p className="text-sm font-mono text-white truncate">nxtg-forge-main</p>
+        <p className="text-sm font-mono text-white truncate">not measured</p>
       </div>
       <div className="bg-gray-800/50 rounded-lg p-3">
         <p className="text-xs text-gray-500">Uptime</p>
-        <p className="text-sm font-mono text-white">2h 34m</p>
+        <p className="text-sm font-mono text-white">not measured</p>
       </div>
     </div>
 

@@ -20,14 +20,16 @@ import { logger } from "../../utils/browser-logger";
 
 interface ContextFile {
   path: string;
-  tokens: number;
+  /** Null when nobody counted them. */
+  tokens: number | null;
   status: "reading" | "analyzing" | "complete";
   lastAccessed: Date;
 }
 
 interface ContextData {
   files: ContextFile[];
-  totalTokens: number;
+  /** Null until an event from a session brings a count. */
+  totalTokens: number | null;
   maxTokens: number;
   currentThought: string;
 }
@@ -41,7 +43,7 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
 }) => {
   const [contextData, setContextData] = useState<ContextData>({
     files: [],
-    totalTokens: 0,
+    totalTokens: null,
     maxTokens: 200000,
     currentThought: "",
   });
@@ -90,7 +92,7 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
                   status: string;
                 }) => ({
                   path: task.description || `Task ${task.id}`,
-                  tokens: Math.floor(Math.random() * 5000) + 1000, // Estimated
+                  tokens: null,
                   status:
                     task.status === "completed"
                       ? "complete"
@@ -104,7 +106,6 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
               setContextData((prev) => ({
                 ...prev,
                 files: taskFiles,
-                totalTokens: taskFiles.reduce((sum, f) => sum + f.tokens, 0),
               }));
             }
           }
@@ -146,9 +147,10 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
     return "bg-red-500";
   };
 
-  const getFileIntensity = (tokens: number) => {
+  const getFileIntensity = (tokens: number | null) => {
+    if (tokens === null) return "bg-gray-800/50 border-gray-700";
     const maxFileTokens = Math.max(
-      ...contextData.files.map((f) => f.tokens),
+      ...contextData.files.map((f) => f.tokens ?? 0),
       1,
     );
     const intensity = (tokens / maxFileTokens) * 100;
@@ -186,7 +188,7 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
           <div className="text-xs text-gray-500">
             {sessionInfo ? (
               <span title={`Session: ${sessionInfo.sessionId}`}>
-                {sessionInfo.messageCount} messages
+                {sessionInfo.messageCount > 0 ? `${sessionInfo.messageCount} messages` : "messages not measured"}
               </span>
             ) : (
               <span>{contextData.files.length} files</span>
@@ -206,7 +208,7 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
             <div className="flex items-center justify-between">
               <span>Last Active:</span>
               <span className="text-gray-300">
-                {new Date(sessionInfo.lastInteraction).toLocaleTimeString()}
+                {sessionInfo.messageCount > 0 ? new Date(sessionInfo.lastInteraction).toLocaleTimeString() : "not measured"}
               </span>
             </div>
           </div>
@@ -217,8 +219,9 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
           <div className="flex items-center justify-between text-xs">
             <span className="text-gray-400">Token Usage</span>
             <span className="font-mono text-gray-300">
-              {contextData.totalTokens.toLocaleString()} /{" "}
-              {contextData.maxTokens.toLocaleString()}
+              {contextData.totalTokens === null
+                ? "not measured"
+                : `${contextData.totalTokens.toLocaleString()} / ${contextData.maxTokens.toLocaleString()}`}
             </span>
           </div>
           <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
@@ -230,7 +233,7 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
             />
           </div>
           <div className="text-xs text-gray-500">
-            {tokenPercentage.toFixed(1)}% capacity
+            {contextData.totalTokens === null ? "No session reports its tokens to forge-ui." : `${tokenPercentage.toFixed(1)}% capacity`}
           </div>
         </div>
       </div>
@@ -291,16 +294,16 @@ export const ContextWindowHUD: React.FC<ContextWindowHUDProps> = React.memo(({
                       </div>
                       <div className="flex items-center gap-2 ml-2">
                         <span className="text-xs text-gray-500 font-mono">
-                          {file.tokens.toLocaleString()}
+                          {file.tokens === null ? "not measured" : file.tokens.toLocaleString()}
                         </span>
                         <div
                           className="w-12 h-1.5 bg-gray-800 rounded-full overflow-hidden"
-                          title={`${(contextData.maxTokens > 0 ? (file.tokens / contextData.maxTokens) * 100 : 0).toFixed(1)}% of total`}
+                          title={`${(contextData.maxTokens > 0 ? ((file.tokens ?? 0) / contextData.maxTokens) * 100 : 0).toFixed(1)}% of total`}
                         >
                           <div
                             className={`h-full ${getTokenColor()}`}
                             style={{
-                              width: `${contextData.maxTokens > 0 ? (file.tokens / contextData.maxTokens) * 100 : 0}%`,
+                              width: `${contextData.maxTokens > 0 ? ((file.tokens ?? 0) / contextData.maxTokens) * 100 : 0}%`,
                             }}
                           />
                         </div>

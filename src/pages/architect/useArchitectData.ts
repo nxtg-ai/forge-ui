@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { apiClient } from "../../services/api-client";
 import { logger } from "../../utils/browser-logger";
-import type { ArchitectDecision, ImpactAnalysis } from "./types";
+import type { ArchitectDecision } from "./types";
 
 interface UseArchitectDataProps {
   isConnected: boolean;
@@ -24,16 +24,12 @@ interface UseArchitectDataReturn {
   decisions: ArchitectDecision[];
   loading: boolean;
   selectedDecision: ArchitectDecision | null;
-  impactAnalysis: ImpactAnalysis | null;
-  impactLoading: boolean;
   fetchDecisions: () => Promise<void>;
   handleSelectDecision: (decision: ArchitectDecision) => void;
-  handleProposalSubmit: (proposal: Partial<ArchitectDecision>) => Promise<void>;
   handleApprove: () => Promise<void>;
   handleReject: () => Promise<void>;
   setSelectedDecision: (decision: ArchitectDecision | null) => void;
   setDecisions: React.Dispatch<React.SetStateAction<ArchitectDecision[]>>;
-  isSubmitting: boolean;
   isApproving: boolean;
 }
 
@@ -47,9 +43,6 @@ export function useArchitectData({
   const [decisions, setDecisions] = useState<ArchitectDecision[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedDecision, setSelectedDecision] = useState<ArchitectDecision | null>(null);
-  const [impactAnalysis, setImpactAnalysis] = useState<ImpactAnalysis | null>(null);
-  const [impactLoading, setImpactLoading] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
 
   // Fetch decisions
@@ -108,53 +101,7 @@ export function useArchitectData({
   // Handle decision selection
   const handleSelectDecision = useCallback((decision: ArchitectDecision) => {
     setSelectedDecision(decision);
-
-    // Generate mock impact analysis
-    setImpactLoading(true);
-    setTimeout(() => {
-      setImpactAnalysis({
-        performance: Math.floor(Math.random() * 30) + 70,
-        scalability: Math.floor(Math.random() * 30) + 70,
-        maintainability: Math.floor(Math.random() * 30) + 70,
-        security: Math.floor(Math.random() * 30) + 70,
-        cost: Math.floor(Math.random() * 30) + 70,
-        timeline: Math.floor(Math.random() * 30) + 70,
-        risks: [
-          "Increased complexity in initial implementation",
-          "Team learning curve for new patterns",
-        ],
-        opportunities: [
-          "Better long-term maintainability",
-          "Improved system resilience",
-        ],
-      });
-      setImpactLoading(false);
-    }, 500);
   }, []);
-
-  // Submit proposal
-  const handleProposalSubmit = useCallback(async (proposal: Partial<ArchitectDecision>) => {
-    setIsSubmitting(true);
-    try {
-      const response = await apiClient.proposeArchitecture(proposal);
-      if (response.success) {
-        toast.success("Proposal submitted", { message: "Your architecture decision has been proposed" });
-        await fetchDecisions();
-
-        // Broadcast via WebSocket
-        if (isConnected) {
-          sendMessage({ type: "decision.made", payload: response.data });
-        }
-      } else {
-        throw new Error(response.error);
-      }
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      toast.error("Failed to submit proposal", { message: errorMessage });
-    } finally {
-      setIsSubmitting(false);
-    }
-  }, [fetchDecisions, isConnected, sendMessage, toast]);
 
   // Approve decision
   const handleApprove = useCallback(async () => {
@@ -222,16 +169,12 @@ export function useArchitectData({
     decisions,
     loading,
     selectedDecision,
-    impactAnalysis,
-    impactLoading,
     fetchDecisions,
     handleSelectDecision,
-    handleProposalSubmit,
     handleApprove,
     handleReject,
     setSelectedDecision,
     setDecisions,
-    isSubmitting,
     isApproving,
   };
 }

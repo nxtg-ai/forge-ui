@@ -187,7 +187,9 @@ describe("the prompt, the view and the card have the same notes", () => {
     fs.writeFileSync((await claudeMemoryPath(project))!, "### x\n".repeat(100_000));
     const from = performance.now();
     expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 99_995 }] });
-    expect((await getAllIntelligenceCards(project)).cards).toHaveLength(100_000);
+    // 200 cards and one that says how many more there are: 100,000 made an answer of 19 MB.
+    const cards = (await getAllIntelligenceCards(project)).cards;
+    expect([cards.length, cards.at(-1)?.content]).toEqual([201, "99800 more notes are in the file."]);
     expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("RULE: x");
     expect(performance.now() - from).toBeLessThan(5_000);
   });

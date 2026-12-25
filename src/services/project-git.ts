@@ -199,6 +199,8 @@ export interface ProjectGitStatus {
   branch: string;
   ahead: number;
   behind: number;
+  /** Whether the branch follows one of a remote. Without that, ahead and behind are not known. */
+  followsRemote: boolean;
   staged: number;
   modified: number;
   untracked: number;
@@ -206,7 +208,7 @@ export interface ProjectGitStatus {
 
 /** Counts only: no file name leaves this function. */
 export async function projectGitStatus(root: string): Promise<ProjectGitStatus> {
-  const result: ProjectGitStatus = { branch: "unknown", ahead: 0, behind: 0, staged: 0, modified: 0, untracked: 0 };
+  const result: ProjectGitStatus = { branch: "unknown", ahead: 0, behind: 0, followsRemote: false, staged: 0, modified: 0, untracked: 0 };
   const records = (await projectGit(root, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")).split("\0");
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
@@ -215,7 +217,7 @@ export async function projectGitStatus(root: string): Promise<ProjectGitStatus> 
       result.branch = head === "(detached)" ? "HEAD" : head;
     } else if (record.startsWith("# branch.ab ")) {
       const match = /\+(\d+) -(\d+)/.exec(record);
-      if (match) [result.ahead, result.behind] = [Number(match[1]), Number(match[2])];
+      if (match) [result.ahead, result.behind, result.followsRemote] = [Number(match[1]), Number(match[2]), true];
     } else if (record.startsWith("? ")) {
       result.untracked++;
     } else if (/^[12u] /.test(record)) {

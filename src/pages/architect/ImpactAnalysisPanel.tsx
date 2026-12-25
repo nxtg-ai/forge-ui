@@ -18,8 +18,9 @@ import type { ArchitectDecision, ImpactAnalysis } from "./types";
 
 interface ImpactAnalysisPanelProps {
   decision: ArchitectDecision | null;
-  analysis: ImpactAnalysis | null;
-  loading: boolean;
+  /** Nothing in forge-ui makes one yet; without it each line says that it is not measured. */
+  analysis?: ImpactAnalysis | null;
+  loading?: boolean;
 }
 
 export const ImpactAnalysisPanel: React.FC<ImpactAnalysisPanelProps> = ({
@@ -48,14 +49,14 @@ export const ImpactAnalysisPanel: React.FC<ImpactAnalysisPanelProps> = ({
     );
   }
 
-  const metrics = analysis ? [
-    { label: "Performance", value: analysis.performance, color: "from-blue-500 to-cyan-500" },
-    { label: "Scalability", value: analysis.scalability, color: "from-green-500 to-emerald-500" },
-    { label: "Maintainability", value: analysis.maintainability, color: "from-purple-500 to-pink-500" },
-    { label: "Security", value: analysis.security, color: "from-red-500 to-orange-500" },
-    { label: "Cost Efficiency", value: analysis.cost, color: "from-yellow-500 to-amber-500" },
-    { label: "Timeline", value: analysis.timeline, color: "from-cyan-500 to-blue-500" },
-  ] : [];
+  const metrics = [
+    { label: "Performance", value: analysis?.performance, color: "from-blue-500 to-cyan-500" },
+    { label: "Scalability", value: analysis?.scalability, color: "from-green-500 to-emerald-500" },
+    { label: "Maintainability", value: analysis?.maintainability, color: "from-purple-500 to-pink-500" },
+    { label: "Security", value: analysis?.security, color: "from-red-500 to-orange-500" },
+    { label: "Cost Efficiency", value: analysis?.cost, color: "from-yellow-500 to-amber-500" },
+    { label: "Timeline", value: analysis?.timeline, color: "from-cyan-500 to-blue-500" },
+  ];
 
   return (
     <div className="p-4 space-y-6" data-testid="impact-analysis-panel">
@@ -70,7 +71,7 @@ export const ImpactAnalysisPanel: React.FC<ImpactAnalysisPanelProps> = ({
             <div key={metric.label} className="space-y-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-gray-400">{metric.label}</span>
-                <span className="text-gray-200 font-medium">{metric.value ?? 0}%</span>
+                <span className="text-gray-200 font-medium">{metric.value === undefined ? "not measured" : `${metric.value}%`}</span>
               </div>
               <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
                 <motion.div

@@ -212,7 +212,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
                 Analyzing Your Project...
               </h2>
               <p className="text-gray-400">
-                Our AI is selecting the perfect MCP servers for your vision
+                Claude reads your five answers and picks MCP servers that could fit
               </p>
             </div>
           </div>

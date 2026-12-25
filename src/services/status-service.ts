@@ -3,7 +3,7 @@
  * Gathers comprehensive project state for /frg-status command
  */
 
-import { isSampleConstitution } from "../core/sample-texts";
+import { isSampleConstitution, writtenConfidence } from "../core/sample-texts";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { readCapped } from "./contained-fs";
@@ -45,6 +45,9 @@ export interface GitStatus {
   modified: number;
   untracked: number;
   hasUncommitted: boolean;
+  /** Whether git was read here at all, and whether the branch follows one of a remote. */
+  measured: boolean;
+  followsRemote: boolean;
   /** Set when git was not run in this project, and why. The counts are 0 then. */
   notMeasured?: string;
 }
@@ -105,7 +108,8 @@ export interface ForgeStatus {
 }
 
 export interface ProjectHealth {
-  score: number;
+  /** Null when nothing could be measured. */
+  score: number | null;
   factors: { label: string; value: number; max: number }[];
   source: HealthSource;
   summary?: string;
@@ -132,12 +136,15 @@ export interface LiveContext {
     uncommittedCount: number;
     ahead: number;
     behind: number;
+    /** Whether git was read here at all, and whether the branch follows one of a remote. */
+    measured?: boolean;
+    followsRemote?: boolean;
     /** Set when git was not run in this project, and why. The counts are 0 then. */
     notMeasured?: string;
   };
   tests: LiveTestResults;
   health: {
-    score: number;
+    score: number | null;
     factors: { label: string; value: number; max: number }[];
     /**
      * Where the score came from. "orchestrator" is the canonical source
@@ -214,14 +221,20 @@ export class StatusService {
       // project in full rather than a blend of two.
       const root = this.currentRoot;
 
-      const [git, tests, build, governance, agents] = await Promise.all([
+      const [git, coverage, results, build, governance, agents] = await Promise.all([
         this.getGitStatus(root),
         this.getTestCoverage(root),
+        this.getCachedTestResults(root),
         this.getBuildStatus(root),
         this.getGovernanceHealth(root),
         this.getAgentAvailability(root),
       ]);
 
+      const tests: TestCoverage = {
+        ...coverage,
+        passing: results.passing,
+        total: results.passing + results.failing + results.skipped,
+      };
       const health = await this.resolveHealth(
         root,
         {
@@ -230,13 +243,10 @@ export class StatusService {
           uncommittedCount: git.staged + git.modified + git.untracked,
           ahead: git.ahead,
           behind: git.behind,
+          measured: git.measured,
+          followsRemote: git.followsRemote,
         },
-        {
-          passing: tests.passing,
-          failing: Math.max(0, tests.total - tests.passing),
-          skipped: 0,
-          lastRun: null,
-        },
+        results,
         governance,
       );
 
@@ -275,6 +285,7 @@ export class StatusService {
 
       return {
         ...status,
+        measured: true,
         hasUncommitted: status.modified + status.staged + status.untracked > 0,
       };
     } catch (error) {
@@ -287,6 +298,8 @@ export class StatusService {
         modified: 0,
         untracked: 0,
         hasUncommitted: false,
+        measured: false,
+        followsRemote: false,
         ...(error instanceof GitNotMeasuredError ? { notMeasured: error.message } : {}),
       };
     }
@@ -314,7 +327,7 @@ export class StatusService {
           statements: Math.round(total.statements.pct || 0),
           functions: Math.round(total.functions.pct || 0),
           branches: Math.round(total.branches.pct || 0),
-          passing: 0, // Will be updated by actual test run
+          passing: 0,
           total: 0,
         };
       } catch {
@@ -410,7 +423,7 @@ export class StatusService {
           | "blocked"
           | "pending"
           | "unknown",
-        confidence: constitution?.confidence ?? null,
+        confidence: writtenConfidence(constitution),
         workstreamsActive: activeWorkstreams.length,
         workstreamsBlocked: blockedWorkstreams.length,
         tasksPending,
@@ -522,6 +535,8 @@ export class StatusService {
       uncommittedCount: 0,
       ahead: 0,
       behind: 0,
+      measured: false,
+      followsRemote: false,
     };
     try {
       const status = await projectGitStatus(root);
@@ -536,6 +551,8 @@ export class StatusService {
         uncommittedCount: status.modified + status.staged + status.untracked,
         ahead: status.ahead,
         behind: status.behind,
+        measured: true,
+        followsRemote: status.followsRemote,
       };
     } catch (error) {
       // not a git repo - defaults are fine
@@ -638,7 +655,8 @@ export class StatusService {
    * Derive a 0-100 health score from operational data.
    *
    * FALLBACK ONLY — this is not the canonical score. Anything surfacing it
-   * must label it as an estimate (see resolveHealth).
+   * must label it as an estimate (see resolveHealth). A part that nobody measured is left out: it gives
+   * no points and takes none, and the screen says how many of the ESTIMATE_PARTS (types/health.ts) there are.
    */
   private computeHealthScore(
     git: LiveContext["git"],
@@ -646,36 +664,24 @@ export class StatusService {
     governance: GovernanceHealth,
   ): Omit<LiveContext["health"], "source" | "summary"> {
     const factors: { label: string; value: number; max: number }[] = [];
+    const add = (label: string, value: number, max: number) =>
+      factors.push({ label, value: Math.round(Math.max(0, Math.min(max, value))), max });
 
-    // Git hygiene (30 pts): lose points for large uncommitted counts
-    const gitScore = Math.max(0, 30 - git.uncommittedCount * 3);
-    factors.push({ label: "Git hygiene", value: gitScore, max: 30 });
-
-    // Test health (30 pts): ratio of passing to total
+    // Loses points for many uncommitted files
+    if (git.measured) add("Git hygiene", 30 - git.uncommittedCount * 3, 30);
+    // How many of the tests pass
     const totalTests = tests.passing + tests.failing + tests.skipped;
-    const testScore =
-      totalTests > 0 ? Math.round((tests.passing / totalTests) * 30) : 15;
-    factors.push({ label: "Test health", value: testScore, max: 30 });
-
-    // Governance (20 pts): based on confidence and blocked workstreams. Without a recorded
-    // confidence there is nothing to rate, and the score counts what the other factors give.
+    if (totalTests > 0) add("Test health", (tests.passing / totalTests) * 30, 30);
+    // The confidence (0 to 100) that a person wrote, less the blocked workstreams
     if (governance.confidence !== null) {
-      const govScore = Math.round(governance.confidence * 20) -
-        governance.workstreamsBlocked * 5;
-      factors.push({
-        label: "Governance",
-        value: Math.max(0, Math.min(20, govScore)),
-        max: 20,
-      });
+      add("Governance", (governance.confidence / 100) * 20 - governance.workstreamsBlocked * 5, 20);
     }
+    // Loses points when the branch is behind its remote
+    if (git.measured && git.followsRemote) add("Sync status", 20 - git.behind * 5, 20);
 
-    // Sync status (20 pts): lose points if behind remote
-    const syncScore = Math.max(0, 20 - git.behind * 5);
-    factors.push({ label: "Sync status", value: syncScore, max: 20 });
-
+    if (factors.length === 0) return { score: null, factors };
     const possible = factors.reduce((sum, f) => sum + f.max, 0);
-    const score = Math.round((factors.reduce((sum, f) => sum + f.value, 0) / possible) * 100);
-    return { score: Math.min(100, Math.max(0, score)), factors };
+    return { score: Math.round((factors.reduce((sum, f) => sum + f.value, 0) / possible) * 100), factors };
   }
 
   /**
@@ -691,16 +697,14 @@ export class StatusService {
 
     // Test info
     if (status.tests.total > 0) {
-      const coverage = status.tests.lines;
-      lines.push(
-        `Tests: ${status.tests.passing} passing (${coverage}% coverage)`,
-      );
+      lines.push(`Tests: ${status.tests.passing} of ${status.tests.total} pass`);
     } else {
-      lines.push("Tests: No coverage data");
+      lines.push("Tests: not measured");
     }
+    if (status.tests.lines > 0) lines.push(`Coverage: ${status.tests.lines}% of the lines`);
 
-    // Build status
-    lines.push(`Build: ${status.build.status.toUpperCase()}`);
+    // Only looked for, never run
+    lines.push(status.build.status === "ok" ? "Build: there is a dist folder, not checked" : "Build: not measured");
 
     // Governance
     lines.push(`Governance: ${status.governance.status.toUpperCase()}`);

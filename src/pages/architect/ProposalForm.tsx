@@ -5,20 +5,15 @@
 
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { Plus, Send, RefreshCw } from "lucide-react";
+import { Plus, Send } from "lucide-react";
 import type { ArchitectDecision } from "./types";
 
 interface ProposalFormProps {
-  onSubmit: (proposal: Partial<ArchitectDecision>) => Promise<void>;
   onCancel: () => void;
-  isSubmitting: boolean;
 }
 
-export const ProposalForm: React.FC<ProposalFormProps> = ({
-  onSubmit,
-  onCancel,
-  isSubmitting,
-}) => {
+/** forge-ui has no place for proposals yet. The form says so before somebody writes, and keeps the text. */
+export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [approach, setApproach] = useState("");
@@ -26,18 +21,11 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({
   const [impact, setImpact] = useState<ArchitectDecision["impact"]>("medium");
   const [tradeoffs, setTradeoffs] = useState("");
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const [asked, setAsked] = useState(false);
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    await onSubmit({
-      title,
-      description,
-      approach,
-      rationale,
-      impact,
-      tradeoffs: tradeoffs.split("\n").filter((t) => t.trim()),
-      status: "proposed",
-      proposedAt: new Date(),
-    });
+    setAsked(true);
   };
 
   return (
@@ -53,6 +41,9 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({
         <Plus className="w-5 h-5 text-purple-400" />
         New Architecture Proposal
       </h3>
+      <p className="text-sm text-amber-400" data-testid="proposal-preview-notice">
+        Preview: proposals are not saved yet. Copy what you want to keep.
+      </p>
 
       <div>
         <label className="block text-sm font-medium text-gray-400 mb-1">Title</label>
@@ -149,23 +140,14 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({
       <div className="flex gap-3 pt-2">
         <button
           type="submit"
-          disabled={isSubmitting || !title.trim() || !approach.trim()}
+          disabled={!title.trim() || !approach.trim()}
           className="flex-1 px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-700
                      disabled:cursor-not-allowed text-white rounded-lg font-medium
                      transition-all flex items-center justify-center gap-2"
           data-testid="proposal-submit-btn"
         >
-          {isSubmitting ? (
-            <>
-              <RefreshCw className="w-4 h-4 animate-spin" />
-              Submitting...
-            </>
-          ) : (
-            <>
-              <Send className="w-4 h-4" />
-              Submit Proposal
-            </>
-          )}
+          <Send className="w-4 h-4" />
+          Submit Proposal
         </button>
         <button
           type="button"
@@ -177,6 +159,11 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({
           Cancel
         </button>
       </div>
+      {asked && (
+        <p role="alert" className="text-sm text-amber-400">
+          Not saved: forge-ui has no place for proposals yet. Your text is still here, so you can copy it.
+        </p>
+      )}
     </motion.form>
   );
 };

@@ -48,6 +48,14 @@ import {
 
 const logger = new Logger("VisionManager");
 
+type ClientVision = Omit<CanonicalVision, "version" | "updated"> & {
+  version?: string;
+  updated?: Date;
+  /** A line of the current focus, where the five steps put it. */
+  timeframe?: string;
+  isSample: boolean;
+};
+
 /** There is a vision that this save must not write over. */
 export class VisionExistsError extends Error {}
 
@@ -320,6 +328,9 @@ export class VisionManager {
       score: Math.max(0, Math.min(1, score)),
       violations,
       suggestions,
+      checked:
+        this.currentVision.strategicGoals.some(({ status }) => status === "in-progress") ||
+        this.currentVision.principles.some((principle) => /Developer Experience|Enterprise Grade/.test(principle)),
     };
   }
 
@@ -567,8 +578,18 @@ export class VisionManager {
   }
 
   /** What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none. */
-  getVisionForClient(): (CanonicalVision & { isSample: boolean }) | null {
-    return this.currentVision && { ...this.currentVision, isSample: this.sample };
+  /** The vision. What the file leaves out is undefined: no date and no version is made up for it. */
+  getVisionForClient(): ClientVision | null {
+    if (!this.currentVision) return null;
+    const front = /^\s*---\r?\n([\s\S]*?)\n---/.exec(this.fileText ?? "")?.[1] ?? "";
+    const timeframe = /^\s*Timeframe:\s*(\S.*)$/m.exec(this.currentVision.currentFocus)?.[1].trim();
+    return {
+      ...this.currentVision,
+      version: /^version:\s*\S/m.test(front) ? this.currentVision.version : undefined,
+      updated: /^updated:\s*\S/m.test(front) ? this.currentVision.updated : undefined,
+      timeframe,
+      isSample: this.sample,
+    };
   }
 
   async captureVision(text: string): Promise<CanonicalVision> {
