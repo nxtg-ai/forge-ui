@@ -121,7 +121,11 @@ async function main() {
   if (payload?.success !== true) problems.push("payload.success is not true");
   if (!data || typeof data !== "object") problems.push("payload.data missing");
   if (typeof data?.project?.name !== "string") problems.push("data.project.name is not a string");
-  if (typeof data?.health?.score !== "number") problems.push("data.health.score is not a number");
+  // Null is the right score where nothing was measured, as in an unpacked archive without git. Anything
+  // that was measured has a number.
+  const { score, source, factors } = data?.health ?? {};
+  const nothingMeasured = score === null && source === "estimate" && Array.isArray(factors) && factors.length === 0;
+  if (typeof score !== "number" && !nothingMeasured) problems.push(`data.health.score is no number: ${JSON.stringify(data?.health)}`);
   if (!["orchestrator", "governance", "estimate"].includes(data?.health?.source)) {
     problems.push(`data.health.source invalid: ${JSON.stringify(data?.health?.source)}`);
   }
