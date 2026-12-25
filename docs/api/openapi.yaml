@@ -828,7 +828,7 @@ paths:
     post:
       tags: [Workers]
       summary: Initialize worker pool
-      description: Returns the pool status. The pool is disabled (503) when a Claude Code backend is detected.
+      description: Returns the pool status. The pool is off (503) unless forge-ui is started with FORGE_BACKEND=node-worker, codex or gemini.
       responses:
         '200':
           description: Pool initialized

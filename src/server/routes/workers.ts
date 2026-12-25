@@ -16,6 +16,10 @@ import {
 
 const logger = getLogger("routes:workers");
 
+/** Why there is no pool, in one sentence. The panels show it as it is. */
+export const POOL_OFF =
+  "The worker pool is off, because Claude Code runs its agents itself; to use the pool, start forge-ui with FORGE_BACKEND=node-worker.";
+
 export function createWorkerRoutes(ctx: RouteContext): express.Router {
   const router = express.Router();
 
@@ -26,7 +30,7 @@ export function createWorkerRoutes(ctx: RouteContext): express.Router {
       if (!pool) {
         return res.status(503).json({
           success: false,
-          error: "Worker pool disabled — use Claude Code Agent Teams instead",
+          error: POOL_OFF,
           timestamp: new Date().toISOString(),
         });
       }
@@ -54,7 +58,7 @@ export function createWorkerRoutes(ctx: RouteContext): express.Router {
       if (!pool) {
         return res.json({
           success: true,
-          data: { status: "stopped", workers: [], metrics: null },
+          data: { status: "stopped", workers: [], metrics: null, off: POOL_OFF },
           timestamp: new Date().toISOString(),
         });
       }
@@ -224,7 +228,7 @@ export function createWorkerRoutes(ctx: RouteContext): express.Router {
       if (!pool) {
         return res.status(503).json({
           success: false,
-          error: "Worker pool disabled — use Claude Code Agent Teams instead",
+          error: POOL_OFF,
           timestamp: new Date().toISOString(),
         });
       }
@@ -349,7 +353,7 @@ export function createWorkerRoutes(ctx: RouteContext): express.Router {
       if (!pool) {
         return res.status(503).json({
           success: false,
-          error: "Worker pool disabled — use Claude Code Agent Teams instead",
+          error: POOL_OFF,
           timestamp: new Date().toISOString(),
         });
       }

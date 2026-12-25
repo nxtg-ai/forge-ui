@@ -14,7 +14,37 @@ vi.mock("fs", () => ({
   default: { statSync: mockStatSync },
 }));
 
-import { detectBackend } from "../backend-detector";
+import { chosenPoolBackend, detectBackend } from "../backend-detector";
+
+// NEXUS: GoPMO 1.18.7.7.23. The worker pool is off for everybody until it is switched on on purpose.
+describe("chosenPoolBackend", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["nothing is installed", "", {}],
+    ["Codex is installed", "codex", {}],
+    ["Gemini is installed", "gemini", {}],
+    ["Claude Code runs", "", { CLAUDE_CODE: "1" }],
+    ["FORGE_BACKEND is empty", "codex", { FORGE_BACKEND: "" }],
+    ["FORGE_BACKEND names nothing we know", "codex", { FORGE_BACKEND: "yes" }],
+    ["FORGE_BACKEND names a part of every object", "codex", { FORGE_BACKEND: "constructor" }],
+    ["FORGE_BACKEND is claude-code", "codex", { FORGE_BACKEND: "claude-code" }],
+  ])("is none when %s", async (_when, installed, env) => {
+    for (const name of ["FORGE_BACKEND", "CLAUDE_CODE", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"]) vi.stubEnv(name, undefined);
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    mockExecSync.mockImplementation((command: string) => {
+      if (installed && command === `which ${installed}`) return `/usr/bin/${installed}\n`;
+      throw new Error("not found");
+    });
+    expect(await chosenPoolBackend()).toBeNull();
+  });
+
+  it.each(["node-worker", "codex", "gemini"])("is %s when FORGE_BACKEND says so, also beside Claude Code", async (name) => {
+    vi.stubEnv("FORGE_BACKEND", name);
+    vi.stubEnv("CLAUDE_CODE", "1");
+    expect((await chosenPoolBackend())?.name).toBe(name);
+  });
+});
 
 describe("detectBackend", () => {
   const origEnv = { ...process.env };

@@ -25,7 +25,7 @@ import { GovernanceStateManager } from "../services/governance-state-manager";
 import type { GovernanceState } from "../types/governance.types";
 import { AgentWorkerPool } from "./workers";
 import { DEFAULT_POOL_CONFIG } from "./workers/types";
-import { detectBackend } from "../adapters/backend-detector";
+import { chosenPoolBackend } from "../adapters/backend-detector";
 import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
@@ -47,7 +47,7 @@ import type { RouteContext } from "./route-context";
 // Route module factories
 import { createGovernanceRoutes } from "./routes/governance";
 import { createCommandRoutes } from "./routes/commands";
-import { createWorkerRoutes } from "./routes/workers";
+import { createWorkerRoutes, POOL_OFF } from "./routes/workers";
 import { createRunspaceRoutes } from "./routes/runspaces";
 import { createFeatureRoutes, validateWSAuthToken } from "./routes/features";
 import { createForgeRoutes } from "./routes/forge";
@@ -107,14 +107,14 @@ const statusService = new StatusService(
   () => runspaceManager.getActiveRunspace()?.path ?? projectRoot,
 );
 
-// ============= Worker Pool (Auto-detected backend) =============
+// ============= Worker Pool (off unless FORGE_BACKEND switches it on) =============
 
 let workerPool: AgentWorkerPool | null = null;
 
 async function initializeWorkerPool(): Promise<void> {
-  const backend = await detectBackend();
-  if (backend.name === "claude-code") {
-    logger.info("Claude Code detected — using native Agent Teams, worker pool disabled");
+  const backend = await chosenPoolBackend();
+  if (!backend) {
+    logger.info(POOL_OFF);
     return;
   }
   const config = { ...DEFAULT_POOL_CONFIG, spawnConfig: backend.getSpawnConfig() };

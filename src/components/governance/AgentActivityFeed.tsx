@@ -235,16 +235,13 @@ export const AgentActivityFeed: React.FC<AgentActivityFeedProps> = ({
             <div className="max-h-48 overflow-y-auto">
               {connectionFailed ? (
                 <div className="px-3 py-4 text-center text-gray-500 text-xs">
-                  <p>Worker pool not running.</p>
-                  <p className="mt-1 text-gray-600">
-                    Initialize via Worker Pool panel above.
-                  </p>
+                  <p>No connection to the server.</p>
                 </div>
               ) : filteredActivities.length === 0 ? (
                 <div className="px-3 py-4 text-center text-gray-500 text-xs">
                   {isConnected
-                    ? "No activity yet. Worker pool events will appear here."
-                    : "Connecting to worker pool..."}
+                    ? "No activity yet. Events of the worker pool appear here while it is on."
+                    : "Connecting..."}
                 </div>
               ) : (
                 <div className="divide-y divide-gray-800/50">

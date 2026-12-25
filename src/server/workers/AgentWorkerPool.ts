@@ -419,12 +419,14 @@ export class AgentWorkerPool extends EventEmitter {
     });
   }
 
+  /** The worker is done with the task, well or not. It is not tried again: an agent may have done half of it. */
   private handleTaskComplete(taskId: string, result: TaskResult): void {
     const running = this.runningTasks.get(taskId);
     if (!running) return;
 
     this.runningTasks.delete(taskId);
-    this.totalTasksCompleted++;
+    if (result.success) this.totalTasksCompleted++;
+    else this.totalTasksFailed++;
     this.taskDurations.push(result.duration);
 
     // Keep only last 100 durations
@@ -434,11 +436,17 @@ export class AgentWorkerPool extends EventEmitter {
 
     const assignment = this.taskAssignments.get(taskId);
     if (assignment) {
-      assignment.status = "completed";
+      assignment.status = result.success ? "completed" : "failed";
     }
 
-    this.emitEvent({ type: "task.completed", taskId, result });
-    logger.info(`[WorkerPool] Task ${taskId} completed (${result.duration}ms)`);
+    if (result.success) {
+      this.emitEvent({ type: "task.completed", taskId, result });
+      logger.info(`[WorkerPool] Task ${taskId} completed (${result.duration}ms)`);
+    } else {
+      const error = result.error || `exit code ${result.exitCode ?? "unknown"}`;
+      this.emitEvent({ type: "task.failed", taskId, error });
+      logger.info(`[WorkerPool] Task ${taskId} failed: ${error}`);
+    }
 
     // Dispatch more tasks
     this.dispatchTasks();

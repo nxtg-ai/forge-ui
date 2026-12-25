@@ -831,6 +831,35 @@ describe("AgentWorkerPool", () => {
       );
     });
 
+    // NEXUS: GoPMO 1.18.7.7.23. A task whose program could not start was reported as "completed".
+    it("calls a task that did not succeed failed, and does not run it again", () => {
+      const assignment = { taskId: "test-task", workerId: "worker-1", assignedAt: new Date(), status: "running" } as const;
+      pool["taskAssignments"].set("test-task", { ...assignment });
+      pool["runningTasks"].set("test-task", {
+        task: { id: "test-task", maxRetries: 3 } as AgentTask,
+        workerId: "worker-1",
+        startTime: Date.now(),
+      });
+      const events: Array<{ type: string; error?: string }> = [];
+      pool.on("task.completed", (event) => events.push(event));
+      pool.on("task.failed", (event) => events.push(event));
+
+      pool["handleTaskComplete"]("test-task", {
+        taskId: "test-task",
+        success: false,
+        exitCode: 1,
+        stdout: "",
+        stderr: "words of the program",
+        duration: 5,
+        error: "spawn claude ENOENT",
+      });
+
+      expect(pool.getTaskStatus("test-task")).toBe("failed");
+      expect([pool["totalTasksCompleted"], pool["totalTasksFailed"]]).toEqual([0, 1]);
+      expect(events).toEqual([expect.objectContaining({ type: "task.failed", taskId: "test-task", error: "spawn claude ENOENT" })]);
+      expect(pool["taskQueue"].isEmpty()).toBe(true);
+    });
+
     it("keeps only last 100 task durations", () => {
       pool["runningTasks"].set("test-task", {
         task: { id: "test-task" } as AgentTask,

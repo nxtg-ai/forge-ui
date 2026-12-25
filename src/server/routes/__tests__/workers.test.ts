@@ -29,7 +29,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import express from "express";
 import request from "supertest";
-import { createWorkerRoutes } from "../workers";
+import { createWorkerRoutes, POOL_OFF } from "../workers";
 import type { RouteContext } from "../../route-context";
 import * as intelligenceInjector from "../../../utils/intelligence-injector";
 
@@ -187,6 +187,7 @@ describe("Worker Routes", () => {
         status: "stopped",
         workers: [],
         metrics: null,
+        off: POOL_OFF,
       });
     });
 
