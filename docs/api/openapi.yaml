@@ -655,7 +655,9 @@ paths:
     put:
       tags: [Runspaces]
       summary: Update runspace
-      description: Update runspace configuration
+      description: >-
+        Change name, displayName, tags, color, icon, autoStart, autoSuspend, vision or mcpConfig. Any other
+        field is refused with 400; another folder is another project, so add it as one.
       parameters:
         - name: id
           in: path

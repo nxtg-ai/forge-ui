@@ -33,6 +33,21 @@ const REGISTRY_FILE = path.join(FORGE_HOME, "projects.json");
 /** Cap for each file written into a runspace project's .forge folder. */
 const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 
+const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
+const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** What can be changed of a project in the list. Not its folder: another folder is another project, and has its own checks. */
+const CHANGEABLE = new Map<string, (value: unknown) => boolean>([
+  ["name", isText],
+  ["displayName", isText],
+  ["tags", (value) => Array.isArray(value) && value.every(isText)],
+  ["color", isText],
+  ["icon", isText],
+  ["autoStart", (value) => typeof value === "boolean"],
+  ["autoSuspend", (value) => typeof value === "boolean"],
+  ["vision", isObject],
+  ["mcpConfig", isObject],
+]);
+
 /** The path without links, or unchanged when it cannot be followed. */
 const realOrSame = (folder: string) => fs.realpath(folder).catch(() => path.resolve(folder));
 
@@ -325,6 +340,15 @@ export class RunspaceManager extends EventEmitter {
     const runspace = this.runspaces.get(id);
     if (!runspace) {
       throw new Error(`Runspace not found: ${id}`);
+    }
+
+    for (const [field, value] of Object.entries(updates)) {
+      const fits = CHANGEABLE.get(field);
+      if (!fits) throw new ProjectInputError(`"${field}" of a project cannot be changed. These can: ${[...CHANGEABLE.keys()].join(", ")}.`);
+      if (!fits(value)) throw new ProjectInputError(`This value does not fit for "${field}".`);
+    }
+    for (const other of this.runspaces.values()) {
+      if (other !== runspace && other.name === updates.name) throw new ProjectInputError(`There is a project with the name "${other.name}" already.`);
     }
 
     Object.assign(runspace, updates);

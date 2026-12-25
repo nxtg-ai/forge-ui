@@ -409,6 +409,13 @@ describe("a new project", () => {
     expect(fs.existsSync(path.join(B, ".claude/governance.json"))).toBe(false);
   });
 
+  it("a change cannot give a project another folder", async () => {
+    const id = (await server.add("b", B)).data.id;
+    const refused = await request(server.app).put(`/runspaces/${id}`).send({ path: A }).expect(400);
+    expect(refused.body.error).toContain('"path" of a project cannot be changed');
+    expect((await request(server.app).put(`/runspaces/${id}`).send({ displayName: "Bakery" }).expect(200)).body.data).toMatchObject({ path: B, displayName: "Bakery" });
+  });
+
   it("deleting takes it off the list and touches no file in it", async () => {
     const files = (folder: string): string[] =>
       fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
