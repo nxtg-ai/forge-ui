@@ -6,7 +6,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import { isSampleConstitution } from "../core/sample-texts";
-import { claudeMemoryPath } from "../services/claude-memory";
+import { claudeMemoryPath, readNotes } from "../services/claude-memory";
 import { readCapped } from "../services/contained-fs";
 
 export interface IntelligenceCard {
@@ -118,13 +118,12 @@ function determineCategory(heading: string, content: string): IntelligenceCard["
 function parseSection(
   heading: string,
   content: string,
-  headingLevel: number,
   source: IntelligenceCard["source"],
   lastUpdated: string
 ): IntelligenceCard | null {
   // Skip empty sections
   const trimmedContent = content.trim();
-  if (!trimmedContent || trimmedContent.length < 20) {
+  if (!trimmedContent) {
     return null;
   }
 
@@ -166,27 +165,13 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
     const stats = await fs.stat(memoryPath);
     const lastUpdated = stats.mtime.toISOString();
 
-    // Split by headings (## or ###)
-    const sections = content.split(/^(#{2,3}\s+.+)$/gm);
-
-    for (let i = 1; i < sections.length; i += 2) {
-      const heading = sections[i];
-      const sectionContent = sections[i + 1] || "";
-
-      // Determine heading level
-      const headingLevel = heading.match(/^#+/)?.[0].length || 2;
-
-      const card = parseSection(
-        heading,
-        sectionContent,
-        headingLevel,
-        "native-memory",
-        lastUpdated
-      );
-
-      if (card) {
-        cards.push(card);
-      }
+    for (const { section, block, items, text } of readNotes(content)) {
+      const heading = block ?? section;
+      // Notes without a heading of their own are one card each. A heading alone is a note too.
+      const found = heading === null
+        ? items.map((item) => parseSection("Notes", item, "native-memory", lastUpdated))
+        : [parseSection(heading, text || heading, "native-memory", lastUpdated)];
+      cards.push(...found.filter((card) => card !== null));
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {

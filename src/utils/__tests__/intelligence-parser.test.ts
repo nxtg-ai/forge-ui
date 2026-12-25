@@ -86,13 +86,16 @@ Uses typescript for agents and governance.
       expect(cards[0].tags).toContain("governance");
     });
 
-    it("should skip sections with insufficient content", async () => {
+    // A short note is a note: "Use tabs" was left out here and shown on the card (GoPMO 1.18.7.7.23).
+    it("should skip sections without content, and keep short ones", async () => {
       const content = `
 ## Valid Section
 This section has enough content to be included in the cards.
 
-## Too Short
-Short.
+## Style
+Use tabs
+
+## Empty
 
 ## Another Valid Section
 This section also has sufficient content to meet the minimum requirement.
@@ -105,8 +108,8 @@ This section also has sufficient content to meet the minimum requirement.
 
       const cards = await parseMemoryMd("/path/to/MEMORY.md");
 
-      expect(cards).toHaveLength(2);
-      expect(cards.every((c) => c.content.length >= 20)).toBe(true);
+      expect(cards.map((c) => c.title)).toEqual(["Valid Section", "Style", "Another Valid Section"]);
+      expect(cards[1].content).toBe("Use tabs");
     });
 
     it("should handle file not found gracefully", async () => {

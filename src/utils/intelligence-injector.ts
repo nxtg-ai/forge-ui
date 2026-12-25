@@ -7,7 +7,7 @@
  */
 
 import { Result } from "./result";
-import { claudeMemoryPath, listItemText } from "../services/claude-memory";
+import { claudeMemoryPath, readNotes } from "../services/claude-memory";
 import { readCapped } from "../services/contained-fs";
 
 /**
@@ -128,118 +128,32 @@ function extractTags(content: string): string[] {
   return Array.from(tags);
 }
 
+/** What kind of note a list item or a paragraph is, by the words in it. */
+function kindOf(note: string): [IntelligenceCategory, IntelligencePriority] {
+  if (/Decision|Recommendation|Architecture:/.test(note)) return ["DECISION", "high"];
+  if (/Status:|EXISTS|WORKS/.test(note)) return ["STATUS", "medium"];
+  if (/EMPTY|PARTIAL|broken|violation/.test(note)) return ["WARNING", "high"];
+  return ["LEARNING", extractPriority(note)];
+}
+
 /**
- * Parse intelligence cards from MEMORY.md content
+ * Intelligence cards of the notes: a "###" block is one rule, any other note is a card of its own,
+ * and so is a decision, a state or a warning that stands in a rule
  */
-function parseMemoryContent(content: string): IntelligenceCard[] {
-  const cards: IntelligenceCard[] = [];
-  const lines = content.split("\n");
-  let currentSection = "unknown";
-  let inRule = false;
-  let ruleBuffer: string[] = [];
-  let ruleTitle = "";
-  let inCode = false;
-
-  // Save the current rule, if it has any content, and end it
-  const finishRule = () => {
-    if (inRule && ruleBuffer.length > 0) {
-      const content = ruleBuffer.join(" ").trim();
-      cards.push({
-        category: "RULE",
-        priority: extractPriority(ruleTitle + " " + content),
-        content: `${ruleTitle}: ${content}`,
-        tags: extractTags(content),
-        source: currentSection,
-      });
-    }
-    inRule = false;
-    ruleBuffer = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (line.startsWith("```")) inCode = !inCode;
-    const before = cards.length;
-
-    // "##" starts a section, "###" starts a rule, deeper headings are skipped
-    const heading = /^(#{2,})\s*(.*)$/.exec(line);
-    if (heading) {
-      const [, marks, title] = heading;
-      if (marks.length === 2) {
-        finishRule();
-        currentSection = title.toLowerCase();
-      } else if (marks.length === 3) {
-        finishRule();
-        inRule = true;
-        ruleTitle = title;
-      }
-      continue;
-    }
-
-    // Collect rule content
-    if (inRule && line && !line.startsWith("#")) {
-      // Skip markdown headers and bullet formatting
-      const cleaned = line
-        .replace(/^\*\*.*?\*\*:?\s*/, "")
-        .replace(/^-\s*/, "")
-        .replace(/^>\s*/, "");
-      if (cleaned && !cleaned.startsWith("```") && !cleaned.startsWith("|")) {
-        ruleBuffer.push(cleaned);
-      }
-    }
-
-    // Decision statements
-    if (
-      line.includes("Decision") ||
-      line.includes("Recommendation") ||
-      line.includes("Architecture:")
-    ) {
-      cards.push({
-        category: "DECISION",
-        priority: "high",
-        content: line.replace(/^-\s*/, "").replace(/^\*\*/, "").replace(/\*\*$/, ""),
-        tags: extractTags(line),
-        source: currentSection,
-      });
-    }
-
-    // Status information
-    if (line.includes("Status:") || line.includes("EXISTS") || line.includes("WORKS")) {
-      cards.push({
-        category: "STATUS",
-        priority: "medium",
-        content: line.replace(/^-\s*/, ""),
-        tags: extractTags(line),
-        source: currentSection,
-      });
-    }
-
-    // Warnings/Issues
-    if (
-      line.includes("EMPTY") ||
-      line.includes("PARTIAL") ||
-      line.includes("broken") ||
-      line.includes("violation")
-    ) {
-      cards.push({
-        category: "WARNING",
-        priority: "high",
-        content: line.replace(/^-\s*/, ""),
-        tags: extractTags(line),
-        source: currentSection,
-      });
-    }
-
-    // Any other item of a plain list. Claude Code writes most notes this way, without "###" headings.
-    const item = inRule || inCode || cards.length > before ? null : listItemText(line);
-    if (item) {
-      cards.push({ category: "LEARNING", priority: extractPriority(item), content: item, tags: extractTags(item), source: currentSection });
-    }
-  }
-
-  finishRule();
-
-  return cards;
+function parseMemoryContent(markdown: string): IntelligenceCard[] {
+  return readNotes(markdown).flatMap(({ section, block, items }): IntelligenceCard[] => {
+    const source = section?.toLowerCase() ?? "unknown";
+    const cards = items.map((content): IntelligenceCard => {
+      const [category, priority] = kindOf(content);
+      return { category, priority, content, tags: extractTags(content), source };
+    });
+    if (block === null) return cards;
+    const content = [block, items.join(" ")].filter(Boolean).join(": ");
+    return [
+      { category: "RULE", priority: extractPriority(content), content, tags: extractTags(content), source },
+      ...cards.filter(({ category }) => category !== "LEARNING"),
+    ];
+  });
 }
 
 /**
