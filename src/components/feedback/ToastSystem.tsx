@@ -123,7 +123,7 @@ const ToastContainer: React.FC<{
   return (
     <div
       data-testid="toast-container"
-      className="fixed top-4 right-4 z-50 space-y-2 max-w-md"
+      className="fixed top-4 right-4 z-50 space-y-2 max-w-[min(28rem,calc(100vw-2rem))]"
     >
       <AnimatePresence mode="popLayout">
         {toasts.map((toast, index) => (

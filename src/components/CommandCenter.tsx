@@ -252,13 +252,13 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                   data-testid="command-center-search-header"
                 >
                   <div className="flex items-center gap-3">
-                    <Search className="w-5 h-5 text-gray-400" />
+                    <Search className="w-5 h-5 shrink-0 text-gray-400" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Type a command or search..."
-                      className="flex-1 bg-transparent outline-none text-gray-100 placeholder-gray-500 text-lg"
+                      className="flex-1 min-w-0 bg-transparent outline-none text-gray-100 placeholder-gray-500 text-lg"
                       autoFocus
                       data-testid="command-center-search-input"
                     />
@@ -278,7 +278,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 
                 {/* Context Bar */}
                 <div className="px-4 py-2 bg-gray-800/50 border-b border-gray-800">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-y-1 text-xs">
                     <div className="flex items-center gap-4">
                       <div className="flex items-center gap-1">
                         <Target className="w-3 h-3 text-purple-400" />
