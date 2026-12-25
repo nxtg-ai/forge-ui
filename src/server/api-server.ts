@@ -99,14 +99,12 @@ const stateManager = new StateManager();
 const bootstrapService = new BootstrapService(stateManager);
 const mcpSuggestionEngine = new MCPSuggestionEngine();
 const runspaceManager = new RunspaceManager();
-const initService = new InitService(projectRoot);
 // Resolver, not a snapshot: status must follow the active runspace like every
 // other route does (see ctx.projectRoot below), or a runspace switch leaves the
 // dashboard reporting the previous project's health and identity.
 const statusService = new StatusService(
   () => runspaceManager.getActiveRunspace()?.path ?? projectRoot,
 );
-const complianceService = new ComplianceService(projectRoot);
 
 // ============= Worker Pool (Auto-detected backend) =============
 
@@ -304,9 +302,14 @@ const ctx: RouteContext = {
   mcpSuggestionEngine,
   runspaceManager,
   governanceStateManager,
-  initService,
+  // Made for each use: the setup writes files, and they belong into the project that is open then.
+  get initService() {
+    return new InitService(this.projectRoot);
+  },
   statusService,
-  complianceService,
+  get complianceService() {
+    return new ComplianceService(this.projectRoot);
+  },
   getWorkerPool,
   broadcast,
   getWsClientCount: () => clients.size,
