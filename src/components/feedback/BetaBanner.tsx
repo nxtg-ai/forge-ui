@@ -10,7 +10,9 @@ interface BetaBannerProps {
 const BANNER_DISMISSED_KEY = "nxtg-beta-banner-dismissed";
 const BANNER_SESSION_KEY = "nxtg-beta-banner-session";
 
-/** Dismissible top-of-page banner announcing the beta program and prompting users for feedback.
+/**
+ * Dismissible banner for the public preview, with a button to the feedback form. It takes its own place
+ * above the header: laid over the page it covered the navigation, and behind the header nobody could press it.
  * @param props - {@link BetaBannerProps}
  */
 export const BetaBanner: React.FC<BetaBannerProps> = ({ onFeedbackClick }) => {
@@ -46,7 +48,7 @@ export const BetaBanner: React.FC<BetaBannerProps> = ({ onFeedbackClick }) => {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -20 }}
           transition={{ type: "spring", stiffness: 300, damping: 30 }}
-          className="fixed top-0 left-0 right-0 z-40 bg-gradient-to-r from-purple-900/90 to-blue-900/90 backdrop-blur-md border-b border-purple-500/30 shadow-elevation-3 pointer-events-auto"
+          className="bg-gradient-to-r from-purple-900/90 to-blue-900/90 border-b border-purple-500/30 shadow-elevation-3"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex items-center justify-between py-3">

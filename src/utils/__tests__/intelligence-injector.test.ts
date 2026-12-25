@@ -543,9 +543,11 @@ You must do this.
 This line belongs to the next section.
 `);
 
+      // It is a note of its own, not a part of the rule (GoPMO 1.18.7.7.23).
       expect(context.split("\n")).toEqual([
         "[INTELLIGENCE]",
         "- RULE: Only rule: You must do this. [critical]",
+        "- LEARNING: This line belongs to the next section. [low]",
         "[/INTELLIGENCE]",
       ]);
     });

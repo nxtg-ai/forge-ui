@@ -21,12 +21,16 @@ import {
 interface MemorySection {
   title: string;
   items: string[];
+  /** How many notes of the section the card leaves out. */
+  more: number;
   type: "rule" | "decision" | "discovery" | "other";
 }
 
 interface MemoryInsights {
   hasMemory: boolean;
   sections: MemorySection[];
+  /** How many sections the card leaves out. */
+  moreSections: number;
   totalRules: number;
   totalDecisions: number;
   lastModified: string | null;
@@ -140,9 +144,9 @@ export const MemoryInsightsCard: React.FC<{ className?: string }> = ({
               </div>
 
               {/* Sections */}
-              {data.sections.map((section) => (
+              {data.sections.map((section, at) => (
                 <div
-                  key={section.title}
+                  key={`${at} ${section.title}`}
                   className="bg-gray-800/50 rounded p-2"
                 >
                   <div className="flex items-center gap-1.5 mb-1">
@@ -160,9 +164,15 @@ export const MemoryInsightsCard: React.FC<{ className?: string }> = ({
                         {item}
                       </li>
                     ))}
+                    {section.more > 0 && <li className="text-[10px] text-gray-400 pl-4">and {section.more} more</li>}
                   </ul>
                 </div>
               ))}
+              {data.moreSections > 0 && (
+                <p className="text-[10px] text-gray-400">
+                  {data.moreSections === 1 ? "One more section" : `${data.moreSections} more sections`} in the file
+                </p>
+              )}
             </div>
           </motion.div>
         )}

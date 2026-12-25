@@ -40,6 +40,20 @@ function serve(m: ReturnType<typeof metrics>, status = "running") {
 describe("WorkerPoolMetrics health", () => {
   beforeEach(() => mockApiFetch.mockReset());
 
+  // NEXUS: GoPMO 1.18.7.7.23
+  it("says why the pool is off, with a button that does not pretend to work", async () => {
+    mockApiFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { status: "stopped", workers: [], metrics: null, off: "Off, and this is why." } }),
+    });
+    render(<WorkerPoolMetrics />);
+    await waitFor(() => expect(screen.getByText("Off, and this is why.")).toBeInTheDocument());
+    expect(screen.getByText("off")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Initialize Pool" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("Off, and this is why.");
+  });
+
   it("says healthy for running workers with no crashes", async () => {
     serve(metrics({}));
     render(<WorkerPoolMetrics />);

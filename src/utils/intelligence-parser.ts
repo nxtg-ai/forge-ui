@@ -6,7 +6,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import { isSampleConstitution } from "../core/sample-texts";
-import { claudeMemoryPath } from "../services/claude-memory";
+import { claudeMemoryPath, readNotes } from "../services/claude-memory";
 import { readCapped } from "../services/contained-fs";
 
 export interface IntelligenceCard {
@@ -118,21 +118,20 @@ function determineCategory(heading: string, content: string): IntelligenceCard["
 function parseSection(
   heading: string,
   content: string,
-  headingLevel: number,
   source: IntelligenceCard["source"],
   lastUpdated: string
 ): IntelligenceCard | null {
   // Skip empty sections
   const trimmedContent = content.trim();
-  if (!trimmedContent || trimmedContent.length < 20) {
+  if (!trimmedContent) {
     return null;
   }
 
-  // Create distilled content (first 2-3 sentences or 200 chars, whichever is shorter)
+  // Create distilled content (all of a short one; of a longer one the first 3 sentences or 250 chars, and "..." for the rest)
   let distilledContent = trimmedContent;
   const sentences = trimmedContent.split(/[.!?]\s+/);
-  if (sentences.length > 3) {
-    distilledContent = sentences.slice(0, 3).join(". ") + ".";
+  if (sentences.length > 3 && trimmedContent.length > 200) {
+    distilledContent = sentences.slice(0, 3).join(". ") + ". ...";
   }
   if (distilledContent.length > 250) {
     distilledContent = distilledContent.substring(0, 247) + "...";
@@ -155,6 +154,9 @@ function parseSection(
   };
 }
 
+/** So many notes without a heading get a card of their own; one more card says how many are left. */
+const LOOSE_NOTES = 200;
+
 /**
  * Parse MEMORY.md file into intelligence cards
  */
@@ -166,27 +168,16 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
     const stats = await fs.stat(memoryPath);
     const lastUpdated = stats.mtime.toISOString();
 
-    // Split by headings (## or ###)
-    const sections = content.split(/^(#{2,3}\s+.+)$/gm);
-
-    for (let i = 1; i < sections.length; i += 2) {
-      const heading = sections[i];
-      const sectionContent = sections[i + 1] || "";
-
-      // Determine heading level
-      const headingLevel = heading.match(/^#+/)?.[0].length || 2;
-
-      const card = parseSection(
-        heading,
-        sectionContent,
-        headingLevel,
-        "native-memory",
-        lastUpdated
-      );
-
-      if (card) {
-        cards.push(card);
+    for (const { section, block, items, text } of readNotes(content)) {
+      const heading = block ?? section;
+      // Notes without a heading of their own are one card each. A heading alone is a note too.
+      const found = heading === null
+        ? items.slice(0, LOOSE_NOTES).map((item) => parseSection("Notes", item, "native-memory", lastUpdated))
+        : [parseSection(heading, text || heading, "native-memory", lastUpdated)];
+      if (heading === null && items.length > LOOSE_NOTES) {
+        found.push(parseSection("Notes", `${items.length - LOOSE_NOTES} more notes are in the file.`, "native-memory", lastUpdated));
       }
+      for (const card of found) if (card) cards.push(card);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {

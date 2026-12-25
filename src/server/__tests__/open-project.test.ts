@@ -143,7 +143,7 @@ describe("the project that is open", () => {
 
   it("saves nothing when the text was written for a project that is no longer open", async () => {
     const b = (await server.add("b", B)).data.id;
-    const a = (await server.add("a", A)).data.id;
+    await server.add("a", A);
     await server.open(b);
     const refused = await server.save({ mission: "Words for a", forFolder: A }).expect(409);
     expect(refused.body).toMatchObject({ success: false, error: "Another project is open now, so nothing was saved." });
@@ -407,6 +407,13 @@ describe("a new project", () => {
     expect((await request(server.app).get("/governance/state").expect(200)).body.data).toMatchObject({ metadata: { projectPath: B } });
     // A project without a directive does not get a file of ours for it.
     expect(fs.existsSync(path.join(B, ".claude/governance.json"))).toBe(false);
+  });
+
+  it("a change cannot give a project another folder", async () => {
+    const id = (await server.add("b", B)).data.id;
+    const refused = await request(server.app).put(`/runspaces/${id}`).send({ path: A }).expect(400);
+    expect(refused.body.error).toContain('"path" of a project cannot be changed');
+    expect((await request(server.app).put(`/runspaces/${id}`).send({ displayName: "Bakery" }).expect(200)).body.data).toMatchObject({ path: B, displayName: "Bakery" });
   });
 
   it("deleting takes it off the list and touches no file in it", async () => {

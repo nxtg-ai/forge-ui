@@ -280,6 +280,8 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
   // Agents data fetched from worker pool API
   const [workerAgents, setWorkerAgents] = useState<WorkerAgent[]>([]);
   const [workerEdges, setWorkerEdges] = useState<any[]>([]);
+  /** One sentence from the server that says why there is no worker pool, or null when there is one. */
+  const [poolOff, setPoolOff] = useState<string | null>(null);
 
   // Fetch real worker data for agent collaboration view
   useEffect(() => {
@@ -289,6 +291,7 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
         if (!response.ok) return;
         const result = await response.json();
         if (result.success && result.data?.workers) {
+          setPoolOff(result.data.off ?? null);
           const workers = result.data.workers;
           // Transform workers to agent format for AgentCollaborationView
           const agents = workers.map((w: WorkerApiData) => ({
@@ -504,12 +507,17 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
               exit={{ opacity: 0 }}
               className="max-w-7xl mx-auto px-6 py-8"
             >
-              <h1 className="text-2xl font-bold mb-8">
+              <h1 className={`text-2xl font-bold ${poolOff ? "mb-3" : "mb-8"}`}>
                 Agent Collaboration Network
                 <span className="ml-3 text-xs font-medium px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 align-middle">
                   Preview
                 </span>
               </h1>
+              {poolOff && (
+                <p className="mb-8 text-sm text-gray-300 break-words" data-testid="agents-pool-off">
+                  {poolOff}
+                </p>
+              )}
               <AgentCollaborationView
                 agents={workerAgents}
                 edges={workerEdges}

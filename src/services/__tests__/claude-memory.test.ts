@@ -27,7 +27,7 @@ import { createGovernanceRoutes } from "../../server/routes/governance";
 import type { RouteContext } from "../../server/route-context";
 import { getAllIntelligenceCards } from "../../utils/intelligence-parser";
 import { getIntelligenceContext } from "../../utils/intelligence-injector";
-import { claudeMemoryPath } from "../claude-memory";
+import { claudeMemoryPath, readNotes } from "../claude-memory";
 
 let base: string;
 let project: string;
@@ -139,6 +139,100 @@ it("the Memory card shows the items of a plain list too, but not those below a #
       { title: "Rules", items: ["Paper"] },
       { title: "Decisions", items: ["no plastic"] },
     ],
+  });
+});
+
+// NEXUS: GoPMO 1.18.7.7.23. Three readers with rules of their own left out different notes of the same file.
+describe("the prompt, the view and the card have the same notes", () => {
+  it.each([
+    ["a list alone", "- BREAD goes into brown paper\n- SHOES go into boxes\n", ["BREAD", "SHOES"]],
+    ["a title and a list", "# Memory\n\n- [BREAD](bread.md) — brown paper\n* SHOES in boxes\n", ["BREAD", "SHOES"]],
+    ["a numbered list", "# Memory\n\n1. BREAD first\n2) SHOES second\n", ["BREAD", "SHOES"]],
+    ["sentences without a list", "# Memory\n\nBREAD goes into brown paper.\n\nSHOES go into boxes.\n", ["BREAD", "SHOES"]],
+    ["short notes", "## Bread\n- BREAD\n## Shoes\nSHOES\n", ["BREAD", "SHOES"]],
+    ["a list before the first section", "- BREAD is dry\n\n## More\n- SHOES are clean\n", ["BREAD", "SHOES"]],
+    ["### without a ## above", "### BREAD\n- in brown paper\n### SHOES\n", ["BREAD", "SHOES"]],
+    ["### below a list", "## Rules\n- BREAD is dry\n### SHOES\nIn boxes.\n", ["BREAD", "SHOES"]],
+    ["a # in code", "## Rules\n- BREAD is dry\n```\n## not a heading\n```\n- SHOES are clean\n", ["BREAD", "SHOES"]],
+    ["line ends of Windows", "# Memory\r\n\r\n## Rules\r\n- BREAD is dry\r\n### SHOES\r\nIn boxes.\r\n", ["BREAD", "SHOES"]],
+    ["a second title", "# One\n## Rules\n- BREAD is dry\n# Two\n- SHOES are clean\n", ["BREAD", "SHOES"]],
+  ])("%s", async (_shape, text, words) => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, text);
+    for (const [place, read] of Object.entries(PLACES).slice(0, 3)) {
+      const shown = await read(project);
+      expect([place, words.filter((word) => !shown.includes(word))]).toEqual([place, []]);
+    }
+  });
+
+  it("four short sentences in one section, and none is cut in silence", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "## Packing\n- Use bags.\n- Use tape.\n- Use string.\n- Use BREAD boxes.\n\n## Long\n" + "One sentence of some length. ".repeat(10));
+    for (const read of Object.values(PLACES).slice(0, 3)) expect(await read(project)).toContain("BREAD");
+    const cards = (await getAllIntelligenceCards(project)).cards;
+    expect(cards.find(({ title }) => title === "Long")?.content).toMatch(/\.\.\.$/);
+  });
+
+  it("a very long file breaks none of them", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "- x\n".repeat(160_000));
+    expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 159_995 }] });
+    const cards = (await getAllIntelligenceCards(project)).cards;
+    expect([cards.length, cards.at(-1)?.content]).toEqual([201, "159800 more notes are in the file."]);
+    expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("LEARNING: x");
+  });
+
+  it("a hundred thousand headings do not stop the server", async () => {
+    keep(nameOf(project), "X");
+    fs.writeFileSync((await claudeMemoryPath(project))!, "### x\n".repeat(100_000));
+    const from = performance.now();
+    expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 99_995 }] });
+    expect((await getAllIntelligenceCards(project)).cards).toHaveLength(100_000);
+    expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("RULE: x");
+    expect(performance.now() - from).toBeLessThan(5_000);
+  });
+
+  it("and the card says how many it leaves out", async () => {
+    keep(nameOf(project), "X");
+    const list = (count: number) => Array.from({ length: count }, (_, at) => `- note ${at}\n`).join("");
+    const text = `## Rules\n${list(8)}` + Array.from({ length: 7 }, (_, at) => `## Section ${at}\n${list(1)}`).join("");
+    fs.writeFileSync((await claudeMemoryPath(project))!, text);
+    const { data } = JSON.parse(await card(project)) as { data: { sections: { items: string[]; more: number }[]; moreSections: number; totalRules: number } };
+    expect(data).toMatchObject({ totalRules: 8, moreSections: 2 });
+    expect(data.sections.map(({ items, more }) => [items.length, more])).toEqual([[5, 3], ...Array.from({ length: 5 }, () => [1, 0])]);
+  });
+});
+
+describe("readNotes", () => {
+  const items = (text: string) => readNotes(text).flatMap((part) => part.items);
+
+  it("joins the lines of one note and keeps apart what is not one", () => {
+    expect(items("- a note that\n  goes on\n  - one inside\n> quoted\n\nA sentence\nthat goes on.\n**Reason:** its own\nState: its own too\n")).toEqual([
+      "a note that goes on",
+      "one inside quoted",
+      "A sentence that goes on.",
+      "Reason: its own",
+      "State: its own too",
+    ]);
+  });
+
+  it("takes no code, table, line or comment for a note, and has them in the text", () => {
+    const text = "## A\n| a | b |\n|---|---|\n\n---\n* * *\n<!-- hidden -->\n~~~\n- code\n```\n~~~\n#### Deeper\n- kept";
+    expect(readNotes(text)).toEqual([{ section: "A", block: null, items: ["kept"], text: text.slice(5) }]);
+  });
+
+  it("ends a block of code only at a row of marks that is long enough", () => {
+    expect(items("````md\n- code\n```\n- code too\n````\n- a note\n```js\n```not the end\n- code again\n```\n- another\n\n```npm test```\n- the last")).toEqual(["a note", "another", "```npm test```", "the last"]);
+  });
+
+  it("is quick with marks that belong to nothing", () => {
+    const from = performance.now();
+    for (const odd of ["[", "**", "[a](", "- ", "> ", "# ", "`"]) readNotes(`${odd.repeat(Math.floor(2000 / odd.length))}\n`.repeat(3000));
+    expect(performance.now() - from).toBeLessThan(1500);
+  });
+
+  it("has nothing for a file without notes", () => {
+    for (const text of ["", "\n\n", "# Memory\n", "## Empty\n\n## Also empty\n"]) expect(readNotes(text)).toEqual([]);
   });
 });
 

@@ -44,7 +44,7 @@ vi.mock("../../utils/logger", () => ({
 }));
 
 // Import AFTER mocks are set up
-import { RunspaceManager } from "../runspace-manager";
+import { ProjectInputError, RunspaceManager } from "../runspace-manager";
 import { WSLBackend } from "../backends/wsl-backend";
 
 describe("RunspaceManager", () => {
@@ -799,6 +799,37 @@ describe("RunspaceManager", () => {
 
       expect(updated.displayName).toBe("Updated Name");
       expect(updated.tags).toEqual(["updated", "test"]);
+    });
+
+    // NEXUS: GoPMO 1.18.7.7.23. A change could put any folder into the list, past the checks of a new project.
+    it.each([
+      ["path", "/etc"],
+      ["realPath", "/etc"],
+      ["id", "another"],
+      ["status", "active"],
+      ["pid", 1],
+      ["backendType", "wsl"],
+      ["__proto__", { path: "/etc" }],
+      ["constructor", {}],
+      ["name", " "],
+      ["name", 7],
+      ["name", "taken"],
+      ["tags", "one"],
+      ["tags", [1]],
+      ["autoStart", "false"],
+      ["vision", null],
+    ])("refuses to change %s to %j, and changes nothing then", async (field, value) => {
+      await manager.createRunspace(await createTestConfigIn("taken"));
+      const { id } = await manager.createRunspace(await createTestConfigIn("mine"));
+      const before = JSON.stringify(manager.getRunspace(id));
+      const updates = JSON.parse(`{"displayName":"New","${field}":${JSON.stringify(value)}}`);
+      await expect(manager.updateRunspace(id, updates)).rejects.toBeInstanceOf(ProjectInputError);
+      expect(JSON.stringify(manager.getRunspace(id))).toBe(before);
+    });
+
+    it("keeps a project its own name", async () => {
+      const { id } = await manager.createRunspace(createTestConfig("mine"));
+      expect(await manager.updateRunspace(id, { name: "mine", autoStart: true })).toMatchObject({ name: "mine", autoStart: true });
     });
 
     it("should throw error for non-existent runspace", async () => {

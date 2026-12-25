@@ -103,7 +103,7 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof ProjectInputError ? 400 : 500).json({
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
         timestamp: new Date().toISOString(),

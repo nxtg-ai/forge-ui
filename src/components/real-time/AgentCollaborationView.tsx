@@ -445,7 +445,7 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
         <div data-testid="agent-collab-list-view" className="text-center py-12">
           <Users className="w-10 h-10 text-gray-600 mx-auto mb-3" />
           <p className="text-gray-400 text-sm mb-1">No agents available</p>
-          <p className="text-gray-600 text-xs">Initialize the worker pool to see agent activity</p>
+          <p className="text-gray-600 text-xs">Agents will appear here when the worker pool is running</p>
         </div>
       );
     }

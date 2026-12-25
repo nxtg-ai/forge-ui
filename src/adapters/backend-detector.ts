@@ -30,6 +30,21 @@ const BACKEND_MAP: Record<string, () => AgentBackend> = {
   "node-worker": () => new NodeWorkerBackend(),
 };
 
+/**
+ * The backend for the worker pool, or null while the pool is off. It is off for everybody until
+ * FORGE_BACKEND names a backend on purpose; what is installed does not switch it on.
+ */
+export async function chosenPoolBackend(): Promise<AgentBackend | null> {
+  const chosen = process.env.FORGE_BACKEND;
+  if (!chosen) return null;
+  if (!Object.hasOwn(BACKEND_MAP, chosen)) {
+    logger.warn(`Unknown FORGE_BACKEND "${chosen}", so the worker pool stays off`);
+    return null;
+  }
+  const backend = await detectBackend();
+  return backend.name === "claude-code" ? null : backend;
+}
+
 export async function detectBackend(): Promise<AgentBackend> {
   // 1. Explicit override via env var
   const override = process.env.FORGE_BACKEND;

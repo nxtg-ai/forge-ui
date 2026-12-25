@@ -16,7 +16,7 @@ import express from "express";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { RouteContext } from "../route-context";
-import { claudeMemoryPath, listItemText } from "../../services/claude-memory";
+import { claudeMemoryPath, readNotes } from "../../services/claude-memory";
 import { readCapped } from "../../services/contained-fs";
 import { MAX_DIRECTIVE_LENGTH, sanitizeInitText } from "../../services/init/types";
 import { getLogger } from "../../utils/logger";
@@ -183,66 +183,30 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
         // The project has none, or it cannot be read
       }
 
-      // Parse sections from MEMORY.md
-      const sections: {
-        title: string;
-        items: string[];
-        type: "rule" | "decision" | "discovery" | "other";
-      }[] = [];
-      const lines = memoryContent.replace(/\r/g, "").split("\n");
-      let currentSection = "";
-      let currentItems: string[] = [];
-      let inItem = false;
-      let currentType: "rule" | "decision" | "discovery" | "other" = "other";
-
-      for (const line of lines) {
-        if (line.startsWith("## ")) {
-          if (currentSection && currentItems.length > 0) {
-            sections.push({
-              title: currentSection,
-              items: currentItems.slice(0, 5),
-              type: currentType,
-            });
-          }
-          currentSection = line.replace(/^#+\s*/, "");
-          currentItems = [];
-          if (currentSection.toLowerCase().includes("rule"))
-            currentType = "rule";
-          else if (currentSection.toLowerCase().includes("decision"))
-            currentType = "decision";
-          else if (currentSection.toLowerCase().includes("discovery"))
-            currentType = "discovery";
-          else currentType = "other";
-          inItem = false;
-        } else if (line.startsWith("### ")) {
-          currentItems.push(line.replace(/^#+\s*/, ""));
-          inItem = true;
-        } else if (!inItem) {
-          // Most notes of Claude Code are plain lists, often without any "##" above them.
-          const item = listItemText(line);
-          if (item) currentItems.push(item);
-          if (item) currentSection ||= "Notes";
+      // One entry for each "##", with its "###" headings and the notes that stand under no "###"
+      const sections: { title: string; items: string[]; type: "rule" | "decision" | "discovery" | "other" }[] = [];
+      for (const { section, block, items } of readNotes(memoryContent)) {
+        const title = section ?? "Notes";
+        if (sections.at(-1)?.title !== title) {
+          const type = (["rule", "decision", "discovery"] as const).find((kind) => title.toLowerCase().includes(kind)) ?? "other";
+          sections.push({ title, items: [], type });
         }
+        // One by one: a long list does not fit into one call, and a copy for each heading takes very long.
+        const last = sections[sections.length - 1];
+        for (const item of block === null ? items : [block]) last.items.push(item);
       }
-      if (currentSection && currentItems.length > 0) {
-        sections.push({
-          title: currentSection,
-          items: currentItems.slice(0, 5),
-          type: currentType,
-        });
-      }
+      const count = (kind: string) => sections.filter(({ type }) => type === kind).reduce((sum, { items }) => sum + items.length, 0);
+      const filled = sections.filter(({ items }) => items.length > 0);
 
       res.json({
         success: true,
         data: {
           hasMemory: memoryContent.length > 0,
-          sections: sections.slice(0, 6),
-          totalRules: sections
-            .filter((s) => s.type === "rule")
-            .reduce((sum, s) => sum + s.items.length, 0),
-          totalDecisions: sections
-            .filter((s) => s.type === "decision")
-            .reduce((sum, s) => sum + s.items.length, 0),
+          // The card is small: it shows the first ones and says how many more there are.
+          sections: filled.slice(0, 6).map(({ items, ...rest }) => ({ ...rest, items: items.slice(0, 5), more: Math.max(0, items.length - 5) })),
+          moreSections: Math.max(0, filled.length - 6),
+          totalRules: count("rule"),
+          totalDecisions: count("decision"),
           lastModified: memoryContent.length > 0
             ? (await fs.stat(memoryPath!)).mtime.toISOString()
             : null,

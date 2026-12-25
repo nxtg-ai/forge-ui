@@ -47,4 +47,4 @@ export {
 } from './backend';
 
 // Backend detection
-export { detectBackend } from './backend-detector';
+export { chosenPoolBackend, detectBackend } from './backend-detector';

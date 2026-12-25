@@ -52,6 +52,8 @@ export const WorkerPoolMetrics: React.FC<WorkerPoolMetricsProps> = ({
 }) => {
   const [metrics, setMetrics] = useState<PoolMetrics | null>(null);
   const [poolStatus, setPoolStatus] = useState<string>("stopped");
+  /** One sentence from the server that says why there is no pool, or null when there is one. */
+  const [off, setOff] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +68,7 @@ export const WorkerPoolMetrics: React.FC<WorkerPoolMetricsProps> = ({
         const data = await res.json();
         if (data.success && data.data) {
           setPoolStatus(data.data.status || "stopped");
+          setOff(data.data.off ?? null);
           if (data.data.metrics) {
             setMetrics(data.data.metrics);
           }
@@ -172,7 +175,7 @@ export const WorkerPoolMetrics: React.FC<WorkerPoolMetricsProps> = ({
         <div className="flex items-center gap-2">
           <Cpu className="w-4 h-4 text-purple-400" />
           <span className="text-sm font-medium">Worker Pool</span>
-          <span className={`text-xs ${getStatusColor()}`}>{poolStatus}</span>
+          <span className={`text-xs ${getStatusColor()}`}>{off ? "off" : poolStatus}</span>
         </div>
         <ChevronDown
           className={`w-4 h-4 text-gray-500 transition-transform ${isExpanded ? "" : "-rotate-90"}`}
@@ -190,13 +193,14 @@ export const WorkerPoolMetrics: React.FC<WorkerPoolMetricsProps> = ({
           >
             {poolStatus === "stopped" ? (
               <div className="p-4 text-center">
-                <p className="text-sm text-gray-400 mb-3">
-                  Worker pool not running
+                <p id="worker-pool-state" className="text-sm text-gray-400 mb-3 break-words">
+                  {off ?? "Worker pool not running"}
                 </p>
                 <button
                   onClick={handleInitPool}
-                  disabled={isLoading}
-                  className="px-4 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 mx-auto"
+                  disabled={isLoading || off !== null}
+                  aria-describedby="worker-pool-state"
+                  className="px-4 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 mx-auto disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
