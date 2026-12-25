@@ -41,9 +41,15 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     async (req, res) => {
       try {
         // The parsed body: only the schema's fields, never unknown request keys.
-        await ctx.visionSystem.updateVision(
-          visionUpdateSchema.parse(req.body) as unknown as VisionUpdate,
-        );
+        const { projectId, ...updates } = visionUpdateSchema.parse(req.body);
+        if (projectId !== undefined && projectId !== ctx.runspaceManager.getActiveRunspace()?.id) {
+          return res.status(409).json({
+            success: false,
+            error: "Another project is open now, so nothing was saved.",
+            timestamp: new Date().toISOString(),
+          });
+        }
+        await ctx.visionSystem.updateVision(updates as unknown as VisionUpdate);
         const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({

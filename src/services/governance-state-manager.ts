@@ -61,7 +61,8 @@ export class GovernanceStateManager {
   private runtimePath: string;
   private configPath: string;
   private backupDir: string;
-  private brokenStateReported = false;
+  /** An object, so that it is one and the same in every pinned() copy. */
+  private readonly reported = { brokenState: false };
 
   constructor(projectRoot: string) {
     this.projectRoot = projectRoot;
@@ -201,11 +202,31 @@ export class GovernanceStateManager {
   /** Switch to a different project root (for multi-project support) */
   setProjectRoot(newRoot: string): void {
     this.projectRoot = newRoot;
-    this.brokenStateReported = false;
+    this.reported.brokenState = false;
     this.statePath = path.join(newRoot, ".claude/governance.json");
     this.runtimePath = path.join(newRoot, ".forge/governance-runtime.json");
     this.configPath = path.join(newRoot, ".claude/governance/config.json");
     this.backupDir = path.join(newRoot, ".claude/governance/backups");
+  }
+
+  /**
+   * This manager with the project of now, whatever is opened later. A write takes several steps, and
+   * all of them have to be in the project it began in: another one can be opened between two steps.
+   */
+  private pinned(): this {
+    const { projectRoot, statePath, runtimePath, configPath, backupDir } = this;
+    return Object.assign(Object.create(this), { projectRoot, statePath, runtimePath, configPath, backupDir });
+  }
+
+  /**
+   * Get the governance of a project that is opened ready, the way a start of the server does: what is
+   * there is kept, and only what is missing is created. Without it, a new project shows an error.
+   */
+  async prepare(): Promise<GovernanceState> {
+    const here = this.pinned();
+    const { state } = await here.loadOrCreateState();
+    await here.writeState(state);
+    return state;
   }
 
   /** The workstreams of each state that was read from the files, as they were then. */
@@ -402,14 +423,15 @@ export class GovernanceStateManager {
    * registered against the missing path throws ENOENT at startup.
    */
   async ensureRuntimeState(): Promise<boolean> {
+    const here = this.pinned();
     try {
-      await fs.access(this.runtimePath);
+      await fs.access(here.runtimePath);
       return false; // already present
     } catch {
       // Absent: materialize it from current state (which merges any legacy
       // runtime fields still living in the versioned file).
-      const state = await this.readState();
-      await this.writeState(state);
+      const state = await here.readState();
+      await here.writeState(state);
       return true;
     }
   }
@@ -418,6 +440,10 @@ export class GovernanceStateManager {
    * Write governance state with rotation and backup
    */
   async writeState(state: GovernanceState): Promise<void> {
+    return this.pinned().writeBothHalves(state);
+  }
+
+  private async writeBothHalves(state: GovernanceState): Promise<void> {
     // Load config to get rotation settings
     const config = await this.readConfig();
 
@@ -495,8 +521,8 @@ export class GovernanceStateManager {
     onDisk: { status: "ok" | "missing" | "broken"; data: Record<string, unknown> },
   ): Promise<void> {
     if (onDisk.status === "broken") {
-      if (!this.brokenStateReported) {
-        this.brokenStateReported = true;
+      if (!this.reported.brokenState) {
+        this.reported.brokenState = true;
         logger.warn(`${STATE_FILE} could not be read whole, so it is left as it is. Repair or remove it; until then changes to it are not saved.`);
       }
       return;
@@ -534,14 +560,15 @@ export class GovernanceStateManager {
    * somebody wrote is not changed from here: false.
    */
   async setDirective(directive: string): Promise<boolean> {
-    if ((await this.readHalf(this.statePath)).status === "broken") {
+    const here = this.pinned();
+    if ((await here.readHalf(here.statePath)).status === "broken") {
       throw new Error(`${STATE_FILE} could not be read whole, so it is left as it is until it is repaired`);
     }
-    const { state } = await this.loadOrCreateState();
+    const { state } = await here.loadOrCreateState();
     if (state.constitution.directive && !isSampleConstitution(state.constitution)) return false;
     const own = isSampleConstitution(state.constitution) ? {} : state.constitution;
     state.constitution = { ...own, directive, updatedBy: "dashboard", updatedAt: new Date().toISOString() };
-    await this.writeState(state);
+    await here.writeState(state);
     return true;
   }
 
@@ -749,7 +776,8 @@ export class GovernanceStateManager {
   async appendSentinelLog(
     entry: Omit<SentinelEntry, "id" | "timestamp">,
   ): Promise<void> {
-    const { state } = await this.loadOrCreateState();
+    const here = this.pinned();
+    const { state } = await here.loadOrCreateState();
 
     const newEntry: SentinelEntry = {
       id: `sentinel-${Date.now()}-${Math.random().toString(36).substring(7)}`,
@@ -759,7 +787,7 @@ export class GovernanceStateManager {
 
     state.sentinelLog.push(newEntry);
 
-    await this.writeState(state);
+    await here.writeState(state);
   }
 
   /**

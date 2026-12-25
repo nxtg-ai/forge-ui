@@ -29,9 +29,11 @@ interface ProjectsManagementProps {
   activeRunspaceId: string | null;
   onRefresh: () => void;
   onSwitch: (runspaceId: string) => void;
-  onStart: (runspaceId: string) => void;
-  onStop: (runspaceId: string) => void;
+  onStart: (runspaceId: string) => void | Promise<void>;
+  onStop: (runspaceId: string) => void | Promise<void>;
   onDelete: (runspaceId: string) => void;
+  /** Open the form of "New Project". */
+  onNew: () => void;
 }
 
 export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
@@ -44,6 +46,7 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
   onStart,
   onStop,
   onDelete,
+  onNew,
 }) => {
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
@@ -73,12 +76,20 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
     }
   };
 
+  const attempt = async (title: string, action: () => void | Promise<void>) => {
+    try {
+      await action();
+    } catch (error) {
+      toast.error(title, { message: error instanceof Error ? error.message : "Unknown error", duration: 5000 });
+    }
+  };
+
   const handleDelete = async (runspaceId: string, runspaceName: string) => {
     setIsDeleting(runspaceId);
     try {
       await onDelete(runspaceId);
       toast.success("Project deleted", {
-        message: `Successfully deleted ${runspaceName}`,
+        message: `${runspaceName} is no longer in the list. Its files are untouched.`,
         duration: 3000,
       });
       setSelectedProject(null);
@@ -139,9 +150,7 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
                   Create your first project to get started
                 </p>
                 <button
-                  onClick={() => {
-                    toast.info("Open the Infinity Terminal and run /frg-init to create a new project");
-                  }}
+                  onClick={onNew}
                   className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg flex items-center gap-2"
                 >
                   <Plus className="w-4 h-4" />
@@ -200,7 +209,8 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
                         <Clock className="w-3 h-3" />
                         <span>
                           Last active:{" "}
-                          {runspace.lastActive.toLocaleDateString()}
+                          {/* The server sends the date as text. */}
+                          {new Date(runspace.lastActive).toLocaleDateString()}
                         </span>
                       </div>
                     </div>
@@ -230,7 +240,7 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onStart(runspace.id);
+                            void attempt("Failed to start project", () => onStart(runspace.id));
                           }}
                           className="flex-1 px-3 py-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded text-xs flex items-center justify-center gap-1"
                         >
@@ -241,7 +251,7 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onStop(runspace.id);
+                            void attempt("Failed to stop project", () => onStop(runspace.id));
                           }}
                           className="flex-1 px-3 py-1.5 bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-400 rounded text-xs flex items-center justify-center gap-1"
                         >
@@ -254,7 +264,7 @@ export const ProjectsManagement: React.FC<ProjectsManagementProps> = ({
                           e.stopPropagation();
                           if (
                             confirm(
-                              `Are you sure you want to delete "${runspace.displayName}"?`,
+                              `Are you sure you want to delete "${runspace.displayName}" from the list? Its folder and all files in it stay as they are.`,
                             )
                           ) {
                             handleDelete(runspace.id, runspace.displayName);

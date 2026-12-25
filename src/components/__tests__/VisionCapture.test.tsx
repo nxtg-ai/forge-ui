@@ -479,4 +479,63 @@ describe("VisionCapture", () => {
       expect(constraintsIndicator).toHaveTextContent("3");
     });
   });
+
+  // GoPMO 1.18.7.7.23
+  describe("After New Project", () => {
+    const steps = (over: Partial<React.ComponentProps<typeof VisionCapture>> = {}) =>
+      render(<VisionCapture onVisionSubmit={mockOnVisionSubmit} mode="initial" {...over} />);
+    const type = (step: string, value: string) =>
+      fireEvent.change(screen.getByTestId(`vision-capture-input-${step}`), { target: { value } });
+    const click = (id: string) => fireEvent.click(screen.getByTestId(`vision-capture-${id}-btn`));
+    /** Mission, one goal that is typed but not entered, two lists skipped, and the timeframe. */
+    const answerAll = () => {
+      type("mission", "Sell shoes");
+      click("next");
+      type("goals", "Open the shop");
+      click("skip");
+      click("skip");
+      click("skip");
+      type("timeframe", "Two weeks");
+    };
+
+    test.each([
+      ["the button", () => click("next")],
+      ["Enter", () => fireEvent.keyDown(screen.getByTestId("vision-capture-input-timeframe"), { key: "Enter" })],
+    ])("hands on every answer with %s, also the last one and one that was not entered", async (_how, finish) => {
+      steps();
+      answerAll();
+      finish();
+      await waitFor(() => expect(mockOnVisionSubmit).toHaveBeenCalledOnce());
+      expect(mockOnVisionSubmit).toHaveBeenCalledWith({
+        mission: "Sell shoes",
+        goals: ["Open the shop"],
+        constraints: [],
+        successMetrics: [],
+        timeframe: "Two weeks",
+        engagementMode: "ceo",
+      });
+    });
+
+    test("shows why nothing was saved, keeps the answers and lets the person try again", async () => {
+      mockOnVisionSubmit.mockRejectedValueOnce(new Error("Another project is open now, so nothing was saved."));
+      steps();
+      answerAll();
+      click("next");
+      expect(await screen.findByTestId("vision-capture-error")).toHaveTextContent("Another project is open now, so nothing was saved.");
+      await waitFor(() => {
+        click("next");
+        expect(mockOnVisionSubmit).toHaveBeenCalledTimes(2);
+      });
+      expect(mockOnVisionSubmit.mock.calls[1]).toEqual(mockOnVisionSubmit.mock.calls[0]);
+    });
+
+    test("says for which project the answers are, and can be left", () => {
+      const onLater = vi.fn();
+      steps({ projectName: "Shop", onLater });
+      expect(screen.getByTestId("vision-capture-project")).toHaveTextContent("For the project Shop");
+      click("later");
+      expect(onLater).toHaveBeenCalledOnce();
+      expect(mockOnVisionSubmit).not.toHaveBeenCalled();
+    });
+  });
 });

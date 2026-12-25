@@ -14,6 +14,7 @@ import type {
   AutomatedAction,
 } from "./types";
 import type { Runspace } from "../core/runspace";
+import type { CreatedProject, NewProject } from "../hooks/useProjects";
 import type { useForgeIntegration } from "../hooks/useForgeIntegration";
 
 // Lazy load view-specific components for better initial load performance
@@ -27,6 +28,7 @@ const TerminalView = lazy(() => import("../pages/terminal-view"));
 const InfinityTerminalView = lazy(() => import("../pages/infinity-terminal-view"));
 const VisionCapture = lazy(() => import("./VisionCapture").then(m => ({ default: m.VisionCapture })));
 const ProjectsManagement = lazy(() => import("./ProjectsManagement").then(m => ({ default: m.ProjectsManagement })));
+const NewProjectDialog = lazy(() => import("./NewProjectDialog").then(m => ({ default: m.NewProjectDialog })));
 const MCPSelectionView = lazy(() => import("./onboarding/MCPSelectionView").then(m => ({ default: m.MCPSelectionView })));
 const YoloModeWithEngagement = lazy(() => import("./AppWizard").then(m => ({ default: m.YoloModeWithEngagement })));
 
@@ -90,6 +92,16 @@ export interface AppContentProps {
   handleRunspaceStop: (runspaceId: string) => Promise<void>;
   handleRunspaceDelete: (runspaceId: string) => Promise<void>;
   loadRunspaces: () => Promise<void>;
+  /** The folder that is open now, also when it is not in the list. */
+  openFolder: string;
+  openFolderListed: boolean;
+  showNewProject: boolean;
+  setShowNewProject: (show: boolean) => void;
+  handleProjectCreate: (project: NewProject) => Promise<CreatedProject>;
+  handleProjectCreated: (created: CreatedProject) => void;
+  handleVisionLater: () => void;
+  /** The project that the five steps are for. */
+  stepsFor: { displayName: string } | null;
   handleModeChange: (mode: EngagementMode) => void;
   architects: Architect[];
   forge: ReturnType<typeof useForgeIntegration>;
@@ -176,7 +188,12 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
         {/* Vision Capture View */}
         {currentView === "vision-capture" && (
           <Suspense fallback={<LazyLoadFallback />}>
-            <VisionCapture onVisionSubmit={handleVisionCapture} mode="initial" />
+            <VisionCapture
+              onVisionSubmit={handleVisionCapture}
+              mode="initial"
+              projectName={props.stepsFor?.displayName}
+              onLater={props.handleVisionLater}
+            />
           </Suspense>
         )}
 
@@ -272,8 +289,22 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
           onStart={handleRunspaceStart}
           onStop={handleRunspaceStop}
           onDelete={handleRunspaceDelete}
+          onNew={handleNewProject}
         />
       </Suspense>
+
+      {/* New Project: gone from the page when closed, so it opens empty the next time */}
+      {props.showNewProject && (
+        <Suspense fallback={null}>
+          <NewProjectDialog
+            openFolder={props.openFolder}
+            openFolderListed={props.openFolderListed}
+            onCreate={props.handleProjectCreate}
+            onDone={props.handleProjectCreated}
+            onClose={() => props.setShowNewProject(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Error Display */}
       <ErrorDisplay errors={forge.errors.filter((e): e is string => typeof e === 'string')} />

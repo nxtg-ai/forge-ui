@@ -20,14 +20,23 @@ import {
 } from "./runspace";
 import { WSLBackend } from "./backends/wsl-backend";
 import { getLogger } from "../utils/logger";
-import { ensureDirInside, removeInside, writeInside } from "../services/contained-fs";
+import { ensureDirInside, readInside, removeInside, writeInside } from "../services/contained-fs";
+import { hideFromGit } from "../services/hide-from-git";
 
 const logger = getLogger('runspace-manager');
+
+/** What a person gave for a new project cannot be used. The message is one sentence for that person. */
+export class ProjectInputError extends Error {}
 
 const FORGE_HOME = path.join(os.homedir(), ".forge");
 const REGISTRY_FILE = path.join(FORGE_HOME, "projects.json");
 /** Cap for each file written into a runspace project's .forge folder. */
 const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
+
+/** The path without links, or unchanged when it cannot be followed. */
+const realOrSame = (folder: string) => fs.realpath(folder).catch(() => path.resolve(folder));
+
+const isInside = (parent: string, child: string) => child.startsWith(parent + path.sep);
 
 export class RunspaceManager extends EventEmitter {
   private runspaces = new Map<string, Runspace>();
@@ -77,19 +86,7 @@ export class RunspaceManager extends EventEmitter {
   async createRunspace(config: CreateRunspaceConfig): Promise<Runspace> {
     logger.info(`[RunspaceManager] Creating runspace: ${config.name}`);
 
-    // Validate path exists
-    try {
-      await fs.access(config.path);
-    } catch (error) {
-      throw new Error(`Path does not exist: ${config.path}`);
-    }
-
-    // Check for duplicate name
-    for (const runspace of this.runspaces.values()) {
-      if (runspace.name === config.name) {
-        throw new Error(`Runspace with name "${config.name}" already exists`);
-      }
-    }
+    await this.checkNewProject(config);
 
     const runspace: Runspace = {
       id: uuidv4(),
@@ -374,13 +371,45 @@ export class RunspaceManager extends EventEmitter {
       });
     }
 
-    // Create .gitignore
-    const gitignore = `# NXTG-Forge
-history/
-*.log
-cache/
-`;
-    await writeInside(root, ".forge/.gitignore", gitignore, { maxBytes: MAX_PROJECT_FILE_BYTES });
+    // Adding a project is no change to it in git. A .gitignore that is there can be the orchestrator's
+    // and stays. A link in its place is refused here; hideFromGit would only pass over it.
+    await readInside(root, ".forge/.gitignore", { maxBytes: MAX_PROJECT_FILE_BYTES });
+    // The last two are what the governance hides when it comes first.
+    await hideFromGit(root, ".forge", [".gitignore", "history/", "*.log", "cache/", "governance-runtime.json*", "checkpoints/"]);
+  }
+
+  /** Refuse a new project that cannot be one. Adding it writes a .forge folder, so this comes first. */
+  private async checkNewProject(config: CreateRunspaceConfig): Promise<void> {
+    if (typeof config.name !== "string" || !config.name.trim()) throw new ProjectInputError("Give the project a name.");
+    if (typeof config.path !== "string" || !path.isAbsolute(config.path)) {
+      throw new ProjectInputError("Give the whole path of the folder, from the root on, for example /home/you/my-shop.");
+    }
+    const real = await fs.realpath(config.path).catch(() => {
+      throw new ProjectInputError(`Path does not exist: ${config.path}`);
+    });
+    if (!(await fs.stat(real)).isDirectory()) throw new ProjectInputError(`This is not a folder: ${config.path}`);
+    if (real === path.parse(real).root) throw new ProjectInputError("The root of the disk cannot be a project. Choose a folder in it.");
+    const home = await realOrSame(os.homedir());
+    if (real === home) throw new ProjectInputError("Your home folder cannot be a project. Choose a folder in it.");
+    if (isInside(real, home)) throw new ProjectInputError("This folder holds your home folder, so it cannot be a project.");
+
+    for (const runspace of this.runspaces.values()) {
+      if (runspace.name === config.name) throw new ProjectInputError(`There is a project with the name "${config.name}" already.`);
+      if ((await realOrSame(runspace.path)) === real) throw new ProjectInputError(`This folder is in the list already: "${runspace.displayName}".`);
+    }
+  }
+
+  /**
+   * After a start, the open project is the folder that forge-ui was started in: its entry when it is
+   * in the list, else none. Without this, a server that was killed came back with the project that was
+   * open then, while the vision and the governance were those of the start folder.
+   */
+  async openStartFolder(root: string): Promise<void> {
+    const real = await realOrSame(root);
+    this.activeRunspaceId = null;
+    for (const runspace of this.runspaces.values()) {
+      if ((await realOrSame(runspace.path)) === real) return this.switchRunspace(runspace.id);
+    }
   }
 
   /**

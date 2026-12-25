@@ -535,6 +535,7 @@ server.listen(PORT, HOST, async () => {
   coordinationService.initialize();
 
   await runspaceManager.initialize();
+  await runspaceManager.openStartFolder(projectRoot);
   logger.info("RunspaceManager initialized");
 
   createPTYBridge(server, runspaceManager);

@@ -3,7 +3,7 @@
  * Full UI-Backend Integration with Real-time Updates
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   Building2,
   Shield,
@@ -20,7 +20,9 @@ import type {
   Command,
   VisionData,
 } from "./components/types";
-import type { Runspace } from "./core/runspace";
+import { useProjects, type CreatedProject } from "./hooks/useProjects";
+import { visionFromSteps } from "./components/project-vision";
+import { useToast } from "./components/feedback/ToastSystem";
 import { EngagementProvider } from "./contexts/EngagementContext";
 import { LayoutProvider } from "./contexts/LayoutContext";
 import { logger } from "./utils/browser-logger";
@@ -71,10 +73,11 @@ function IntegratedApp() {
   const [mcpSuggestions, setMcpSuggestions] = useState<Record<string, unknown> | null>(null);
   const [loadingMcpSuggestions, setLoadingMcpSuggestions] = useState(false);
 
-  // Runspace state for multi-project support
-  const [runspaces, setRunspaces] = useState<Runspace[]>([]);
-  const [activeRunspace, setActiveRunspace] = useState<Runspace | null>(null);
-  const [loadingRunspaces, setLoadingRunspaces] = useState(false);
+  // The projects, and the one that the five steps after "New Project" are for
+  const projects = useProjects();
+  const { toast } = useToast();
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [stepsFor, setStepsFor] = useState<{ id: string; displayName: string } | null>(null);
   const [showProjectsManagement, setShowProjectsManagement] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
@@ -82,12 +85,11 @@ function IntegratedApp() {
   // Handle vision capture
   const handleVisionCapture = useCallback(
     async (visionData: VisionData) => {
-      // Save vision data
+      // Saved only while the project that the steps are for is the open one. Not saved means that the
+      // steps stay on screen with the reason, so this rejects before anything else happens.
+      const saved = await apiClient.put("/vision", { ...visionFromSteps(visionData), projectId: stepsFor?.id });
+      if (!saved.success) throw new Error(saved.error || "The vision was not saved");
       setCapturedVision(visionData);
-
-      // Capture vision in backend
-      const visionText = `Mission: ${visionData.mission}\nGoals: ${visionData.goals.join(", ")}\nConstraints: ${visionData.constraints.join(", ")}\nMetrics: ${visionData.successMetrics.join(", ")}\nTimeframe: ${visionData.timeframe}`;
-      await forge.vision.captureVision(visionText);
 
       // Fetch MCP suggestions
       setLoadingMcpSuggestions(true);
@@ -116,7 +118,7 @@ function IntegratedApp() {
         setLoadingMcpSuggestions(false);
       }
     },
-    [forge.vision],
+    [stepsFor],
   );
 
   // Handle MCP selection completion
@@ -176,115 +178,38 @@ function IntegratedApp() {
     logger.warn("handleYoloModeToggle is deprecated. Use EngagementContext instead.");
   }, []);
 
-  // Fetch runspaces on mount
-  useEffect(() => {
-    const fetchRunspaces = async () => {
+  // Handle a switch to another project. The steps are for the project that was open, so they end.
+  const handleRunspaceSwitch = useCallback(
+    async (runspaceId: string) => {
       try {
-        setLoadingRunspaces(true);
-        const response = await apiFetch(`/api/runspaces`);
-        const result = await response.json();
-
-        if (result.success) {
-          setRunspaces(result.data.runspaces || []);
-          if (result.data.activeRunspaceId) {
-            const active = result.data.runspaces.find(
-              (r: Runspace) => r.id === result.data.activeRunspaceId,
-            );
-            setActiveRunspace(active || null);
-          }
-        }
+        await projects.switchTo(runspaceId);
+        setStepsFor(null);
+        setCurrentView((view) => (view === "vision-capture" || view === "mcp-selection" ? "dashboard" : view));
       } catch (error) {
-        logger.error("Error fetching runspaces:", error);
-      } finally {
-        setLoadingRunspaces(false);
+        toast.error("Failed to open project", { message: error instanceof Error ? error.message : "Unknown error", duration: 5000 });
       }
-    };
+    },
+    [projects.switchTo, toast],
+  );
 
-    fetchRunspaces();
-  }, []);
-
-  // Handle runspace switch
-  const handleRunspaceSwitch = useCallback(async (runspaceId: string) => {
-    try {
-      const response = await apiFetch(
-        `/api/runspaces/${runspaceId}/switch`,
-        {
-          method: "POST",
-        },
-      );
-      const result = await response.json();
-
-      if (result.success) {
-        setActiveRunspace(result.data);
-        // Refresh runspaces list
-        const listResponse = await apiFetch(`/api/runspaces`);
-        const listResult = await listResponse.json();
-        if (listResult.success) {
-          setRunspaces(listResult.data.runspaces || []);
-        }
-      }
-    } catch (error) {
-      logger.error("Error switching runspace:", error);
-    }
-  }, []);
-
-  // Handle new project creation
+  // "New Project": the form first, and the five steps only for a project without a vision of its own
   const handleNewProject = useCallback(() => {
-    setCurrentView("vision-capture");
+    setShowProjectsManagement(false);
+    setShowNewProject(true);
+  }, []);
+  const handleProjectCreated = useCallback(({ project, needsVision }: CreatedProject) => {
+    setShowNewProject(false);
+    setStepsFor(needsVision ? project : null);
+    setCurrentView(needsVision ? "vision-capture" : "dashboard");
+  }, []);
+  const handleVisionLater = useCallback(() => {
+    setStepsFor(null);
+    setCurrentView("dashboard");
   }, []);
 
   // Handle manage projects
   const handleManageProjects = useCallback(() => {
     setShowProjectsManagement(true);
-  }, []);
-
-  // Runspace management handlers
-  const handleRunspaceStart = useCallback(async (runspaceId: string) => {
-    try {
-      await apiClient.post(`/api/runspaces/${runspaceId}/start`, {});
-      await loadRunspaces();
-    } catch (error) {
-      logger.error("Failed to start runspace:", error);
-    }
-  }, []);
-
-  const handleRunspaceStop = useCallback(async (runspaceId: string) => {
-    try {
-      await apiClient.post(`/api/runspaces/${runspaceId}/stop`, {});
-      await loadRunspaces();
-    } catch (error) {
-      logger.error("Failed to stop runspace:", error);
-    }
-  }, []);
-
-  const handleRunspaceDelete = useCallback(async (runspaceId: string) => {
-    try {
-      await apiClient.delete(`/api/runspaces/${runspaceId}`, {});
-      await loadRunspaces();
-    } catch (error) {
-      logger.error("Failed to delete runspace:", error);
-      throw error;
-    }
-  }, []);
-
-  const loadRunspaces = useCallback(async () => {
-    try {
-      setLoadingRunspaces(true);
-      const response = await apiClient.get<{ runspaces: Runspace[]; activeRunspaceId?: string }>("/api/runspaces");
-      if (response.success && response.data) {
-        setRunspaces(response.data.runspaces || []);
-        if (response.data.activeRunspaceId) {
-          const active = (response.data.runspaces || []).find(
-            (r) => r.id === response.data?.activeRunspaceId,
-          );
-          setActiveRunspace(active || null);
-        }
-      }
-    } catch (error) {
-      logger.error("Failed to load runspaces:", error);
-    } finally {
-      setLoadingRunspaces(false);
-    }
   }, []);
 
   // Engagement mode changes now handled by EngagementContext
@@ -355,9 +280,9 @@ function IntegratedApp() {
         setMcpSuggestions={setMcpSuggestions}
         loadingMcpSuggestions={loadingMcpSuggestions}
         setLoadingMcpSuggestions={setLoadingMcpSuggestions}
-        runspaces={runspaces}
-        activeRunspace={activeRunspace}
-        loadingRunspaces={loadingRunspaces}
+        runspaces={projects.projects}
+        activeRunspace={projects.activeProject}
+        loadingRunspaces={projects.loading}
         showProjectsManagement={showProjectsManagement}
         setShowProjectsManagement={setShowProjectsManagement}
         handleVisionCapture={handleVisionCapture}
@@ -369,10 +294,18 @@ function IntegratedApp() {
         handleRunspaceSwitch={handleRunspaceSwitch}
         handleNewProject={handleNewProject}
         handleManageProjects={handleManageProjects}
-        handleRunspaceStart={handleRunspaceStart}
-        handleRunspaceStop={handleRunspaceStop}
-        handleRunspaceDelete={handleRunspaceDelete}
-        loadRunspaces={loadRunspaces}
+        handleRunspaceStart={projects.start}
+        handleRunspaceStop={projects.stop}
+        handleRunspaceDelete={projects.remove}
+        loadRunspaces={projects.reload}
+        openFolder={projects.openFolder}
+        openFolderListed={projects.openFolderListed}
+        showNewProject={showNewProject}
+        setShowNewProject={setShowNewProject}
+        handleProjectCreate={projects.create}
+        handleProjectCreated={handleProjectCreated}
+        handleVisionLater={handleVisionLater}
+        stepsFor={stepsFor}
         handleModeChange={handleModeChange}
         architects={architects}
         forge={forge}
