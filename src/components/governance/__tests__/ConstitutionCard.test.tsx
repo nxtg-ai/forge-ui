@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConstitutionCard } from "../ConstitutionCard";
+import { setOpenFolder } from "../../../services/open-folder";
 import { apiFetch } from "../../../utils/api-fetch";
 
 vi.mock("../../../utils/api-fetch", () => ({ apiFetch: vi.fn() }));
@@ -26,6 +27,19 @@ describe("ConstitutionCard", () => {
     expect(screen.queryByText(/%|Strategic Vision|Confidence/)).toBeNull();
     save("Sell shoes");
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/api/governance/directive", expect.objectContaining({ method: "PUT", body: JSON.stringify({ directive: "Sell shoes" }) })));
+  });
+
+  // GoPMO 1.18.7.7.23
+  it("names the project that was open when the person began to write", async () => {
+    answer(true, { success: true });
+    render(<ConstitutionCard constitution={{}} />);
+    setOpenFolder("/work/a");
+    fireEvent.change(screen.getByTestId("constitution-directive-input"), { target: { value: "Sell" } });
+    // Another window opens b, and this one hears of it in the middle of the sentence.
+    setOpenFolder("/work/b");
+    save("Sell shoes");
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/api/governance/directive", expect.objectContaining({ body: JSON.stringify({ directive: "Sell shoes", forFolder: "/work/a" }) })));
+    setOpenFolder(undefined);
   });
 
   it("says that the old sample is ours, and says when saving failed", async () => {

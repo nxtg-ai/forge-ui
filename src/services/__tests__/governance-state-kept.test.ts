@@ -569,7 +569,9 @@ describe("a project with neither file", () => {
     await manager.appendSentinelLog(entry);
     expect(read(STATE)).toBe(old);
     expect(await manager.setDirective("Sell shoes")).toBe(true);
-    expect(read(STATE)).not.toMatch(/NXTG|orchestration|EXECUTION|75/);
+    // The whole object, not a search for "75" in the text: the milliseconds of updatedAt can hold a 75 too.
+    expect(JSON.parse(read(STATE)).constitution).toEqual({ directive: "Sell shoes", updatedBy: "dashboard", updatedAt: expect.any(String) });
+    expect(read(STATE)).not.toMatch(/NXTG|orchestration|EXECUTION/);
   });
 
   it("the numbers of our sample do not count for the health score, those of a person do", async () => {

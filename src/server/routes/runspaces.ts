@@ -12,6 +12,8 @@ import express from "express";
 import type { RouteContext } from "../route-context";
 import { getLogger } from "../../utils/logger";
 import { rateLimit, writeLimiter } from "../middleware";
+import { ProjectInputError } from "../../core/runspace-manager";
+import { followingAfter, takingTurns } from "../open-project";
 
 const logger = getLogger("RunspaceRoutes");
 
@@ -19,7 +21,7 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
   const router = express.Router();
 
   // POST / - create runspace
-  router.post("/", async (req, res) => {
+  router.post("/", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     try {
       const config = req.body;
       const runspace = await ctx.runspaceManager.createRunspace(config);
@@ -30,13 +32,13 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof ProjectInputError ? 400 : 500).json({
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // GET / - list all
   router.get("/", async (req, res) => {
@@ -48,6 +50,8 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         data: {
           runspaces,
           activeRunspaceId: activeRunspace?.id || null,
+          // The folder that is open now, also when it is not in the list.
+          openFolder: ctx.projectRoot,
         },
         timestamp: new Date().toISOString(),
       });
@@ -63,7 +67,7 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
   // GET /:id - get by id
   router.get("/:id", async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       const runspace = ctx.runspaceManager.getRunspace(id);
       if (!runspace) {
         return res.status(404).json({
@@ -87,9 +91,9 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
   });
 
   // PUT /:id - update
-  router.put("/:id", async (req, res) => {
+  router.put("/:id", takingTurns(ctx, async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       const updates = req.body;
       const runspace = await ctx.runspaceManager.updateRunspace(id, updates);
       ctx.broadcast("runspace.updated", runspace);
@@ -105,14 +109,14 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // DELETE /:id - delete
-  router.delete("/:id", async (req, res) => {
+  router.delete("/:id", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       const { deleteFiles } = req.query;
-      await ctx.runspaceManager.deleteRunspace(id, deleteFiles === "true");
+      await followingAfter(ctx, () => ctx.runspaceManager.deleteRunspace(id, deleteFiles === "true"));
       ctx.broadcast("runspace.deleted", { runspaceId: id });
       res.json({
         success: true,
@@ -126,41 +130,14 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // POST /:id/switch - switch active
-  // Switching re-creates the vision files in the new project, so it is a write.
-  router.post("/:id/switch", rateLimit(writeLimiter), async (req, res) => {
+  router.post("/:id/switch", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     try {
       const id = String(req.params.id);
-      await ctx.runspaceManager.switchRunspace(id);
+      await followingAfter(ctx, () => ctx.runspaceManager.switchRunspace(id), { always: true });
       const runspace = ctx.runspaceManager.getActiveRunspace();
-
-      // Update all services to use the new project root
-      if (runspace?.path) {
-        ctx.governanceStateManager.setProjectRoot(runspace.path);
-        ctx.visionSystem.setProjectRoot(runspace.path);
-        ctx.statusService.setProjectRoot(runspace.path);
-        // Re-initialize vision for the new project
-        await ctx.visionSystem.initialize().catch(() => {
-          // New project may not have vision files yet — that's fine
-        });
-      }
-
-      ctx.broadcast("runspace.activated", { runspaceId: id, runspace });
-
-      // Broadcast updates so dashboard re-renders with new project data
-      try {
-        const govState = await ctx.governanceStateManager.readState();
-        ctx.broadcast("governance.update", govState);
-      } catch {
-        // New project may not have governance state — broadcast null to clear HUD
-        ctx.broadcast("governance.update", null);
-      }
-
-      // Broadcast vision change
-      // Null for a project without one, so that the vision of the project before does not stay on screen.
-      ctx.broadcast("vision.change", ctx.visionSystem.getVisionForClient());
 
       res.json({
         success: true,
@@ -168,18 +145,18 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof ProjectInputError ? 400 : 500).json({
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // POST /:id/start - start
-  router.post("/:id/start", async (req, res) => {
+  router.post("/:id/start", takingTurns(ctx, async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       await ctx.runspaceManager.startRunspace(id);
       const runspace = ctx.runspaceManager.getRunspace(id);
       ctx.broadcast("runspace.updated", runspace);
@@ -195,13 +172,13 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // POST /:id/stop - stop
-  router.post("/:id/stop", async (req, res) => {
+  router.post("/:id/stop", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     try {
-      const { id } = req.params;
-      await ctx.runspaceManager.stopRunspace(id);
+      const id = String(req.params.id);
+      await followingAfter(ctx, () => ctx.runspaceManager.stopRunspace(id));
       const runspace = ctx.runspaceManager.getRunspace(id);
       ctx.broadcast("runspace.updated", runspace);
       res.json({
@@ -216,12 +193,12 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // POST /:id/suspend - suspend
-  router.post("/:id/suspend", async (req, res) => {
+  router.post("/:id/suspend", takingTurns(ctx, async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       await ctx.runspaceManager.suspendRunspace(id);
       const runspace = ctx.runspaceManager.getRunspace(id);
       ctx.broadcast("runspace.suspended", { runspaceId: id });
@@ -237,12 +214,12 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // GET /:id/health - health
   router.get("/:id/health", async (req, res) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       const health = await ctx.runspaceManager.getRunspaceHealth(id);
       res.json({
         success: true,

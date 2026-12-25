@@ -21,6 +21,7 @@ import { readCapped } from "../../services/contained-fs";
 import { MAX_DIRECTIVE_LENGTH, sanitizeInitText } from "../../services/init/types";
 import { getLogger } from "../../utils/logger";
 import { rateLimit, writeLimiter } from "../middleware";
+import { OTHER_PROJECT, takingTurns } from "../open-project";
 import type { GovernanceState } from "../../types/governance.types";
 
 const logger = getLogger("governance-routes");
@@ -58,10 +59,11 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
   });
 
   // PUT /directive - Write the project's directive, the first one or in place of our old sample text
-  router.put("/directive", rateLimit(writeLimiter), async (req, res) => {
+  router.put("/directive", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     const timestamp = new Date().toISOString();
     try {
-      const given: unknown = (req.body as { directive?: unknown } | undefined)?.directive;
+      const { directive: given, forFolder } = (req.body ?? {}) as { directive?: unknown; forFolder?: unknown };
+      if (forFolder !== undefined && forFolder !== ctx.projectRoot) return res.status(409).json({ success: false, error: OTHER_PROJECT, timestamp });
       const directive = typeof given === "string" ? sanitizeInitText(given, MAX_DIRECTIVE_LENGTH).trim() : "";
       if (!directive) return res.status(400).json({ success: false, error: "A directive needs some text", timestamp });
       if (!(await ctx.governanceStateManager.setDirective(directive))) {
@@ -73,7 +75,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
     } catch (error) {
       res.status(500).json({ success: false, error: error instanceof Error ? error.message : "Unknown error", timestamp });
     }
-  });
+  }));
 
   // GET /config - Read governance configuration
   router.get("/config", async (req, res) => {
@@ -115,7 +117,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
   });
 
   // POST /sentinel - Append sentinel log entry
-  router.post("/sentinel", async (req, res) => {
+  router.post("/sentinel", takingTurns(ctx, async (req, res) => {
     try {
       const entry = req.body;
 
@@ -149,7 +151,7 @@ export function createGovernanceRoutes(ctx: RouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // GET /live-context - Gather live project context
   router.get("/live-context", async (req, res) => {

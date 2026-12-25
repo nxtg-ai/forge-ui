@@ -29,6 +29,7 @@ import { detectBackend } from "../adapters/backend-detector";
 import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
+import { inTurn, lastTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
 import {
   initSentryServer,
@@ -99,14 +100,12 @@ const stateManager = new StateManager();
 const bootstrapService = new BootstrapService(stateManager);
 const mcpSuggestionEngine = new MCPSuggestionEngine();
 const runspaceManager = new RunspaceManager();
-const initService = new InitService(projectRoot);
 // Resolver, not a snapshot: status must follow the active runspace like every
 // other route does (see ctx.projectRoot below), or a runspace switch leaves the
 // dashboard reporting the previous project's health and identity.
 const statusService = new StatusService(
   () => runspaceManager.getActiveRunspace()?.path ?? projectRoot,
 );
-const complianceService = new ComplianceService(projectRoot);
 
 // ============= Worker Pool (Auto-detected backend) =============
 
@@ -304,9 +303,14 @@ const ctx: RouteContext = {
   mcpSuggestionEngine,
   runspaceManager,
   governanceStateManager,
-  initService,
+  // Made for each use: the setup writes files, and they belong into the project that is open then.
+  get initService() {
+    return new InitService(this.projectRoot);
+  },
   statusService,
-  complianceService,
+  get complianceService() {
+    return new ComplianceService(this.projectRoot);
+  },
   getWorkerPool,
   broadcast,
   getWsClientCount: () => clients.size,
@@ -534,7 +538,11 @@ server.listen(PORT, HOST, async () => {
   });
   coordinationService.initialize();
 
-  await runspaceManager.initialize();
+  // In turn with the routes, which answer already: a project that is added now must not be lost.
+  await inTurn(ctx, async () => {
+    await runspaceManager.initialize();
+    await runspaceManager.openStartFolder(projectRoot);
+  });
   logger.info("RunspaceManager initialized");
 
   createPTYBridge(server, runspaceManager);
@@ -548,12 +556,12 @@ server.listen(PORT, HOST, async () => {
   // not dirty the tree, and it never writes over one it cannot read whole.
   let governanceState: GovernanceState = governanceStateManager.createInitialState();
   try {
-    const loaded = await governanceStateManager.loadOrCreateState();
-    governanceState = loaded.state;
-    if (loaded.found === "whole") logger.info("[Governance] Existing state loaded successfully");
-    else if (loaded.found === "part") logger.info("[Governance] Part of the state found, keeping it and creating the rest...");
-    else logger.info("[Governance] No valid state found, seeding initial state...");
-    await governanceStateManager.writeState(governanceState);
+    await governanceStateManager.prepare((loaded) => {
+      governanceState = loaded.state;
+      if (loaded.found === "whole") logger.info("[Governance] Existing state loaded successfully");
+      else if (loaded.found === "part") logger.info("[Governance] Part of the state found, keeping it and creating the rest...");
+      else logger.info("[Governance] No valid state found, seeding initial state...");
+    });
     logger.info("[Governance] State persisted (migrated foreign fields / seeded)");
   } catch (err: unknown) {
     // A refused read or write (a symlinked .claude or .forge, say) must not stop the
@@ -631,7 +639,7 @@ process.on("SIGTERM", async () => {
     logger.info("Worker pool shutdown complete");
   }
 
-  await runspaceManager.shutdown();
+  await lastTurn(ctx, () => runspaceManager.shutdown());
   logger.info("RunspaceManager shutdown complete");
 
   if (governanceWatcher) {

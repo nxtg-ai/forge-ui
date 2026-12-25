@@ -24,7 +24,7 @@ import type { VisionData } from "../../components/types";
 interface VisionContentProps {
   vision: VisionData;
   isEditing: boolean;
-  onMissionSave: (mission: string) => void;
+  onMissionSave: (mission: string, forFolder?: string) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   progress: {

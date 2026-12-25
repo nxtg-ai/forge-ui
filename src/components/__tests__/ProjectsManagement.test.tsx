@@ -98,6 +98,7 @@ describe("ProjectsManagement", () => {
   const mockOnStart = vi.fn();
   const mockOnStop = vi.fn();
   const mockOnDelete = vi.fn();
+  const mockOnNew = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -121,6 +122,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -139,6 +141,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -159,6 +162,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
     });
@@ -204,6 +208,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -223,13 +228,14 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
       expect(screen.getByText("New Project")).toBeInTheDocument();
     });
 
-    test("shows toast info when new project button is clicked in empty state", () => {
+    test("opens the form of New Project from the empty state", () => {
       render(
         <ProjectsManagement
           isOpen={true}
@@ -241,15 +247,14 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
       const newProjectBtn = screen.getByText("New Project");
       fireEvent.click(newProjectBtn);
 
-      expect(mockToast.info).toHaveBeenCalledWith(
-        expect.stringContaining("Open the Infinity Terminal"),
-      );
+      expect(mockOnNew).toHaveBeenCalledOnce();
     });
   });
 
@@ -266,6 +271,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
     });
@@ -332,6 +338,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -352,6 +359,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -372,6 +380,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -394,6 +403,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -418,6 +428,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -437,6 +448,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -444,7 +456,7 @@ describe("ProjectsManagement", () => {
       fireEvent.click(deleteBtn!);
 
       expect(window.confirm).toHaveBeenCalledWith(
-        'Are you sure you want to delete "Personal Website"?',
+        'Are you sure you want to delete "Personal Website" from the list? Its folder and all files in it stay as they are.',
       );
     });
 
@@ -462,6 +474,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -487,6 +500,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -510,6 +524,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -518,7 +533,7 @@ describe("ProjectsManagement", () => {
 
       await waitFor(() => {
         expect(mockToast.success).toHaveBeenCalledWith("Project deleted", {
-          message: "Successfully deleted Personal Website",
+          message: "Personal Website is no longer in the list. Its files are untouched.",
           duration: 3000,
         });
       });
@@ -538,6 +553,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -570,6 +586,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -601,6 +618,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -628,6 +646,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -652,6 +671,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -670,6 +690,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -688,6 +709,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -707,6 +729,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -730,6 +753,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
     });
@@ -766,6 +790,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -786,6 +811,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -811,6 +837,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -832,6 +859,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -857,6 +885,7 @@ describe("ProjectsManagement", () => {
           onStart={mockOnStart}
           onStop={mockOnStop}
           onDelete={mockOnDelete}
+          onNew={mockOnNew}
         />,
       );
 
@@ -865,6 +894,43 @@ describe("ProjectsManagement", () => {
 
       fireEvent.click(deleteBtn!);
       expect(project?.className).not.toContain("ring-2");
+    });
+  });
+
+  // GoPMO 1.18.7.7.23
+  describe("With what the server sends", () => {
+    const show = () => {
+      // Over the network a date is text. The app went down on it.
+      const fromServer = JSON.parse(JSON.stringify(mockRunspaces)) as Runspace[];
+      render(
+        <ProjectsManagement
+          isOpen={true}
+          onClose={mockOnClose}
+          runspaces={fromServer}
+          activeRunspaceId={null}
+          onRefresh={mockOnRefresh}
+          onSwitch={mockOnSwitch}
+          onStart={mockOnStart}
+          onStop={mockOnStop}
+          onDelete={mockOnDelete}
+          onNew={mockOnNew}
+        />,
+      );
+    };
+
+    test("shows the day a project was last open", () => {
+      show();
+      expect(screen.getByText(new RegExp(new Date("2026-02-07").toLocaleDateString()))).toBeInTheDocument();
+    });
+
+    test.each([
+      ["Start", mockOnStart, "Failed to start project"],
+      ["Stop", mockOnStop, "Failed to stop project"],
+    ])("says why %s did not work", async (label, action, title) => {
+      action.mockRejectedValueOnce(new Error("Runspace not found: rs-1"));
+      show();
+      fireEvent.click(screen.getAllByText(label)[0]);
+      await waitFor(() => expect(mockToast.error).toHaveBeenCalledWith(title, { message: "Runspace not found: rs-1", duration: 5000 }));
     });
   });
 });

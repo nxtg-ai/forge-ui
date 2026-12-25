@@ -10,8 +10,15 @@ import {
   Command,
 } from "lucide-react";
 
+import { STEP_LIMITS } from "./project-vision";
+
 interface VisionCaptureProps {
-  onVisionSubmit: (vision: VisionData) => void;
+  /** May take a while. When it rejects, the reason is shown and nothing that was typed is lost. */
+  onVisionSubmit: (vision: VisionData) => void | Promise<void>;
+  /** Leave the steps without saving. The button is there only with this. */
+  onLater?: () => void;
+  /** The project that the answers are for. */
+  projectName?: string;
   existingVision?: VisionData;
   mode: "initial" | "update";
 }
@@ -25,6 +32,16 @@ interface VisionData {
   engagementMode: "ceo" | "vp" | "engineer" | "builder" | "founder";
 }
 
+/**
+ * The steps after "New Project". Another project starts with empty ones: the answers for the project
+ * before must never be saved in this one.
+ */
+export const StepsForProject: React.FC<{
+  project: { id: string; displayName: string } | null;
+  onVisionSubmit: VisionCaptureProps["onVisionSubmit"];
+  onLater: () => void;
+}> = ({ project, ...rest }) => <VisionCapture key={project?.id} mode="initial" projectName={project?.displayName} {...rest} />;
+
 /** Multi-step wizard that collects mission, goals, constraints, success metrics, timeframe, and engagement mode to define project vision.
  * @param props - {@link VisionCaptureProps}
  */
@@ -32,6 +49,8 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
   onVisionSubmit,
   existingVision,
   mode,
+  onLater,
+  projectName,
 }) => {
   const [vision, setVision] = useState<VisionData>(
     existingVision || {
@@ -46,6 +65,8 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
 
   const [currentStep, setCurrentStep] = useState(0);
   const [inputValue, setInputValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const steps = [
     {
@@ -95,36 +116,48 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
   ];
 
   const currentStepData = steps[currentStep];
+  const answer = vision[currentStepData.field as keyof VisionData];
+  const listIsFull = Array.isArray(answer) && answer.length >= STEP_LIMITS.items;
 
   const handleInputSubmit = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && inputValue.trim()) {
       e.preventDefault();
 
       if (currentStepData.isArray) {
-        setVision((prev) => ({
-          ...prev,
-          [currentStepData.field]: [
-            ...(prev[currentStepData.field as keyof VisionData] as string[]),
-            inputValue,
-          ],
-        }));
+        setVision(withInput());
         setInputValue("");
       } else {
-        setVision((prev) => ({
-          ...prev,
-          [currentStepData.field]: inputValue,
-        }));
-        handleNext();
+        void handleNext();
       }
     }
   };
 
-  const handleNext = () => {
+  /** The answers with what is typed in the field now. */
+  const withInput = (): VisionData => {
+    const text = inputValue.trim();
+    if (!text) return vision;
+    const before = vision[currentStepData.field as keyof VisionData];
+    return { ...vision, [currentStepData.field]: Array.isArray(before) ? [...before, text] : text };
+  };
+
+  const handleNext = async () => {
+    // Handed on, not read back from the state: that still holds the answers without the last one.
+    const answers = withInput();
+    setVision(answers);
     if (currentStep < steps.length - 1) {
       setCurrentStep(currentStep + 1);
       setInputValue("");
-    } else {
-      onVisionSubmit(vision);
+      return;
+    }
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await onVisionSubmit(answers);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -205,6 +238,20 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
           >
             Your AI Chief of Staff needs to understand your mission
           </p>
+          {projectName && (
+            <p className="text-gray-300 mt-2" data-testid="vision-capture-project">
+              For the project {projectName}
+            </p>
+          )}
+          {onLater && (
+            <button
+              onClick={onLater}
+              className="mt-4 px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-sm"
+              data-testid="vision-capture-later-btn"
+            >
+              Not now
+            </button>
+          )}
         </motion.div>
 
         {/* Progress Bar */}
@@ -289,7 +336,9 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleInputSubmit}
-                  placeholder={currentStepData.placeholder}
+                  placeholder={listIsFull ? `No more than ${STEP_LIMITS.items} here` : currentStepData.placeholder}
+                  maxLength={STEP_LIMITS[currentStepData.field as keyof typeof STEP_LIMITS]}
+                  disabled={listIsFull}
                   className="w-full px-6 py-4 bg-gray-900 border border-gray-800 rounded-xl
                            focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20
                            outline-none transition-all text-gray-100 placeholder-gray-500"
@@ -298,16 +347,7 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
                 />
                 {!currentStepData.isArray && (
                   <button
-                    onClick={() => {
-                      // Save current input to vision before proceeding
-                      if (inputValue.trim()) {
-                        setVision((prev) => ({
-                          ...prev,
-                          [currentStepData.field]: inputValue,
-                        }));
-                      }
-                      handleNext();
-                    }}
+                    onClick={() => void handleNext()}
                     className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg
                              bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20
                              transition-all cursor-pointer"
@@ -318,6 +358,17 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* A list can stay empty: nobody has to make up a constraint. */}
+              {currentStepData.isArray && (vision[currentStepData.field as keyof VisionData] as string[]).length === 0 && (
+                <button
+                  onClick={() => void handleNext()}
+                  className="mt-4 px-6 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-all font-medium"
+                  data-testid="vision-capture-skip-btn"
+                >
+                  {inputValue.trim() ? "Continue" : "Skip this step"}
+                </button>
+              )}
 
               {/* Array Items Display */}
               {currentStepData.isArray &&
@@ -344,7 +395,7 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
                       </motion.div>
                     ))}
                     <button
-                      onClick={handleNext}
+                      onClick={() => void handleNext()}
                       className="mt-3 px-6 py-2 bg-purple-500 hover:bg-purple-600 rounded-lg
                              transition-all font-medium"
                       data-testid="vision-capture-continue-btn"
@@ -356,6 +407,12 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
             </div>
           </motion.div>
         </AnimatePresence>
+
+        {error && (
+          <p role="alert" className="mb-6 text-red-400" data-testid="vision-capture-error">
+            {error}
+          </p>
+        )}
 
         {/* Engagement Mode Selector (shown at the end) */}
         {currentStep === steps.length - 1 && (

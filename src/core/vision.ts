@@ -48,6 +48,9 @@ import {
 
 const logger = new Logger("VisionManager");
 
+/** There is a vision that this save must not write over. */
+export class VisionExistsError extends Error {}
+
 export class VisionManager {
   private projectRoot: string;
   /** Null while the project has no vision, or none was loaded yet (see `loaded`). */
@@ -148,14 +151,14 @@ export class VisionManager {
    * file. Our old sample text is replaced as a whole: its goals must not stay behind a mission that
    * the person wrote.
    */
-  updateVision(updates: VisionUpdate): Promise<CanonicalVision> {
+  updateVision(updates: VisionUpdate, { onlyIfNone = false } = {}): Promise<CanonicalVision> {
     const root = this.projectRoot;
-    const save = this.saving.then(() => this.applyUpdate(root, updates));
+    const save = this.saving.then(() => this.applyUpdate(root, updates, onlyIfNone));
     this.saving = save.catch(() => undefined);
     return save;
   }
 
-  private async applyUpdate(root: string, updates: VisionUpdate): Promise<CanonicalVision> {
+  private async applyUpdate(root: string, updates: VisionUpdate, onlyIfNone: boolean): Promise<CanonicalVision> {
     this.checkRoot(root);
     // The file may have come or changed since it was read, for example with a git pull. One that
     // cannot be read throws here, so it is never written over.
@@ -165,6 +168,8 @@ export class VisionManager {
 
     const previous = this.currentVision;
     const own = previous && !this.sample ? previous : null;
+    // Asked of the file that is there now, not of what a window saw before.
+    if (own && onlyIfNone) throw new VisionExistsError("This project has a vision by now, so nothing was saved. You find it in the Vision view.");
     const base = own ?? emptyVision();
     const fields = VISION_FIELDS.filter((field) => updates[field] !== undefined);
     if (own && fields.length === 0) return own;
@@ -215,6 +220,10 @@ export class VisionManager {
     const markdown = own ? updateVisionMarkdown(content!, saved, fields) : visionToMarkdown(saved);
     if (Buffer.byteLength(markdown, "utf-8") > MAX_VISION_FILE_BYTES) {
       throw new Error("Vision document exceeds maximum allowed size");
+    }
+    // Once more, right before the write: a git pull can have put another file there since the first look.
+    if ((await readInside(root, VISION_FILE, { maxBytes: MAX_VISION_FILE_BYTES })) !== content) {
+      throw new VisionExistsError("The vision was changed by somebody else at this moment, so nothing was saved. Look at it and save again.");
     }
     await writeInside(root, VISION_FILE, markdown, { mode: previous ? "replace" : "create", maxBytes: MAX_VISION_FILE_BYTES });
     logger.info("Vision saved to file");

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import App from "../App";
+import { ToastProvider } from "../components/feedback/ToastSystem";
 
 vi.mock("../components/AppContent", () => ({
   AppContent: ({ currentView }: { currentView: string }) => <main data-testid="app">{currentView}</main>,
@@ -29,6 +30,6 @@ it.each([
   ["has a vision that cannot be read", () => reply(500, { success: false, error: "Invalid vision" })],
 ])("shows the app when the project %s", async (_name, answer) => {
   vision = answer;
-  render(<App />);
+  render(<App />, { wrapper: ToastProvider });
   expect(await screen.findByTestId("app", {}, { timeout: 4000 })).toHaveTextContent("dashboard");
 });

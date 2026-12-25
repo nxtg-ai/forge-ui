@@ -130,7 +130,7 @@ describe("S3: the feedback file stays inside the project", () => {
   function app() {
     const a = express();
     a.use(express.json());
-    const ctx = { projectRoot: projectDir, broadcast: () => undefined, getWsClientCount: () => 0, sentryReady: false };
+    const ctx = { projectRoot: projectDir, runspaceManager: {}, broadcast: () => undefined, getWsClientCount: () => 0, sentryReady: false };
     a.use("/api", createForgeRoutes(ctx as never));
     return a;
   }
@@ -166,6 +166,13 @@ describe("S3: the feedback file stays inside the project", () => {
     const list = await request(a).get("/api/feedback");
     expect(list.body.data.feedback ?? list.body.data).toHaveLength(1);
     expect(JSON.parse(fs.readFileSync(p("data/feedback.json"), "utf-8"))).toHaveLength(1);
+  });
+
+  it("keeps every entry when several are sent at once", async () => {
+    const a = app();
+    const sent = await Promise.all(Array.from({ length: 5 }, () => request(a).post("/api/feedback").send(feedback)));
+    expect(sent.map((answer) => answer.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(JSON.parse(fs.readFileSync(p("data/feedback.json"), "utf-8"))).toHaveLength(5);
   });
 });
 

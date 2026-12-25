@@ -83,11 +83,12 @@ export function useVision() {
     setLoading(false);
   }, []);
 
-  const updateVision = useCallback(async (updates: Partial<VisionData>) => {
+  /** `forFolder`: the project that the text was written for. Nothing is saved when another one is open. */
+  const updateVision = useCallback(async (updates: Partial<VisionData>, forFolder?: string) => {
     setLoading(true);
     setError(null);
 
-    const response = await apiClient.updateVision(updates);
+    const response = await apiClient.updateVision({ ...updates, ...(forFolder === undefined ? {} : { forFolder }) });
 
     if (response.success && response.data) {
       const mappedVision = mapBackendVisionToFrontend(response.data);

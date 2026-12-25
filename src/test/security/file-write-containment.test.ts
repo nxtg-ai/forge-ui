@@ -52,7 +52,7 @@ function visionApp(manager: VisionManager) {
   app.use(express.json({ limit: "2mb" }));
   app.use(
     "/api/vision",
-    createVisionRoutes({ visionSystem: manager, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
+    createVisionRoutes({ runspaceManager: {}, visionSystem: manager, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
   );
   return app;
 }
@@ -203,7 +203,7 @@ describe("finding 4: vision events store validated fields only, within a size ca
     app.use(express.json());
     app.use(
       "/api/vision",
-      createVisionRoutes({ visionSystem: { updateVision, getVisionForClient: () => null }, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
+      createVisionRoutes({ runspaceManager: {}, visionSystem: { updateVision, getVisionForClient: () => null }, broadcast: vi.fn() } as unknown as Parameters<typeof createVisionRoutes>[0]),
     );
     await request(app).put("/api/vision").send({ mission: "m", junk: "j" }).expect(200);
     expect(updateVision.mock.calls[0][0]).toEqual({ mission: "m" });

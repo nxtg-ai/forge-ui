@@ -143,6 +143,13 @@ describe("RunspaceManager", () => {
     autoStart: false,
   });
 
+  /** A config with a folder of its own: one folder can be in the list only once. */
+  const createTestConfigIn = async (name: string): Promise<CreateRunspaceConfig> => {
+    const folder = path.join(testProjectDir, name);
+    await fs.mkdir(folder);
+    return { ...createTestConfig(name), path: folder };
+  };
+
   describe("initialize", () => {
     it("should create .forge directory structure", async () => {
       await manager.initialize();
@@ -333,7 +340,7 @@ describe("RunspaceManager", () => {
 
       const config2 = createTestConfig("duplicate");
       await expect(manager.createRunspace(config2)).rejects.toThrow(
-        'Runspace with name "duplicate" already exists',
+        'There is a project with the name "duplicate" already.',
       );
     });
 
@@ -388,9 +395,9 @@ describe("RunspaceManager", () => {
     });
 
     it("should return all runspaces", async () => {
-      await manager.createRunspace(createTestConfig("project-1"));
-      await manager.createRunspace(createTestConfig("project-2"));
-      await manager.createRunspace(createTestConfig("project-3"));
+      await manager.createRunspace(await createTestConfigIn("project-1"));
+      await manager.createRunspace(await createTestConfigIn("project-2"));
+      await manager.createRunspace(await createTestConfigIn("project-3"));
 
       const runspaces = manager.getAllRunspaces();
       expect(runspaces.length).toBe(3);
@@ -491,7 +498,7 @@ describe("RunspaceManager", () => {
       // Set autoSuspend after creation
       await manager.updateRunspace(runspace1.id, { autoSuspend: true });
 
-      const config2 = createTestConfig("new-active");
+      const config2 = await createTestConfigIn("new-active");
       const runspace2 = await manager.createRunspace(config2);
       await manager.switchRunspace(runspace2.id);
 
@@ -872,7 +879,7 @@ describe("RunspaceManager", () => {
       const runspace1 = await manager.createRunspace(config1);
       await manager.startRunspace(runspace1.id);
 
-      const config2 = createTestConfig("shutdown-2");
+      const config2 = await createTestConfigIn("shutdown-2");
       const runspace2 = await manager.createRunspace(config2);
       await manager.startRunspace(runspace2.id);
 

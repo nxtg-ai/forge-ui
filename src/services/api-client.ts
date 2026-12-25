@@ -146,7 +146,7 @@ export class ApiClient {
   }
 
   async updateVision(
-    vision: Partial<VisionData>,
+    vision: Partial<VisionData> & { forFolder?: string },
   ): Promise<ApiResponse<VisionData>> {
     return this.request<VisionData>("/vision", {
       method: "PUT",

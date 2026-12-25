@@ -53,6 +53,7 @@ beforeEach(() => {
     createForgeRoutes({
       projectRoot: dir,
       initService: service,
+      runspaceManager: {},
       broadcast: () => {},
     } as unknown as Parameters<typeof createForgeRoutes>[0]),
   );

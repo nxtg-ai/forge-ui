@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, Activity } from "lucide-react";
 import { isSampleConstitution } from "../../core/sample-texts";
 import type { Constitution } from "../../types/governance.types";
+import { getOpenFolder } from "../../services/open-folder";
 import { apiFetch } from "../../utils/api-fetch";
 
 interface ConstitutionCardProps {
@@ -14,6 +15,7 @@ const WriteDirective: React.FC = () => {
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const writtenFor = useRef<string | undefined>(undefined);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -23,7 +25,7 @@ const WriteDirective: React.FC = () => {
       const response = await apiFetch("/api/governance/directive", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ directive: text }),
+        body: JSON.stringify({ directive: text, forFolder: writtenFor.current }),
       });
       if (!response.ok) setError(((await response.json()) as { error?: string }).error ?? "Not saved");
     } catch {
@@ -36,7 +38,10 @@ const WriteDirective: React.FC = () => {
     <form onSubmit={save} className="mt-2 flex gap-2">
       <input
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          if (!text) writtenFor.current = getOpenFolder();
+          setText(e.target.value);
+        }}
         maxLength={2000}
         aria-label="Your directive"
         placeholder="What is this project for?"
