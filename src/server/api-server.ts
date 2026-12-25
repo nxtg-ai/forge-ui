@@ -29,6 +29,7 @@ import { detectBackend } from "../adapters/backend-detector";
 import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
+import { inTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
 import {
   initSentryServer,
@@ -537,8 +538,11 @@ server.listen(PORT, HOST, async () => {
   });
   coordinationService.initialize();
 
-  await runspaceManager.initialize();
-  await runspaceManager.openStartFolder(projectRoot);
+  // In turn with the routes, which answer already: a project that is added now must not be lost.
+  await inTurn(ctx, async () => {
+    await runspaceManager.initialize();
+    await runspaceManager.openStartFolder(projectRoot);
+  });
   logger.info("RunspaceManager initialized");
 
   createPTYBridge(server, runspaceManager);
@@ -552,12 +556,12 @@ server.listen(PORT, HOST, async () => {
   // not dirty the tree, and it never writes over one it cannot read whole.
   let governanceState: GovernanceState = governanceStateManager.createInitialState();
   try {
-    const loaded = await governanceStateManager.loadOrCreateState();
-    governanceState = loaded.state;
-    if (loaded.found === "whole") logger.info("[Governance] Existing state loaded successfully");
-    else if (loaded.found === "part") logger.info("[Governance] Part of the state found, keeping it and creating the rest...");
-    else logger.info("[Governance] No valid state found, seeding initial state...");
-    await governanceStateManager.writeState(governanceState);
+    await governanceStateManager.prepare((loaded) => {
+      governanceState = loaded.state;
+      if (loaded.found === "whole") logger.info("[Governance] Existing state loaded successfully");
+      else if (loaded.found === "part") logger.info("[Governance] Part of the state found, keeping it and creating the rest...");
+      else logger.info("[Governance] No valid state found, seeding initial state...");
+    });
     logger.info("[Governance] State persisted (migrated foreign fields / seeded)");
   } catch (err: unknown) {
     // A refused read or write (a symlinked .claude or .forge, say) must not stop the

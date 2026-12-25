@@ -10,6 +10,8 @@ import {
   Command,
 } from "lucide-react";
 
+import { STEP_LIMITS } from "./project-vision";
+
 interface VisionCaptureProps {
   /** May take a while. When it rejects, the reason is shown and nothing that was typed is lost. */
   onVisionSubmit: (vision: VisionData) => void | Promise<void>;
@@ -29,6 +31,16 @@ interface VisionData {
   timeframe: string;
   engagementMode: "ceo" | "vp" | "engineer" | "builder" | "founder";
 }
+
+/**
+ * The steps after "New Project". Another project starts with empty ones: the answers for the project
+ * before must never be saved in this one.
+ */
+export const StepsForProject: React.FC<{
+  project: { id: string; displayName: string } | null;
+  onVisionSubmit: VisionCaptureProps["onVisionSubmit"];
+  onLater: () => void;
+}> = ({ project, ...rest }) => <VisionCapture key={project?.id} mode="initial" projectName={project?.displayName} {...rest} />;
 
 /** Multi-step wizard that collects mission, goals, constraints, success metrics, timeframe, and engagement mode to define project vision.
  * @param props - {@link VisionCaptureProps}
@@ -104,6 +116,8 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
   ];
 
   const currentStepData = steps[currentStep];
+  const answer = vision[currentStepData.field as keyof VisionData];
+  const listIsFull = Array.isArray(answer) && answer.length >= STEP_LIMITS.items;
 
   const handleInputSubmit = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && inputValue.trim()) {
@@ -322,7 +336,9 @@ export const VisionCapture: React.FC<VisionCaptureProps> = ({
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleInputSubmit}
-                  placeholder={currentStepData.placeholder}
+                  placeholder={listIsFull ? `No more than ${STEP_LIMITS.items} here` : currentStepData.placeholder}
+                  maxLength={STEP_LIMITS[currentStepData.field as keyof typeof STEP_LIMITS]}
+                  disabled={listIsFull}
                   className="w-full px-6 py-4 bg-gray-900 border border-gray-800 rounded-xl
                            focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20
                            outline-none transition-all text-gray-100 placeholder-gray-500"

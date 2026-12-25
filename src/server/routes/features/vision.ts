@@ -12,6 +12,8 @@ import {
   visionCaptureSchema,
   visionUpdateSchema,
 } from "../../middleware";
+import { takingTurns } from "../../open-project";
+import { VisionExistsError } from "../../../core/vision";
 
 export function createVisionRoutes(ctx: RouteContext): express.Router {
   const router = express.Router();
@@ -38,10 +40,10 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
     "/",
     rateLimit(writeLimiter),
     validateRequest(visionUpdateSchema),
-    async (req, res) => {
+    takingTurns(ctx, async (req, res) => {
       try {
         // The parsed body: only the schema's fields, never unknown request keys.
-        const { projectId, ...updates } = visionUpdateSchema.parse(req.body);
+        const { projectId, onlyIfNone, ...updates } = visionUpdateSchema.parse(req.body);
         if (projectId !== undefined && projectId !== ctx.runspaceManager.getActiveRunspace()?.id) {
           return res.status(409).json({
             success: false,
@@ -49,7 +51,7 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
             timestamp: new Date().toISOString(),
           });
         }
-        await ctx.visionSystem.updateVision(updates as unknown as VisionUpdate);
+        await ctx.visionSystem.updateVision(updates as unknown as VisionUpdate, { onlyIfNone });
         const vision = ctx.visionSystem.getVisionForClient();
         ctx.broadcast("vision.change", vision);
         res.json({
@@ -59,20 +61,20 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error";
-        res.status(message.startsWith("Invalid vision data") ? 400 : 500).json({
+        res.status(error instanceof VisionExistsError ? 409 : message.startsWith("Invalid vision data") ? 400 : 500).json({
           success: false,
           error: message,
           timestamp: new Date().toISOString(),
         });
       }
-    },
+    }),
   );
 
   router.post(
     "/capture",
     rateLimit(writeLimiter),
     validateRequest(visionCaptureSchema),
-    async (req, res) => {
+    takingTurns(ctx, async (req, res) => {
       try {
         const { text } = visionCaptureSchema.parse(req.body);
         await ctx.visionSystem.captureVision(text);
@@ -91,7 +93,7 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       }
-    },
+    }),
   );
 
   router.get("/history", async (req, res) => {

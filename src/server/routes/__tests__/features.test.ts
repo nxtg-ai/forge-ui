@@ -176,7 +176,7 @@ describe("Feature Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(updatedVision);
-      expect(mockCtx.visionSystem.updateVision).toHaveBeenCalledWith(updatedVision);
+      expect(mockCtx.visionSystem.updateVision).toHaveBeenCalledWith(updatedVision, { onlyIfNone: undefined });
       expect(mockCtx.broadcast).toHaveBeenCalledWith("vision.change", updatedVision);
     });
 

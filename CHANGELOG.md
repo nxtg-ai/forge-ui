@@ -20,17 +20,18 @@ This can have happened to you if you used "New Project" in any version from 3.0.
 - **How to see it:** in `.claude/VISION.md` of that project, both sections begin with the word `Mission:` and go on with `Goals:`, `Constraints:`, `Metrics:` and `Timeframe:`.
 - **How to get your text back:** when the file is in git, `git log -p -- .claude/VISION.md` shows the text from before. If you had saved it with forge-ui, it can also be in `.claude/vision-events.json`. forge-ui does not change such a file by itself.
 
-If you add and switch projects through the API: after `POST /api/runspaces/:id/stop` or a delete of the open project, forge-ui went on to read and save the mission of that project, while it said that no project was open. After a crash it was the other way round. `POST /api/forge/init` always wrote into the folder where forge-ui was started. A directive or a log entry that was being saved while another project was opened could end in the other project's `.claude/governance.json` or `.forge/governance-runtime.json`. Look at these files in git, too.
+If you add and switch projects through the API: after `POST /api/runspaces/:id/stop` or a delete of the open project, forge-ui went on to read and save the mission of that project, while it said that no project was open. After a crash it was the other way round. `POST /api/forge/init` always wrote into the folder where forge-ui was started. A directive or a log entry that was being saved while another project was opened could end in the other project's `.claude/governance.json` or `.forge/governance-runtime.json`, and feedback in its `data/feedback.json`. Look at these files in git, too.
 
 ### Fixed
 
 - "New Project" asks for a folder and a name, adds the project and opens it. When the folder that is open now is not in the list yet, it offers to add that one too, so that you can come back to it.
-- The five steps come after that, only for a project without a vision, and you can leave them or skip a list. Each answer has its own place in `VISION.md`. The last answer is saved now; before, it was lost.
+- The five steps come after that, only for a project without a vision, and never write over one. You can leave them or skip a list. Each answer has its own place in `VISION.md`. The last answer is saved now; before, it was lost.
 - The disk's root, your home folder and a folder that holds it are refused as a project, also a file, a path that is not whole, and a folder that is in the list already.
-- The vision, the governance, the setup and the compliance report are always those of the project that is open, also after a stop, a delete or a crash. After a start that is the folder where you started forge-ui.
+- The vision, the governance, the setup and the compliance report are always those of the project that is open, also after a stop, a delete or a crash. After a start that is the folder where you started forge-ui. Opening and saving take turns, so a save does not end in a project that is being opened at that moment.
+- A project is not opened when its folder is gone, or when its path leads to another folder than before. Before, forge-ui made a missing folder anew.
 - "Manage Projects" no longer takes the whole app down when there is a project in the list. Its buttons Start, Stop, Delete and Refresh did nothing; now they work.
 - "Delete" takes a project off the list. It touches no file in it, and it says so before you confirm.
-- A project that you just added no longer shows an error in the governance panel, and adding it does not show up in `git status`.
+- A project that you just added no longer shows an error in the governance panel. Adding it does not show up in `git status`, unless the project has a `.forge/.gitignore` of its own, which stays as it is.
 - The sign-in form, the feedback form, the messages, the command search, the details of an agent and the error page have their full width. The messages and the command search also fit a narrow window.
 
 ### Known issues
@@ -45,7 +46,7 @@ If you add and switch projects through the API: after `POST /api/runspaces/:id/s
 - Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.
 - In a `VISION.md` from before v3.5.15 that has a backslash in its goals or success metrics, saving one of the two also writes the other anew: "99.9%" becomes 99.9, and free text between the entries is lost. This happens only through the API; the dashboard saves the mission.
 - When you open a project, forge-ui makes a copy of its `governance.json` in `.claude/governance/backups`, also when that holds our old sample text. Git does not see the copies, and the 10 newest are kept.
-- When `forge init` runs after forge-ui, it writes its own `.forge/.gitignore`, and `.forge/governance-runtime.json` shows up in `git status` again.
+- When the project has a `.forge/.gitignore` that is not from forge-ui, for example from `forge init`, `.forge/governance-runtime.json` shows up in `git status`.
 - Some values on the dashboard are still fixed and not measured, for example "Velocity". We are working on them.
 - When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
 - When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.

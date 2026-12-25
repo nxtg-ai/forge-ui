@@ -26,7 +26,7 @@ const CommandPage = lazy(() => import("../pages/command-view"));
 const LandingPage = lazy(() => import("../pages/marketing/LandingPage"));
 const TerminalView = lazy(() => import("../pages/terminal-view"));
 const InfinityTerminalView = lazy(() => import("../pages/infinity-terminal-view"));
-const VisionCapture = lazy(() => import("./VisionCapture").then(m => ({ default: m.VisionCapture })));
+const StepsForProject = lazy(() => import("./VisionCapture").then(m => ({ default: m.StepsForProject })));
 const ProjectsManagement = lazy(() => import("./ProjectsManagement").then(m => ({ default: m.ProjectsManagement })));
 const NewProjectDialog = lazy(() => import("./NewProjectDialog").then(m => ({ default: m.NewProjectDialog })));
 const MCPSelectionView = lazy(() => import("./onboarding/MCPSelectionView").then(m => ({ default: m.MCPSelectionView })));
@@ -101,7 +101,7 @@ export interface AppContentProps {
   handleProjectCreated: (created: CreatedProject) => void;
   handleVisionLater: () => void;
   /** The project that the five steps are for. */
-  stepsFor: { displayName: string } | null;
+  stepsFor: { id: string; displayName: string } | null;
   handleModeChange: (mode: EngagementMode) => void;
   architects: Architect[];
   forge: ReturnType<typeof useForgeIntegration>;
@@ -188,12 +188,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
         {/* Vision Capture View */}
         {currentView === "vision-capture" && (
           <Suspense fallback={<LazyLoadFallback />}>
-            <VisionCapture
-              onVisionSubmit={handleVisionCapture}
-              mode="initial"
-              projectName={props.stepsFor?.displayName}
-              onLater={props.handleVisionLater}
-            />
+            <StepsForProject project={props.stepsFor} onVisionSubmit={handleVisionCapture} onLater={props.handleVisionLater} />
           </Suspense>
         )}
 

@@ -53,10 +53,10 @@ it("goes to the steps only for a project without a vision", () => {
   expect([app.currentView, app.stepsFor?.displayName]).toEqual(["vision-capture", "Shop"]);
 });
 
-it("saves the steps for the project they were opened for", async () => {
+it("saves the steps for the project they were opened for, and only as its first vision", async () => {
   act(() => app.handleProjectCreated(created(true)));
   await act(() => app.handleVisionCapture(answered));
-  expect(sent[0]).toEqual({ call: "PUT /api/vision", body: { mission: "Sell shoes", projectId: "b" } });
+  expect(sent[0]).toEqual({ call: "PUT /api/vision", body: { mission: "Sell shoes", projectId: "b", onlyIfNone: true } });
   await waitFor(() => expect(app.currentView).toBe("dashboard"));
 });
 

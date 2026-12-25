@@ -77,7 +77,7 @@ function IntegratedApp() {
   const projects = useProjects();
   const { toast } = useToast();
   const [showNewProject, setShowNewProject] = useState(false);
-  const [stepsFor, setStepsFor] = useState<{ id: string; displayName: string } | null>(null);
+  const [stepsFor, setStepsFor] = useState<CreatedProject["project"] | null>(null);
   const [showProjectsManagement, setShowProjectsManagement] = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
@@ -85,9 +85,9 @@ function IntegratedApp() {
   // Handle vision capture
   const handleVisionCapture = useCallback(
     async (visionData: VisionData) => {
-      // Saved only while the project that the steps are for is the open one. Not saved means that the
-      // steps stay on screen with the reason, so this rejects before anything else happens.
-      const saved = await apiClient.put("/vision", { ...visionFromSteps(visionData), projectId: stepsFor?.id });
+      // Saved only while the project that the steps are for is the open one, and has no vision by then. Not
+      // saved means that the steps stay on screen with the reason, so this rejects before anything else.
+      const saved = await apiClient.put("/vision", { ...visionFromSteps(visionData), projectId: stepsFor?.id, onlyIfNone: true });
       if (!saved.success) throw new Error(saved.error || "The vision was not saved");
       setCapturedVision(visionData);
 

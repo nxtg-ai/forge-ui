@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { VisionCapture } from "../VisionCapture";
+import { StepsForProject, VisionCapture } from "../VisionCapture";
+import { STEP_LIMITS } from "../project-vision";
 
 // Mock framer-motion
 vi.mock("framer-motion", () => ({
@@ -527,6 +528,31 @@ describe("VisionCapture", () => {
         expect(mockOnVisionSubmit).toHaveBeenCalledTimes(2);
       });
       expect(mockOnVisionSubmit.mock.calls[1]).toEqual(mockOnVisionSubmit.mock.calls[0]);
+    });
+
+    test("starts empty for another project, so that no answer lands in the wrong one", () => {
+      const props = { onVisionSubmit: mockOnVisionSubmit, onLater: vi.fn() };
+      const { rerender } = render(<StepsForProject project={{ id: "a", displayName: "A" }} {...props} />);
+      type("mission", "Words for a");
+      click("next");
+      type("goals", "A goal of a");
+      rerender(<StepsForProject project={{ id: "b", displayName: "B" }} {...props} />);
+      expect(screen.getByTestId("vision-capture-project")).toHaveTextContent("For the project B");
+      expect(screen.getByTestId("vision-capture-input-mission")).toHaveValue("");
+    });
+
+    test("takes no more than the server saves, because there is no way back to shorten it", () => {
+      steps();
+      expect(screen.getByTestId("vision-capture-input-mission")).toHaveAttribute("maxlength", String(STEP_LIMITS.mission));
+      click("next");
+      const goals = screen.getByTestId("vision-capture-input-goals");
+      expect(goals).toHaveAttribute("maxlength", String(STEP_LIMITS.goals));
+      for (let i = 0; i < STEP_LIMITS.items; i++) {
+        expect(goals).toBeEnabled();
+        type("goals", `Goal ${i}`);
+        fireEvent.keyDown(goals, { key: "Enter" });
+      }
+      expect(goals).toBeDisabled();
     });
 
     test("says for which project the answers are, and can be left", () => {

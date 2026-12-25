@@ -20,6 +20,8 @@ export interface Runspace {
   name: string; // Machine name (e.g., "nxtg-forge-v3")
   displayName: string; // Human-friendly (e.g., "NXTG-Forge v3")
   path: string; // Absolute path to project root
+  /** Where the path led when the project was added, or first opened by a version that keeps this. */
+  realPath?: string;
 
   // Backend configuration
   backendType: RunspaceBackendType;

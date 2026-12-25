@@ -8,6 +8,7 @@
 import express from "express";
 import type { RouteContext } from "../route-context";
 import { rateLimit, writeLimiter, validateRequest, feedbackSchema } from "../middleware";
+import { takingTurns } from "../open-project";
 import { getLogger } from "../../utils/logger";
 import { readInside, replaceInside, writeInside } from "../../services/contained-fs";
 import { captureException } from "../../monitoring/sentry";
@@ -267,7 +268,7 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
   });
 
   // Initialize NXTG-Forge
-  router.post("/forge/init", rateLimit(writeLimiter), async (req, res) => {
+  router.post("/forge/init", rateLimit(writeLimiter), takingTurns(ctx, async (req, res) => {
     try {
       const options: InitOptions = req.body;
 
@@ -305,7 +306,7 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
         timestamp: new Date().toISOString(),
       });
     }
-  });
+  }));
 
   // Get project status (/frg-status command backend)
   router.get("/forge/status", async (req, res) => {
@@ -350,7 +351,8 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
     "/feedback",
     rateLimit(writeLimiter),
     validateRequest(feedbackSchema),
-    async (req, res) => {
+    // One after the other and in one project: two at once would drop the first one's entry.
+    takingTurns(ctx, async (req, res) => {
       try {
         const {
           rating,
@@ -405,7 +407,7 @@ export function createForgeRoutes(ctx: ForgeRouteContext): express.Router {
           timestamp: new Date().toISOString(),
         });
       }
-    },
+    }),
   );
 
   // Get all feedback (admin endpoint)

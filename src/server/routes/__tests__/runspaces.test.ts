@@ -425,8 +425,8 @@ describe("Runspace Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toBeNull();
-      // Even with null runspace, activated event should still be broadcast
-      expect(mockCtx.broadcast).toHaveBeenCalledWith("runspace.activated", { runspaceId: "rs-123", runspace: null });
+      // Even with null runspace, activated event should still be broadcast, with what is open and not with what was asked for
+      expect(mockCtx.broadcast).toHaveBeenCalledWith("runspace.activated", { runspaceId: null, runspace: null });
     });
   });
 
@@ -781,7 +781,7 @@ describe("Runspace Routes", () => {
       await request(app)
         .post("/api/runspaces/rs-789/switch");
 
-      expect(mockCtx.broadcast).toHaveBeenCalledWith("runspace.activated", { runspaceId: "rs-789", runspace: null });
+      expect(mockCtx.broadcast).toHaveBeenCalledWith("runspace.activated", { runspaceId: null, runspace: null });
     });
 
     it("broadcasts suspended event on suspend", async () => {

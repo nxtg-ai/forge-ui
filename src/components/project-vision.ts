@@ -3,6 +3,12 @@
  * person's own words. Success and timeframe have no part that keeps free text, so they go into the
  * current focus under the words of the form. NEXUS: GoPMO 1.18.7.7.23.
  */
+/**
+ * How long each answer may be, so that the server takes all of them at the end: there is no way back
+ * in the steps to shorten one. Success and timeframe share the 5000 characters of the current focus.
+ */
+export const STEP_LIMITS = { mission: 5000, goals: 500, constraints: 1000, successMetrics: 200, timeframe: 500, items: 20 } as const;
+
 export interface StepAnswers {
   mission: string;
   goals: Array<string | { title: string }>;

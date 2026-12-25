@@ -86,13 +86,14 @@ export class RunspaceManager extends EventEmitter {
   async createRunspace(config: CreateRunspaceConfig): Promise<Runspace> {
     logger.info(`[RunspaceManager] Creating runspace: ${config.name}`);
 
-    await this.checkNewProject(config);
+    const realPath = await this.checkNewProject(config);
 
     const runspace: Runspace = {
       id: uuidv4(),
       name: config.name,
       displayName: config.displayName || config.name,
       path: path.resolve(config.path),
+      realPath,
       backendType: config.backendType || "wsl",
       status: "stopped",
       vision: config.vision,
@@ -151,6 +152,8 @@ export class RunspaceManager extends EventEmitter {
     if (!runspace) {
       throw new Error(`Runspace not found: ${id}`);
     }
+
+    await this.checkFolder(runspace);
 
     logger.info(
       `[RunspaceManager] Switching to runspace: ${runspace.displayName}`,
@@ -378,8 +381,8 @@ export class RunspaceManager extends EventEmitter {
     await hideFromGit(root, ".forge", [".gitignore", "history/", "*.log", "cache/", "governance-runtime.json*", "checkpoints/"]);
   }
 
-  /** Refuse a new project that cannot be one. Adding it writes a .forge folder, so this comes first. */
-  private async checkNewProject(config: CreateRunspaceConfig): Promise<void> {
+  /** Refuse a new project that cannot be one. Adding it writes a .forge folder, so this comes first. Gives where the path leads. */
+  private async checkNewProject(config: CreateRunspaceConfig): Promise<string> {
     if (typeof config.name !== "string" || !config.name.trim()) throw new ProjectInputError("Give the project a name.");
     if (typeof config.path !== "string" || !path.isAbsolute(config.path)) {
       throw new ProjectInputError("Give the whole path of the folder, from the root on, for example /home/you/my-shop.");
@@ -397,6 +400,22 @@ export class RunspaceManager extends EventEmitter {
       if (runspace.name === config.name) throw new ProjectInputError(`There is a project with the name "${config.name}" already.`);
       if ((await realOrSame(runspace.path)) === real) throw new ProjectInputError(`This folder is in the list already: "${runspace.displayName}".`);
     }
+    return real;
+  }
+
+  /**
+   * Opening a project writes into its folder, and would make a missing one anew. So the folder has to be
+   * there, and has to be the one that was added: a link in its place can lead to somebody else's files.
+   */
+  private async checkFolder(runspace: Runspace): Promise<void> {
+    const real = await fs.realpath(runspace.path).catch(() => null);
+    if (real === null || !(await fs.stat(real)).isDirectory()) {
+      throw new ProjectInputError(`The folder of "${runspace.displayName}" is not there any more: ${runspace.path}`);
+    }
+    if (runspace.realPath !== undefined && runspace.realPath !== real) {
+      throw new ProjectInputError(`The path of "${runspace.displayName}" leads to another folder now: ${real}. Delete it from the list and add it again.`);
+    }
+    runspace.realPath = real;
   }
 
   /**
@@ -408,7 +427,10 @@ export class RunspaceManager extends EventEmitter {
     const real = await realOrSame(root);
     this.activeRunspaceId = null;
     for (const runspace of this.runspaces.values()) {
-      if ((await realOrSame(runspace.path)) === real) return this.switchRunspace(runspace.id);
+      if ((await realOrSame(runspace.path)) !== real) continue;
+      // Not a reason to fail the start: the folder is open anyway, only without its entry in the list.
+      await this.switchRunspace(runspace.id).catch((error) => logger.warn(`${runspace.displayName} could not be opened at the start:`, error));
+      return;
     }
   }
 
