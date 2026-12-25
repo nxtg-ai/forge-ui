@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.23] - 2026-12-25
+
+forge-ui is a **Public preview**. **The feedback form never worked:** nothing that was written into this form since 2026-02-04 was sent to us before this version, although the form said that it was submitted. It is repaired, and text of yours that is still in the browser is offered to you. **Upgrade from v3.5.22.**
+
+### Did you write feedback in the form?
+
+- Open the form again, in the same browser and at the same address as then. If there is text of yours, it stands at the top, and you can put it into the form or delete it. Nothing is deleted without you.
+- You now post feedback yourself, in the [GitHub Discussions](https://github.com/nxtg-ai/forge-ui/discussions). Everybody can read it there, and you need a GitHub account. The form shows the whole text first. Copy it, open GitHub, and paste it there. The form adds nothing about your computer or your project.
+- A screenshot cannot travel with the link. The form copies it for you, or you drag the file into the text on GitHub.
+
+### Changed
+
+- The worker pool is off for everybody until you switch it on, with `FORGE_BACKEND=node-worker` when you start forge-ui. Before, it started by itself when there was no `~/.claude` folder, for example with Codex alone. The Worker Pool panel and the Agents tab say that it is off and why.
+
+### Fixed
+
+- "Share Feedback" in the banner at the top can be pressed. The header lay over it. The banner now has its own place above the header.
+- The help link on the error page leads to the issues of forge-ui. It led to an archived repository, where nobody can open an issue.
+- A task of the worker pool that did not succeed is called failed. Before, it was called completed, also when its program could not start.
+- The Memory card, the Intelligence view and the prompt of an agent read the notes of Claude Code in the same way. Before, each left out other notes: the view a list without a heading above it and very short sections, the card `###` headings without a `##` above them, the prompt numbered lists and plain sentences. The card also says how many notes it leaves out, and counts all rules and decisions of the file.
+- `PUT /api/runspaces/:id` changes the name, the display name, tags, colour, icon, start options, vision and MCP settings of a project, and refuses anything else. Before, it could give a project any folder, past the checks of "New Project".
+
+### Known issues
+
+- The notes reach the prompt of an agent only when the worker pool is on. The Memory card and the Intelligence view show them without that.
+- The Intelligence view shows the beginning of a long section, up to 250 characters.
+- The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
+- When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
+- When you type a mission or a directive in one window and open another project in a second window before you save, the text can disappear from the field. It is never saved in the other project.
+- After you open another project, the project phase and its history are still those of the folder where you started forge-ui.
+- Claude Code uses one notes folder for paths that differ only in signs, for example `my-shop` and `my.shop`. forge-ui cannot tell them apart either.
+- Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.
+- In a `VISION.md` from before v3.5.15 that has a backslash in its goals or success metrics, saving one of the two also writes the other anew: "99.9%" becomes 99.9, and free text between the entries is lost. This happens only through the API; the dashboard saves the mission.
+- When you open a project, forge-ui makes a copy of its `governance.json` in `.claude/governance/backups`, also when that holds our old sample text. Git does not see the copies, and the 10 newest are kept.
+- When the project has a `.forge/.gitignore` that is not from forge-ui, for example from `forge init`, `.forge/governance-runtime.json` shows up in `git status`.
+- Some values on the dashboard are still fixed and not measured, for example "Velocity". We are working on them.
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.22] - 2026-12-25
 
 forge-ui is a **Public preview**. **Up to v3.5.21 the sign-in form, the feedback form and the messages were too narrow to read:** the forms were a strip of about 50 pixels. That began with v3.1.0, and the sign-in form had it from its first version, v3.4.1. They have their full width now. This release also makes "New Project" add a project; before, it wrote over the mission of the project that was open. **Upgrade from v3.5.21.**
