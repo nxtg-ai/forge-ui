@@ -70,6 +70,8 @@ export const AlignmentResultSchema = z.object({
     }),
   ),
   suggestions: z.array(z.string()),
+  /** False when the vision has nothing that this check can compare with; then the rest says nothing. */
+  checked: z.boolean().optional(),
 });
 
 // Decision schema for alignment checking

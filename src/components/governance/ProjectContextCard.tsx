@@ -8,6 +8,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { SafeAnimatePresence as AnimatePresence } from "../ui/SafeAnimatePresence";
 import { apiFetch } from "../../utils/api-fetch";
+import { estimateFrom } from "../../types/health";
 import { wsManager } from "../../services/ws-manager";
 import {
   GitBranch,
@@ -40,10 +41,14 @@ interface LiveContext {
     ahead: number;
     behind: number;
     notMeasured?: string;
+    measured?: boolean;
+    followsRemote?: boolean;
   };
   tests: LiveTestResults;
   health: {
-    score: number;
+    /** Null when nothing could be measured. */
+    score: number | null;
+    source?: string;
     factors: { label: string; value: number; max: number }[];
   };
   timestamp: string;
@@ -61,13 +66,15 @@ function timeAgo(dateStr: string): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-function healthColor(score: number): string {
+function healthColor(score: number | null): string {
+  if (score === null) return "text-gray-400";
   if (score >= 80) return "text-green-400";
   if (score >= 50) return "text-yellow-400";
   return "text-red-400";
 }
 
-function healthBarColor(score: number): string {
+function healthBarColor(score: number | null): string {
+  if (score === null) return "bg-gray-700";
   if (score >= 80) return "bg-green-500";
   if (score >= 50) return "bg-yellow-500";
   return "bg-red-500";
@@ -130,7 +137,7 @@ export const ProjectContextCard: React.FC<{ className?: string }> = ({
           <GitBranch className="w-4 h-4 text-cyan-400" />
           <span className="text-sm font-medium">Project Context</span>
           <span className={`text-xs ${healthColor(health.score)}`}>
-            {health.score}/100
+            {health.score === null ? "not measured" : `${health.score}/100`}
           </span>
         </div>
         <ChevronDown
@@ -158,24 +165,30 @@ export const ProjectContextCard: React.FC<{ className?: string }> = ({
                   <span
                     className={`text-xs font-mono ${healthColor(health.score)}`}
                   >
-                    {health.score}%
+                    {health.score === null ? "not measured" : `${health.score}%`}
                   </span>
                 </div>
                 <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
                   <motion.div
                     initial={{ width: 0 }}
-                    animate={{ width: `${health.score}%` }}
+                    animate={{ width: `${health.score ?? 0}%` }}
                     className={`h-full rounded-full ${healthBarColor(health.score)}`}
                   />
                 </div>
               </div>
+
+              {health.source === "estimate" && (
+                <p className="text-[10px] text-gray-500 first-letter:uppercase" data-testid="project-context-estimate">
+                  {estimateFrom(health.factors.length)}
+                </p>
+              )}
 
               {/* Git Info */}
               <div className="bg-gray-800/50 rounded p-2 space-y-1">
                 <div className="flex items-center gap-1.5">
                   <GitBranch className="w-3 h-3 text-cyan-400" />
                   <span className="text-xs font-mono text-cyan-300">
-                    {git.notMeasured ?? git.branch}
+                    {git.notMeasured ?? (git.measured === false ? "No git repository" : git.branch)}
                   </span>
                   {(git.ahead > 0 || git.behind > 0) && (
                     <span className="text-[10px] text-gray-500 flex items-center gap-0.5">
@@ -245,7 +258,7 @@ export const ProjectContextCard: React.FC<{ className?: string }> = ({
                   </div>
                 ) : (
                   <p className="text-[10px] text-gray-600 mt-1">
-                    No cached results
+                    Not measured: no results in .claude/state/test-results.json
                   </p>
                 )}
               </div>

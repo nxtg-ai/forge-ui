@@ -117,6 +117,9 @@ export interface MCPSuggestion {
 export interface VisionContext {
   mission: string;
   goals: string[];
+  constraints?: string[];
+  successMetrics?: string[];
+  timeframe?: string;
   techStack: {
     backend?: string;
     frontend?: string;

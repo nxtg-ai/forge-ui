@@ -31,6 +31,7 @@ export const IntelligenceHub: React.FC<IntelligenceHubProps> = React.memo(
   ({ className = "" }) => {
     const [cards, setCards] = useState<IntelligenceCardData[]>([]);
     const [totalTokens, setTotalTokens] = useState(0);
+    const [moreNotes, setMoreNotes] = useState(0);
     const [compactMode, setCompactMode] = useState(true);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export const IntelligenceHub: React.FC<IntelligenceHubProps> = React.memo(
         if (result.success && result.data && result.data.cards) {
           setCards(result.data.cards);
           setTotalTokens(result.data.totalTokens || 0);
+          setMoreNotes(result.data.moreNotes || 0);
           setError(null);
           setLastUpdate(new Date());
         } else {
@@ -219,6 +221,11 @@ export const IntelligenceHub: React.FC<IntelligenceHubProps> = React.memo(
                 compactMode={compactMode}
               />
             ))
+          )}
+          {moreNotes > 0 && (
+            <p className="py-2 text-center text-xs text-gray-500" data-testid="intelligence-more-notes">
+              {moreNotes === 1 ? "1 more note is" : `${moreNotes.toLocaleString()} more notes are`} in MEMORY.md and not counted here.
+            </p>
           )}
         </div>
 

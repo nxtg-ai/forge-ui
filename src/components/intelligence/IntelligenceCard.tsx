@@ -160,7 +160,7 @@ export const IntelligenceCard: React.FC<IntelligenceCardProps> = React.memo(
             </div>
             <div className="flex items-center gap-2 ml-2">
               <div className="text-xs text-gray-400 font-mono">
-                {estimatedTokens}t
+                about {estimatedTokens} tokens
               </div>
               {compactMode && (
                 <div className="text-gray-400">

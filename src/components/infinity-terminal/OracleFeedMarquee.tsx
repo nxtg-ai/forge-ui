@@ -59,13 +59,14 @@ export const OracleFeedMarquee: React.FC<OracleFeedMarqueeProps> = ({
     }
   };
 
-  // Duplicate messages for seamless loop
-  const duplicatedMessages = [...messages, ...messages];
+  // One message stands still. More of them go round, twice in a row for a seamless loop.
+  const moving = messages.length > 1;
+  const duplicatedMessages = moving ? [...messages, ...messages] : messages;
 
   return (
     <div className={`relative overflow-hidden h-full ${className}`}>
       <div className="absolute inset-0 flex items-center">
-        <div className="flex gap-4 animate-marquee hover:pause-animation">
+        <div className={`flex gap-4 ${moving ? "animate-marquee hover:pause-animation" : ""}`}>
           {duplicatedMessages.map((msg, index) => (
             <div
               key={`${msg.id}-${index}`}

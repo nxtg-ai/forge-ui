@@ -25,7 +25,7 @@ export interface LayoutConfig {
 }
 
 // Tailwind-compatible breakpoints
-const BREAKPOINTS: Record<Breakpoint, number> = {
+export const BREAKPOINTS: Record<Breakpoint, number> = {
   xs: 0,
   sm: 640,
   md: 768,

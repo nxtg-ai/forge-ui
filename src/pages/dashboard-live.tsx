@@ -34,6 +34,7 @@ import {
 } from "../hooks/useRealtimeConnection";
 import { useForgeCommands } from "../hooks/useForgeCommands";
 import { useDashboardData } from "../hooks/useDashboardData";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { useCommandOutput } from "../hooks/useCommandOutput";
 import { wsManager } from "../services/ws-manager";
 import { apiFetch } from "../utils/api-fetch";
@@ -337,10 +338,13 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
     return () => clearInterval(interval);
   }, []);
 
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
+
   // Announce connection status changes
   useEffect(() => {
     if (connectionState.status === "connected") {
-      setAnnouncement(`Connected to Forge. Latency ${connectionState.latency} milliseconds.`);
+      const { latency } = connectionState;
+      setAnnouncement(`Connected to Forge.${latency > 0 ? ` Latency ${latency} milliseconds.` : ""}`);
     } else if (connectionState.status === "reconnecting") {
       setAnnouncement("Connection lost. Attempting to reconnect.");
     } else if (connectionState.status === "disconnected") {
@@ -352,7 +356,9 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
     <AppShell
       title="Dashboard"
       icon={<BarChart3 className="w-6 h-6" />}
-      badge="Live"
+      badge={isConnected ? "Live" : "Offline"}
+      isConnected={isConnected}
+      oracleMessages={connectionMessage}
       leftPanel={<ContextWindowHUD />}
       rightPanel={<GovernanceHUD />}
       customShortcuts={DASHBOARD_SHORTCUTS}
@@ -562,6 +568,7 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
           healthScore: projectState.healthScore,
           // Provenance travels WITH the number so the estimate label renders.
           healthSource: projectState.healthSource,
+          healthParts: projectState.healthParts,
           lastActivity: new Date(),
         }}
         isExecuting={isExecuting}

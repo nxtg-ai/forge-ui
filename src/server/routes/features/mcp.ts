@@ -59,6 +59,9 @@ export function createMcpRoutes(ctx: RouteContext): express.Router {
       const visionContext = {
         mission: vision.mission || "",
         goals: vision.goals || [],
+        constraints: vision.constraints || [],
+        successMetrics: vision.successMetrics || [],
+        timeframe: vision.timeframe || "",
         techStack: {
           backend: extractTechStack(vision, "backend"),
           frontend: extractTechStack(vision, "frontend"),

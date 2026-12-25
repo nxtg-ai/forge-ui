@@ -367,6 +367,9 @@ describe("Feature Routes", () => {
       const vision = {
         mission: "Build a file manager",
         goals: ["Browse files", "Git integration"],
+        constraints: ["Works offline"],
+        successMetrics: ["Ten people use it"],
+        timeframe: "2 weeks",
       };
 
       const res = await request(app)
@@ -377,10 +380,8 @@ describe("Feature Routes", () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(mockSuggestions);
       expect(mockCtx.mcpSuggestionEngine.suggestMCPs).toHaveBeenCalledWith(
-        expect.objectContaining({
-          mission: "Build a file manager",
-          goals: ["Browse files", "Git integration"],
-        })
+        // All five answers of the person: the screen says that Claude read them (GoPMO 1.18.7.7.23).
+        expect.objectContaining(vision)
       );
     });
 

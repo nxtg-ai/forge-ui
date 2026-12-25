@@ -222,7 +222,6 @@ export class InitService extends BaseService {
         directive: safeDirective,
         vision: safeGoals,
         status: "ACTIVE",
-        confidence: 100,
         updatedBy: "/frg-init wizard",
         updatedAt: new Date().toISOString(),
       };

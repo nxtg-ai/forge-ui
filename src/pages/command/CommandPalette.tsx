@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { estimateFrom } from "../../types/health";
 import type { Command as CommandType } from "../../components/types";
 import type { CommandCategory, ProjectContext } from "./types";
 import { CATEGORY_COLORS } from "./constants";
@@ -169,7 +170,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     className="text-gray-200 font-medium"
                     data-testid="palette-phase"
                   >
-                    {projectContext.phase ?? unavailable}
+                    {projectContext.phase ?? (projectContext.name ? "not set" : unavailable)}
                   </span>
                 </div>
               </div>
@@ -211,10 +212,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     {projectContext.healthSource === "estimate" && (
                       <span
                         className="text-[10px] text-amber-400/80"
-                        title="No MCP health source reachable — locally estimated, not the canonical score"
+                        title="No MCP health source reachable, so forge-ui estimates it. It is not the canonical score."
                         data-testid="palette-health-estimate-label"
                       >
-                        estimate
+                        {estimateFrom(projectContext.healthParts ?? 0)}
                       </span>
                     )}
                   </div>

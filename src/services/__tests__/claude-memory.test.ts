@@ -177,8 +177,7 @@ describe("the prompt, the view and the card have the same notes", () => {
     keep(nameOf(project), "X");
     fs.writeFileSync((await claudeMemoryPath(project))!, "- x\n".repeat(160_000));
     expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 159_995 }] });
-    const cards = (await getAllIntelligenceCards(project)).cards;
-    expect([cards.length, cards.at(-1)?.content]).toEqual([201, "159800 more notes are in the file."]);
+    expect(await getAllIntelligenceCards(project)).toMatchObject({ cardCount: 200, moreNotes: 159_800 });
     expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("LEARNING: x");
   });
 
@@ -187,7 +186,10 @@ describe("the prompt, the view and the card have the same notes", () => {
     fs.writeFileSync((await claudeMemoryPath(project))!, "### x\n".repeat(100_000));
     const from = performance.now();
     expect((JSON.parse(await card(project)) as { data: object }).data).toMatchObject({ sections: [{ title: "Notes", more: 99_995 }] });
-    expect((await getAllIntelligenceCards(project)).cards).toHaveLength(100_000);
+    // 200 cards, and how many more notes there are: 100,000 cards made an answer of 19 MB.
+    const all = await getAllIntelligenceCards(project);
+    expect(all).toMatchObject({ cardCount: 200, moreNotes: 99_800 });
+    expect(all.cards).toHaveLength(200);
     expect(await getIntelligenceContext({ projectRoot: project, minPriority: "low" })).toContain("RULE: x");
     expect(performance.now() - from).toBeLessThan(5_000);
   });

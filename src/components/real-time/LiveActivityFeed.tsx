@@ -214,12 +214,7 @@ export const LiveActivityFeed: React.FC<LiveActivityFeedProps> = ({
             </div>
             <p className="text-gray-400 mb-1">No activities yet</p>
             <p className="text-xs text-gray-500">
-              {isConnected
-                ? "Waiting for agent activity..."
-                : "Connecting to activity stream..."}
-            </p>
-            <p className="text-xs text-gray-500 mt-2">
-              Activities will appear here when agents start working
+              {isConnected ? "Nothing is sent here yet: no agent reports to forge-ui." : "Connecting to activity stream..."}
             </p>
           </motion.div>
         )}

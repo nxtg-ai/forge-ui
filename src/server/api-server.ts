@@ -25,6 +25,7 @@ import { GovernanceStateManager } from "../services/governance-state-manager";
 import type { GovernanceState } from "../types/governance.types";
 import { AgentWorkerPool } from "./workers";
 import { DEFAULT_POOL_CONFIG } from "./workers/types";
+import { estimateFrom } from "../types/health";
 import { chosenPoolBackend } from "../adapters/backend-detector";
 import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
@@ -607,13 +608,15 @@ server.listen(PORT, HOST, async () => {
   // Post startup sentinel log with live context
   try {
     const liveCtx = await statusService.getLiveContext();
+    const { score, source, factors } = liveCtx.health;
+    const health = score === null ? "not measured" : `${score} of 100${source === "estimate" ? `, ${estimateFrom(factors.length)}` : ""}`;
     await governanceStateManager.appendSentinelLog({
       type: "INFO",
       severity: "low",
       source: "api-server",
       message: liveCtx.git.notMeasured
-        ? `Server started. Git: ${liveCtx.git.notMeasured} Health: ${liveCtx.health.score}/100`
-        : `Server started on branch ${liveCtx.git.branch}, ${liveCtx.git.uncommittedCount} uncommitted files, health: ${liveCtx.health.score}/100`,
+        ? `Server started. Git: ${liveCtx.git.notMeasured} Health: ${health}`
+        : `Server started on branch ${liveCtx.git.branch}, ${liveCtx.git.uncommittedCount} uncommitted files, health: ${health}`,
     });
   } catch (err: unknown) {
     logger.warn("Failed to post startup sentinel log:", {

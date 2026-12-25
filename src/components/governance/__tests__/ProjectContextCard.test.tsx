@@ -406,13 +406,13 @@ describe("ProjectContextCard", () => {
       expect(screen.queryByText(/ago/)).not.toBeInTheDocument();
     });
 
-    it("shows 'No cached results' when total tests is 0", async () => {
+    it("says that tests are not measured when there are no results", async () => {
       mockFetchSuccessData(
         buildData({ tests: { passing: 0, failing: 0, skipped: 0 } }),
       );
       render(<ProjectContextCard />);
       await screen.findByTestId(TESTID);
-      expect(screen.getByText("No cached results")).toBeInTheDocument();
+      expect(screen.getByText(/^Not measured: no results in/)).toBeInTheDocument();
       expect(screen.queryByText(/pass/)).not.toBeInTheDocument();
     });
 

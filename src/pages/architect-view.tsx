@@ -22,7 +22,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { type KeyboardShortcut } from "../components/ui/KeyboardShortcutsHelp";
 import { ToastProvider, useToast } from "../components/feedback/ToastSystem";
 import { useRealtimeConnection } from "../hooks/useRealtimeConnection";
-import type { OracleMessage } from "../components/infinity-terminal/OracleFeedMarquee";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { useLayout } from "../contexts/LayoutContext";
 
 // Import sub-components and hooks
@@ -67,38 +67,25 @@ const ArchitectView: React.FC = () => {
   const [searchFilter, setSearchFilter] = useState("");
   const [announcement, setAnnouncement] = useState("");
 
-  // Oracle messages for footer
-  const [oracleMessages] = useState<OracleMessage[]>([
-    {
-      id: "1",
-      type: "info",
-      message: "Architecture decision system active",
-      timestamp: new Date(),
-    },
-  ]);
-
   // WebSocket connection
-  const { isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
+  const { connectionState, isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
     url: wsUrl(),
     onOpen: () => {
       toast.success("Connected to Forge", { message: "Real-time updates enabled" });
     },
   });
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
 
   // Data management with custom hook
   const {
     decisions,
     loading,
     selectedDecision,
-    impactAnalysis,
-    impactLoading,
     fetchDecisions,
     handleSelectDecision,
-    handleProposalSubmit,
     handleApprove,
     handleReject,
     setSelectedDecision,
-    isSubmitting,
     isApproving,
   } = useArchitectData({
     isConnected,
@@ -124,12 +111,6 @@ const ArchitectView: React.FC = () => {
     toast,
   });
 
-  // Wrapper for proposal submit that also closes the form
-  const handleProposalSubmitWrapper = async (proposal: Parameters<typeof handleProposalSubmit>[0]) => {
-    await handleProposalSubmit(proposal);
-    setShowProposalForm(false);
-  };
-
   // Wrapper for decision selection that also closes the form
   const handleSelectDecisionWrapper = (decision: Parameters<typeof handleSelectDecision>[0]) => {
     handleSelectDecision(decision);
@@ -147,7 +128,7 @@ const ArchitectView: React.FC = () => {
         // Page identity
         title="Architecture Decisions"
         icon={<Building2 className="w-6 h-6" />}
-        badge={`${decisions.filter(d => d.status === 'proposed').length} Pending`}
+        badge={`${decisions.filter(d => d.status === 'proposed').length} Pending, not saved yet`}
 
         // Left Panel - History
         leftPanel={
@@ -168,8 +149,6 @@ const ArchitectView: React.FC = () => {
           <ErrorBoundary fallbackMessage="Impact panel error">
             <ImpactAnalysisPanel
               decision={selectedDecision}
-              analysis={impactAnalysis}
-              loading={impactLoading}
             />
           </ErrorBoundary>
         }
@@ -180,7 +159,7 @@ const ArchitectView: React.FC = () => {
         showFooter={footerVisible}
         sessionName="architect"
         isConnected={isConnected}
-        oracleMessages={oracleMessages}
+        oracleMessages={connectionMessage}
         onToggleContext={toggleHistoryPanel}
         onToggleGovernance={toggleImpactPanel}
         contextVisible={historyPanelVisible}
@@ -198,9 +177,7 @@ const ArchitectView: React.FC = () => {
             {showProposalForm ? (
               <ProposalForm
                 key="proposal-form"
-                onSubmit={handleProposalSubmitWrapper}
                 onCancel={() => setShowProposalForm(false)}
-                isSubmitting={isSubmitting}
               />
             ) : selectedDecision ? (
               <DecisionDetailView
@@ -225,6 +202,7 @@ const ArchitectView: React.FC = () => {
                   Select a decision from the history panel or create a new proposal
                   to start making architecture decisions.
                 </p>
+                <p className="text-sm text-amber-400 mb-6">Preview: proposals are not saved yet.</p>
                 <button
                   onClick={() => setShowProposalForm(true)}
                   className="px-6 py-3 bg-purple-500 hover:bg-purple-600

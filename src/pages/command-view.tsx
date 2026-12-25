@@ -20,9 +20,9 @@ import { ToastProvider, useToast } from "../components/feedback/ToastSystem";
 import {
   useRealtimeConnection,
 } from "../hooks/useRealtimeConnection";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { apiClient } from "../services/api-client";
 import { useDashboardData } from "../hooks/useDashboardData";
-import type { OracleMessage } from "../components/infinity-terminal/OracleFeedMarquee";
 import type { Command as CommandType } from "../components/types";
 
 // Import sub-components
@@ -107,29 +107,21 @@ const CommandView: React.FC = () => {
       pendingTasks: forgeStatus.governance.tasksPending,
       healthScore: projectState.healthScore,
       healthSource: projectState.healthSource,
+      healthParts: projectState.healthParts,
       lastActivity: forgeStatus.timestamp
         ? new Date(forgeStatus.timestamp)
         : null,
     };
   }, [forgeStatus, projectState]);
 
-  // Oracle messages for footer
-  const [oracleMessages] = useState<OracleMessage[]>([
-    {
-      id: "1",
-      type: "info",
-      message: "Command center active",
-      timestamp: new Date(),
-    },
-  ]);
-
   // WebSocket connection
-  const { isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
+  const { connectionState, isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
     url: wsUrl(),
     onOpen: () => {
       toast.success("Connected to Forge", { message: "Real-time updates enabled" });
     },
   });
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
 
   // Execute command
   const executeCommand = useCallback(async (command: CommandType) => {
@@ -305,7 +297,7 @@ const CommandView: React.FC = () => {
         showFooter={footerVisible}
         sessionName="command"
         isConnected={isConnected}
-        oracleMessages={oracleMessages}
+        oracleMessages={connectionMessage}
         onToggleContext={toggleHistoryPanel}
         onToggleGovernance={toggleQueuePanel}
         contextVisible={historyPanelVisible}

@@ -77,6 +77,19 @@ export function isSampleVision(file: string): boolean {
   return SAMPLE_VISIONS.includes(body.trim()) && front.split("\n").every((line) => line === "" || SAMPLE_FRONT_LINE.test(line));
 }
 
+/**
+ * The confidence that a person wrote into the constitution, or null. Up to v3.5.23 our own setup wrote
+ * 100 into every new project, which nobody had measured; neither that one nor the sample's counts. The
+ * sample's 75 is still ours when only the directive beside it was changed. Outside of 0 to 100 it is none.
+ */
+export function writtenConfidence(constitution: { confidence?: unknown; updatedBy?: unknown; vision?: unknown } | null | undefined): number | null {
+  const { confidence, updatedBy, vision } = constitution ?? {};
+  if (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 100)) return null;
+  if (confidence === 100 && updatedBy === "/frg-init wizard") return null;
+  if (confidence === SAMPLE_CONSTITUTION.confidence && JSON.stringify(vision) === JSON.stringify(SAMPLE_CONSTITUTION.vision)) return null;
+  return confidence;
+}
+
 /** Whether a constitution is still our sample: the same four values and nothing else. */
 export function isSampleConstitution(constitution: object | null | undefined): boolean {
   const entries = Object.entries(constitution ?? {});

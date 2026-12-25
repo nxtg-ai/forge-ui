@@ -54,7 +54,8 @@ export const FooterPanel: React.FC<FooterPanelProps> = ({
         </div>
 
         {/* Oracle Feed Section - Center (flexible) */}
-        <div className="flex-1 min-w-0">
+        {/* The full height: without it the line had a height of 0 and nobody saw it */}
+        <div className="flex-1 min-w-0 h-full">
           <OracleFeedMarquee messages={oracleMessages} />
         </div>
 

@@ -20,9 +20,10 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { type KeyboardShortcut } from "../components/ui/KeyboardShortcutsHelp";
 import { ToastProvider, useToast } from "../components/feedback/ToastSystem";
 import { useRealtimeConnection } from "../hooks/useRealtimeConnection";
+import { useLayout } from "../contexts/LayoutContext";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { useVision } from "../hooks/useForgeIntegration";
 import { apiFetch } from "../utils/api-fetch";
-import type { OracleMessage } from "../components/infinity-terminal/OracleFeedMarquee";
 import { logger } from "../utils/browser-logger";
 
 // Import extracted components
@@ -53,11 +54,13 @@ const VISION_SHORTCUTS: KeyboardShortcut[] = [
 const VisionView: React.FC = () => {
   const { toast } = useToast();
 
-  // Panel visibility state (managed by AppShell)
-  const [historyPanelVisible, setHistoryPanelVisible] = useState(false);
-  const [alignmentPanelVisible, setAlignmentPanelVisible] = useState(true);
-  const toggleHistoryPanel = useCallback(() => setHistoryPanelVisible((prev) => !prev), []);
-  const toggleAlignmentPanel = useCallback(() => setAlignmentPanelVisible((prev) => !prev), []);
+  // Panel visibility, the same for all pages: AppShell reads it from the layout too
+  const {
+    contextPanelVisible: historyPanelVisible,
+    governancePanelVisible: alignmentPanelVisible,
+    toggleContextPanel: toggleHistoryPanel,
+    toggleGovernancePanel: toggleAlignmentPanel,
+  } = useLayout();
 
   // Vision data from hook
   const {
@@ -76,23 +79,14 @@ const VisionView: React.FC = () => {
   const [recentAlignmentChecks, setRecentAlignmentChecks] = useState<AlignmentCheck[]>([]);
   const [announcement, setAnnouncement] = useState("");
 
-  // Oracle messages for footer
-  const [oracleMessages] = useState<OracleMessage[]>([
-    {
-      id: "1",
-      type: "info",
-      message: "Vision system active",
-      timestamp: new Date(),
-    },
-  ]);
-
   // WebSocket connection
-  const { isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
+  const { connectionState, isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
     url: wsUrl(),
     onOpen: () => {
       toast.success("Connected to Forge", { message: "Real-time vision updates enabled" });
     },
   });
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
 
   // WebSocket message type
   interface VisionMessage {
@@ -237,17 +231,8 @@ const VisionView: React.FC = () => {
 
   // Progress calculation
   const progress = useMemo(() => {
-    if (!vision || !vision.goals) return { overall: 0, phase: "planning", velocity: 1.0 };
-
-    const goals = vision.goals.map((g) => typeof g === "string" ? { progress: 0 } : g);
-    const totalProgress = goals.reduce((sum, g) => sum + (g.progress || 0), 0);
-    const avgProgress = goals.length > 0 ? totalProgress / goals.length : 0;
-
-    return {
-      overall: Math.round(avgProgress),
-      phase: avgProgress < 25 ? "planning" : avgProgress < 75 ? "building" : "shipping",
-      velocity: 1.2,
-    };
+    const measured = (vision?.goals ?? []).flatMap((g) => (typeof g === "string" || g.measured === false ? [] : [g.progress || 0]));
+    return measured.length === 0 ? null : Math.round(measured.reduce((sum, value) => sum + value, 0) / measured.length);
   }, [vision]);
 
   // Header actions
@@ -333,7 +318,7 @@ const VisionView: React.FC = () => {
         showFooter={true}
         sessionName="vision"
         isConnected={isConnected}
-        oracleMessages={oracleMessages}
+        oracleMessages={connectionMessage}
         onToggleContext={toggleHistoryPanel}
         onToggleGovernance={toggleAlignmentPanel}
         contextVisible={historyPanelVisible}

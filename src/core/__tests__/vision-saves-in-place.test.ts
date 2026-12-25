@@ -179,3 +179,52 @@ describe("our old sample", () => {
     expect(vision()).toBe(own);
   });
 });
+
+// NEXUS: GoPMO 1.18.7.7.23
+describe("what the screen gets of a vision", () => {
+  const client = async (text: string) => {
+    put("VISION.md", text);
+    await manager.initialize();
+    return manager.getVisionForClient();
+  };
+
+  it("has the timeframe that the five steps wrote, and the version and the date of the file", async () => {
+    expect(await client(`${FRONT}## Mission\nSell\n\n## Current Focus\nSuccess looks like:\n- 50 cups\nTimeframe: 2 weeks\n`)).toMatchObject({
+      timeframe: "2 weeks",
+      version: "1.0",
+      updated: new Date("2026-12-01T00:00:00.000Z"),
+      statedMetrics: ["50 cups"],
+    });
+  });
+
+  it("has the metrics of both places, and takes no other line for one", async () => {
+    const vision = await client("## Mission\nSell\n\n## Current Focus\n- Paint the door\nSuccess looks like:\n- 50 cups\n- Two: visits a day\nTimeframe:\nShip translations\n- Not a metric\n\n## Success Metrics\n- Returns: few\n- Cups: 50\n");
+    expect([vision?.statedMetrics, vision?.timeframe]).toEqual([["Returns: few", "Cups: 50", "50 cups", "Two: visits a day"], undefined]);
+  });
+
+  it("reads a version and a date with a space before the colon", async () => {
+    expect(await client("---\nversion : 8.7\nupdated : 2024-06-01T00:00:00Z\n---\n## Mission\nSell\n")).toMatchObject({ version: "8.7", updated: new Date("2024-06-01T00:00:00Z") });
+  });
+
+  it("makes up neither of them for a file that a person wrote", async () => {
+    const vision = await client("## Mission\nSell\n\n## Current Focus\nThe Timeframe: open\n");
+    expect([vision?.mission, vision?.timeframe, vision?.version, vision?.updated]).toEqual(["Sell", undefined, undefined, undefined]);
+  });
+
+  it("keeps a number that belongs to the text of a list item", async () => {
+    expect((await client("## Principles\n- 1. Safety first\n- 2024 is over\n1. Ask\n* 3 cups\n"))?.principles).toEqual(["1. Safety first", "2024 is over", "Ask", "3 cups"]);
+  });
+
+  it.each([
+    ["Be kind", "not-started", false],
+    ["Enterprise Grade", "not-started", true],
+    ["Be kind", "in-progress", true],
+    // Its rule looks only at decisions of high impact, and the screen sends "medium".
+    ["Developer Experience First", "not-started", false],
+  ])("the alignment check knows whether it can compare: %s, %s", async (principle, status, checked) => {
+    await client(`## Mission\nSell\n\n## Principles\n- ${principle}\n\n## Strategic Goals\n1. [Open the bar] - Priority: high\n`);
+    const vision = await manager.getVision();
+    vision!.strategicGoals[0].status = status as "not-started" | "in-progress";
+    expect(await manager.checkAlignment({ id: "1", type: "user-check", description: "Buy cups", impact: "medium", rationale: "Buy cups" })).toMatchObject({ checked });
+  });
+});

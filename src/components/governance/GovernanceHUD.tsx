@@ -12,6 +12,14 @@ import { BlockingDecisionsCard } from "./BlockingDecisionsCard";
 import { wsManager, type ConnectionStatus } from "../../services/ws-manager";
 import { logger } from "../../utils/browser-logger";
 import { apiFetch } from "../../utils/api-fetch";
+import { objectsIn } from "../../utils/workstreams";
+
+/** The state without the entries that no card can show. The file keeps them. */
+const readable = (state: GovernanceState): GovernanceState => ({
+  ...state,
+  workstreams: state.workstreams && objectsIn(state.workstreams),
+  sentinelLog: state.sentinelLog && objectsIn(state.sentinelLog),
+});
 
 interface GovernanceHUDProps {
   className?: string;
@@ -43,7 +51,7 @@ export const GovernanceHUD: React.FC<GovernanceHUDProps> = ({ className }) => {
       const response = await res.json();
 
       if (response.data) {
-        setState(response.data);
+        setState(readable(response.data));
         setError(null);
       } else {
         throw new Error("Invalid response structure - missing data property");
@@ -69,7 +77,7 @@ export const GovernanceHUD: React.FC<GovernanceHUDProps> = ({ className }) => {
       (data: GovernanceState | null) => {
         if (!isMountedRef.current) return;
         if (data) {
-          setState(data);
+          setState(readable(data));
           setError(null);
         } else {
           // Project has no governance state (e.g. after runspace switch)

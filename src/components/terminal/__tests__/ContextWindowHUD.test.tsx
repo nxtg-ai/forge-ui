@@ -303,7 +303,9 @@ describe("ContextWindowHUD", () => {
 
       await waitFor(
         () => {
-          expect(screen.getByText(/% capacity/)).toBeInTheDocument();
+          // No session has reported anything (GoPMO 1.18.7.7.23)
+          expect(screen.getByText("No session reports its tokens to forge-ui.")).toBeInTheDocument();
+          expect(screen.queryByText(/% capacity/)).not.toBeInTheDocument();
         },
         { timeout: 3000 }
       );
@@ -326,7 +328,8 @@ describe("ContextWindowHUD", () => {
 
       await waitFor(
         () => {
-          expect(screen.getByText(/200,000/)).toBeInTheDocument();
+          expect(screen.getAllByText("not measured").length).toBeGreaterThan(0);
+          expect(screen.queryByText(/200,000/)).not.toBeInTheDocument();
         },
         { timeout: 3000 }
       );
@@ -694,6 +697,8 @@ describe("ContextWindowHUD", () => {
         () => {
           expect(screen.getByText("/test/file.ts")).toBeInTheDocument();
           expect(screen.getByText("Analyzing test file")).toBeInTheDocument();
+          expect(screen.getByText("1,500 / 200,000")).toBeInTheDocument();
+          expect(screen.getByText("0.8% capacity")).toBeInTheDocument();
         },
         { timeout: 3000 }
       );

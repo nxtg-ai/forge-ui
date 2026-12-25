@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { ComplianceService } from "../compliance-service";
+import { ComplianceService, NoPackageJsonError } from "../compliance-service";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { tmpdir } from "os";
@@ -62,6 +62,17 @@ describe("ComplianceService", () => {
     } catch {
       // Ignore cleanup errors
     }
+  });
+
+  // NEXUS: GoPMO 1.18.7.7.23
+  it("tells a project without a package.json from one with a broken one", async () => {
+    const error = async () => {
+      const [report, sbom] = [await service.getComplianceReport(), await service.generateSBOM()];
+      return [report, sbom].map((result) => (result.isErr() ? result.error instanceof NoPackageJsonError : "ok"));
+    };
+    expect(await error()).toEqual([true, true]);
+    await fs.writeFile(path.join(testDir, "package.json"), "{ broken");
+    expect(await error()).toEqual([false, false]);
   });
 
   describe("getComplianceReport", () => {

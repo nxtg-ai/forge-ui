@@ -11,6 +11,7 @@ import { wsManager } from "../services/ws-manager";
 import { logger } from "../utils/browser-logger";
 import { apiFetch } from "../utils/api-fetch";
 import { apiBase } from "../services/api-base";
+import { averageProgress } from "../utils/workstreams";
 
 // Endpoints are written "/api/..."; resolve them against the same-origin API base.
 const apiUrl = (endpoint: string) => `${apiBase()}${endpoint.replace(/^\/api/, "")}`;
@@ -32,13 +33,20 @@ export interface VisionData {
   pending?: boolean;
 }
 
+/** What the server sends: the goals as objects, and every metric that the file names as a line of text. */
+type VisionAnswer = VisionData & { statedMetrics?: string[]; strategicGoals?: (string | { title?: string; description?: string })[] };
+
 /**
  * Complete dashboard data structure
  */
 export interface DashboardData {
   projectState: {
-    phase: string;
-    progress: number;
+    /** Null when nobody has set one. */
+    phase: string | null;
+    /** The average of the workstreams' progress, or null when none has one. */
+    progress: number | null;
+    /** How many workstreams that average is from. */
+    progressFrom: number;
     blockers: Blocker[];
     recentDecisions: Decision[];
     activeAgents: Agent[];
@@ -47,6 +55,8 @@ export interface DashboardData {
     /** Provenance of healthScore — "estimate" must be labeled in the UI;
      *  null means no score was reported at all. */
     healthSource: HealthSource | null;
+    /** How many parts of the estimate were measured. */
+    healthParts: number;
   };
   visionData: {
     mission: string;
@@ -77,14 +87,24 @@ const DEFAULT_VISION: VisionData = {
 };
 
 const DEFAULT_PROJECT_STATE: DashboardData["projectState"] = {
-  phase: "planning",
-  progress: 0,
+  phase: null,
+  progress: null,
+  progressFrom: 0,
   blockers: [],
   recentDecisions: [],
   activeAgents: [],
   healthScore: null,
   healthSource: null,
+  healthParts: 0,
 };
+
+/** The phase that somebody set over the API, which takes any word. */
+const readPhase = (state: { phase?: unknown; metadata?: { currentPhase?: unknown } } | null) => {
+  const phase = state?.metadata?.currentPhase ?? state?.phase;
+  return typeof phase === "string" && phase.trim() ? phase : null;
+};
+
+type Governance = { workstreams?: { progress?: unknown }[] } | null;
 
 /**
  * Hook for fetching and managing live dashboard data
@@ -149,31 +169,38 @@ export function useDashboardData(): DashboardData {
     try {
       setError(null);
 
-      const [forgeStatusData, visionDataRaw, stateData, agentsData] =
+      const [forgeStatusData, visionDataRaw, stateData, agentsData, governance] =
         await Promise.all([
           fetchEndpoint<ForgeStatus | null>("/api/forge/status", null),
-          fetchEndpoint<VisionData>("/api/vision", { ...DEFAULT_VISION, notRead: true }, DEFAULT_VISION),
+          fetchEndpoint<VisionAnswer>("/api/vision", { ...DEFAULT_VISION, notRead: true }, DEFAULT_VISION),
           fetchEndpoint<Partial<ProjectState> | null>("/api/state", null),
           fetchEndpoint<Agent[]>("/api/agents/active", []),
+          fetchEndpoint<Governance>("/api/governance/state", null),
         ]);
+      const measured = {
+        ...averageProgress(governance?.workstreams),
+        healthScore: readHealthScore(forgeStatusData),
+        healthSource: readHealthSource(forgeStatusData),
+        healthParts: forgeStatusData?.health?.factors?.length ?? 0,
+      };
 
       setForgeStatus(forgeStatusData);
 
       setVisionData({
         mission: visionDataRaw.mission || DEFAULT_VISION.mission,
-        goals: Array.isArray(visionDataRaw.goals)
-          ? visionDataRaw.goals.map((g: string | { title?: string; description?: string }) =>
+        goals: Array.isArray(visionDataRaw.strategicGoals ?? visionDataRaw.goals)
+          ? (visionDataRaw.strategicGoals ?? visionDataRaw.goals).map((g: string | { title?: string; description?: string }) =>
               typeof g === "string" ? g : g.title || g.description || "",
             )
           : [],
         constraints: Array.isArray(visionDataRaw.constraints)
           ? visionDataRaw.constraints
           : [],
-        successMetrics: Array.isArray(visionDataRaw.successMetrics)
+        successMetrics: visionDataRaw.statedMetrics ?? (Array.isArray(visionDataRaw.successMetrics)
           ? visionDataRaw.successMetrics.map((m: string | { name?: string }) =>
               typeof m === "string" ? m : m.name || "",
             )
-          : [],
+          : Object.keys(visionDataRaw.successMetrics ?? {})),
         timeframe: visionDataRaw.timeframe || DEFAULT_VISION.timeframe,
         isSample: visionDataRaw.isSample === true,
         notRead: visionDataRaw.notRead === true,
@@ -181,20 +208,17 @@ export function useDashboardData(): DashboardData {
 
       if (stateData) {
         setProjectState({
-          phase: stateData.phase || "planning",
-          progress: stateData.progress || 0,
+          phase: readPhase(stateData),
           blockers: stateData.blockers || [],
           recentDecisions: stateData.recentDecisions || [],
           activeAgents: agentsData || [],
-          healthScore: readHealthScore(forgeStatusData),
-          healthSource: readHealthSource(forgeStatusData),
+          ...measured,
         });
       } else {
         setProjectState({
           ...DEFAULT_PROJECT_STATE,
           activeAgents: agentsData || [],
-          healthScore: readHealthScore(forgeStatusData),
-          healthSource: readHealthSource(forgeStatusData),
+          ...measured,
         });
       }
 
@@ -229,12 +253,15 @@ export function useDashboardData(): DashboardData {
         if (data) {
           setProjectState((prev) => ({
             ...prev,
-            phase: data.phase || prev.phase,
-            progress: data.progress ?? prev.progress,
+            phase: readPhase(data) ?? prev.phase,
             blockers: data.blockers || prev.blockers,
             recentDecisions: data.recentDecisions || prev.recentDecisions,
           }));
         }
+      }),
+
+      wsManager.subscribe("governance.update", (state: Governance) => {
+        if (state) setProjectState((prev) => ({ ...prev, ...averageProgress(state.workstreams) }));
       }),
 
       wsManager.subscribe("agent.activity", () => {

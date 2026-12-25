@@ -31,6 +31,7 @@ import {
   Target,
   BarChart3,
 } from "lucide-react";
+import { estimateFrom } from "../types/health";
 import type { HealthSource } from "../services/status-service";
 
 interface CommandCenterProps {
@@ -53,7 +54,10 @@ interface Command {
 
 interface ProjectContext {
   name: string;
-  phase: string;
+  /** null when nobody has set one */
+  phase: string | null;
+  /** How many parts of the health estimate were measured */
+  healthParts?: number;
   activeAgents: number;
   pendingTasks: number;
   /** null when no score has been measured — renders unavailable, never 0. */
@@ -291,7 +295,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                         <Activity className="w-3 h-3 text-blue-400" />
                         <span className="text-gray-400">Phase:</span>
                         <span className="text-gray-200 font-medium">
-                          {projectContext.phase}
+                          {projectContext.phase ?? "not set"}
                         </span>
                       </div>
                     </div>
@@ -332,10 +336,10 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                           {projectContext.healthSource === "estimate" && (
                             <span
                               className="text-[10px] text-amber-400/80"
-                              title="No MCP health source reachable — locally estimated, not the canonical score"
+                              title="No MCP health source reachable, so forge-ui estimates it. It is not the canonical score."
                               data-testid="command-center-health-estimate-label"
                             >
-                              estimate
+                              {estimateFrom(projectContext.healthParts ?? 0)}
                             </span>
                           )}
                         </div>

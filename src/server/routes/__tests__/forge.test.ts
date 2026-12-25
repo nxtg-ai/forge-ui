@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import express from "express";
 import request from "supertest";
 import { createForgeRoutes } from "../forge";
+import { NoPackageJsonError } from "../../../services/compliance-service";
 import type { RouteContext } from "../../route-context";
 import { Result } from "../../../utils/result";
 
@@ -639,6 +640,14 @@ describe("Forge Routes", () => {
   });
 
   // ============= Compliance Endpoints =============
+
+  // NEXUS: GoPMO 1.18.7.7.23. A project without a package.json is no fault of the server.
+  it.each(["report", "sbom", "conflicts"])("GET /api/compliance/%s says that there is no package.json", async (what) => {
+    const none = vi.fn().mockResolvedValue({ ok: false, error: new NoPackageJsonError() });
+    Object.assign(mockCtx.complianceService, { getComplianceReport: none, generateSBOM: none });
+    const response = await request(app).get(`/api/compliance/${what}`);
+    expect([response.status, response.body.error]).toEqual([404, "This project has no package.json, so there are no dependencies to report on."]);
+  });
 
   describe("GET /api/compliance/report", () => {
     it("returns compliance report successfully", async () => {

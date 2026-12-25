@@ -9,6 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.24] - 2026-12-25
+
+forge-ui is a **Public preview**. **Several numbers on the screen were made up:** fixed numbers, random ones, or a full score for something that nobody had measured. Now a number is measured, or a person wrote it, or the screen says "not measured". **The health number of your project can change with this version, up or down,** although nothing in the project changed. **Upgrade from v3.5.23.**
+
+### What the numbers mean now
+
+- **Health**, when forge-ui estimates it: from what it can measure of four parts, which are uncommitted files, test results, the confidence in `governance.json`, and the distance to the remote. The screen says from how many, for example "Estimate from 2 of 4 parts". Before, missing test results counted as half good, a folder without git counted as clean, and 5 % confidence gave full points.
+- **Confidence:** only a number that a person wrote into `.claude/governance.json`. Our own setup wrote 100 into every new project. It writes none any more. A 100 from our setup counts as not measured, and so does the 75 of our old sample text and a number outside of 0 to 100. forge-ui does not change your file.
+- **Project Progress:** the average of the workstreams in `governance.json`. It always showed 0 %.
+- **Not measured** now stands where there was a fixed or random number: Velocity (always 1.2x), the progress and the state of the goals in Vision, the tokens in the panel on the left, the confidence of the Strategic Recommendation, and the impact of a decision in Architect.
+
+### Changed
+
+- The Strategic Recommendation comes from fixed rules. The card says so, and no longer calls it "AI-driven".
+- Architect says before you write that proposals are not saved yet. The button no longer says "submitted", and your text stays in the form. The choice of MCP servers after the five steps says the same about itself.
+- The alignment check in Vision says "Not checked" when the vision names no goal in progress, because it has nothing to compare with then. Before, it said "Aligned, 100%". It compares words, no AI is asked.
+- In a narrow window, for example on a phone, the panels at the sides are closed at the start. They lay over the page. Two buttons in the header of each page open them.
+
+### Fixed
+
+- Vision shows the timeframe that you gave in the five steps, and the version and the date of the file. The Dashboard counts your goals and metrics; it always said 0. Vision lists the metrics too.
+- Whatever stands in `governance.json`, the menu, the project switcher and the page stay. Some content took all of them away, for example a vision that is one text and not a list; that vision is one line now, and a `null` in a list is left out. What the Governance panel cannot show makes only the panel say so, until you open another project or the file is right.
+- Counts in `test-results.json` that are no numbers count as not measured.
+- A phase that was set over the API is shown, whatever word it is.
+- The choice of MCP servers says that Claude read your five answers. It got only the mission and the goals; now it gets all five.
+- What you type into the directive or into the alignment check of Vision is still there when its panel closes and opens again, for example when you turn a phone.
+- The dot at the bottom of the Dashboard is no longer green without a connection.
+- The line at the bottom of Vision, Terminal, Command and Architect can be seen, and says since when there is a connection to the server. The Terminal's dot is no longer green without a connection.
+- The two buttons at the bottom right of Vision open and close the panels. They did nothing.
+- A list item in `VISION.md` that begins with a number, such as "- 1. Safety first", keeps its number on the screen.
+- `GET /api/compliance/report`, `/sbom` and `/conflicts` say with a 404 that a project has no `package.json`. It was a 500.
+- The Intelligence view shows at most 200 notes of a `MEMORY.md` and says how many more there are.
+
+### Known issues
+
+- The Dashboard and the Governance panel ask for the health one after the other. For up to 30 seconds after a change the two can show different numbers.
+- The state and the progress of a goal have no place in `VISION.md`, so Vision cannot show them. No agent reports to forge-ui yet, so the lists of agents and of their activity stay empty.
+- With the worker pool switched on, the Agents tab still shows 75 % confidence for a worker that has done nothing, and its lines only join neighbours in the list.
+- The notes reach the prompt of an agent only when the worker pool is on. The Memory card and the Intelligence view show them without that.
+- The Intelligence view shows the beginning of a long section, up to 250 characters. The Memory card shows only the heading of a `###` block. The prompt of an agent gets the first 100 characters of each note, and about 500 tokens in all.
+- A task of the worker pool that runs into its time limit is tried again, up to three times.
+- The archive of a release (`.tar.gz`, `.zip`) is the API server only. When you run `npm start` in it and open its address, you get "Cannot GET /". For the dashboard, clone the tag as the README says.
+- The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
+- When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
+- When you type a mission or a directive in one window and open another project in a second window before you save, the text can disappear from the field. It is never saved in the other project.
+- After you open another project, the project phase and its history are still those of the folder where you started forge-ui.
+- Claude Code uses one notes folder for paths that differ only in signs, for example `my-shop` and `my.shop`. forge-ui cannot tell them apart either.
+- Log entries that the Forge plugin's hooks write into `.claude/governance.json` stay there now, but the governance panel does not show them once it keeps a log of its own.
+- In a `VISION.md` from before v3.5.15 that has a backslash in its goals or success metrics, saving one of the two also writes the other anew: "99.9%" becomes 99.9, and free text between the entries is lost. This happens only through the API; the dashboard saves the mission.
+- When you open a project, forge-ui makes a copy of its `governance.json` in `.claude/governance/backups`, also when that holds our old sample text. Git does not see the copies, and the 10 newest are kept.
+- When the project has a `.forge/.gitignore` that is not from forge-ui, for example from `forge init`, `.forge/governance-runtime.json` shows up in `git status`.
+- When both sides changed the same field of one workstream, forge-ui keeps its own value. A workstream that the pull removed comes back when its progress here had changed.
+- When git-lfs, git-crypt or another filter is set up only in the project, git is not measured. Set the filter in your own git configuration to have it measured, for git-lfs with `git lfs install`.
+- This release was tested on Linux, not on macOS or Windows.
+- The Codex backend still gets no workers (#148), and three older worker pool defects are open (#150).
+
 ## [3.5.23] - 2026-12-25
 
 forge-ui is a **Public preview**. **The feedback form never worked:** nothing that was written into this form since 2026-02-04 was sent to us before this version, although the form said that it was submitted. It is repaired, and text of yours that is still in the browser is offered to you. **Upgrade from v3.5.22.**

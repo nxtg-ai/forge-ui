@@ -7,11 +7,14 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, CheckCircle, AlertTriangle, RefreshCw } from "lucide-react";
 import { ProgressBar } from "../../components/ui/ProgressBar";
+import { useDraft } from "../../hooks/useDraft";
 import type { VisionData, Goal } from "../../components/types";
 
 export interface AlignmentCheck {
   decision: string;
   aligned: boolean;
+  /** False when the vision has nothing that the check can compare with. Then the rest says nothing. */
+  checked?: boolean;
   score: number;
   violations?: string[];
   suggestions?: string[];
@@ -28,7 +31,7 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
   recentChecks,
   onCheckAlignment,
 }) => {
-  const [inputValue, setInputValue] = useState("");
+  const { text: inputValue, setText: setInputValue } = useDraft("alignment");
   const [checking, setChecking] = useState(false);
   const [lastCheck, setLastCheck] = useState<AlignmentCheck | null>(null);
 
@@ -87,12 +90,21 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
           animate={{ opacity: 1, y: 0 }}
           className={`
             p-3 rounded-lg border
-            ${lastCheck.aligned
-              ? "bg-green-900/20 border-green-500/30"
-              : "bg-amber-900/20 border-amber-500/30"}
+            ${lastCheck.checked === false
+              ? "bg-gray-900/50 border-gray-700"
+              : lastCheck.aligned
+                ? "bg-green-900/20 border-green-500/30"
+                : "bg-amber-900/20 border-amber-500/30"}
           `}
           data-testid="alignment-result"
         >
+          {lastCheck.checked === false ? (
+            <p className="text-sm text-gray-300">
+              Not checked. This check only compares the words of a decision with goals that are in progress, and this vision
+              names none.
+            </p>
+          ) : (
+          <>
           <div className="flex items-center gap-2 mb-2">
             {lastCheck.aligned ? (
               <CheckCircle className="w-4 h-4 text-green-400" />
@@ -102,9 +114,7 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
             <span className={`text-sm font-medium ${lastCheck.aligned ? "text-green-400" : "text-amber-400"}`}>
               {lastCheck.aligned ? "Aligned" : "Needs Review"}
             </span>
-            <span className="ml-auto text-xs text-gray-500">
-              Score: {(lastCheck.score * 100).toFixed(0)}%
-            </span>
+            <span className="ml-auto text-xs text-gray-500">Score: not measured, only words in common</span>
           </div>
 
           {lastCheck.violations && lastCheck.violations.length > 0 && (
@@ -124,6 +134,8 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
               ))}
             </div>
           )}
+          </>
+          )}
         </motion.div>
       )}
 
@@ -137,7 +149,7 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
           <div className="space-y-3">
             {vision.goals.slice(0, 5).map((goal, index) => {
               const goalData = typeof goal === "string"
-                ? { id: `goal-${index}`, title: goal, progress: 0, status: "pending" as const }
+                ? { id: `goal-${index}`, title: goal, progress: 0, status: "pending" as const, measured: false }
                 : goal;
 
               return (
@@ -147,7 +159,7 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
                       {goalData.title}
                     </span>
                     <span className="text-xs text-gray-500">
-                      {goalData.progress || 0}%
+                      {goalData.measured === false ? "not measured" : `${goalData.progress || 0}%`}
                     </span>
                   </div>
                   <ProgressBar

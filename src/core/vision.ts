@@ -48,6 +48,16 @@ import {
 
 const logger = new Logger("VisionManager");
 
+type ClientVision = Omit<CanonicalVision, "version" | "updated"> & {
+  version?: string;
+  updated?: Date;
+  /** A line of the current focus, where the five steps put it. */
+  timeframe?: string;
+  /** Every metric that the file names, one line of text each */
+  statedMetrics: string[];
+  isSample: boolean;
+};
+
 /** There is a vision that this save must not write over. */
 export class VisionExistsError extends Error {}
 
@@ -320,6 +330,12 @@ export class VisionManager {
       score: Math.max(0, Math.min(1, score)),
       violations,
       suggestions,
+      // Only what a rule below looks at for this decision
+      checked:
+        this.currentVision.strategicGoals.some(({ status }) => status === "in-progress") ||
+        this.currentVision.principles.some(
+          (principle) => principle.includes("Enterprise Grade") || (principle.includes("Developer Experience") && decision.impact === "high"),
+        ),
     };
   }
 
@@ -566,9 +582,25 @@ export class VisionManager {
     return this.currentVision;
   }
 
-  /** What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none. */
-  getVisionForClient(): (CanonicalVision & { isSample: boolean }) | null {
-    return this.currentVision && { ...this.currentVision, isSample: this.sample };
+  /**
+   * What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none.
+   * What the file leaves out is undefined: no date and no version is made up for it.
+   */
+  getVisionForClient(): ClientVision | null {
+    if (!this.currentVision) return null;
+    const front = /^\s*---\r?\n([\s\S]*?)\n---/.exec(this.fileText ?? "")?.[1] ?? "";
+    // The five steps put the metrics and the timeframe into the current focus (project-vision.ts).
+    const { currentFocus, successMetrics } = this.currentVision;
+    const timeframe = /^[ \t]*Timeframe:[ \t]*(\S.*)$/m.exec(currentFocus)?.[1].trim();
+    const listed = /^[ \t]*Success looks like:[ \t]*\r?\n((?:[ \t]*- .*(?:\r?\n|$))+)/m.exec(currentFocus)?.[1] ?? "";
+    return {
+      ...this.currentVision,
+      version: /^version[ \t]*:[ \t]*\S/m.test(front) ? this.currentVision.version : undefined,
+      updated: /^updated[ \t]*:[ \t]*\S/m.test(front) ? this.currentVision.updated : undefined,
+      timeframe,
+      statedMetrics: [...Object.entries(successMetrics).map(([name, value]) => `${name}: ${value}`), ...listed.split("\n").flatMap((line) => line.trim().slice(2).trim() || [])],
+      isSample: this.sample,
+    };
   }
 
   async captureVision(text: string): Promise<CanonicalVision> {

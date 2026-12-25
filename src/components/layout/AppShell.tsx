@@ -19,6 +19,8 @@
  */
 
 import React, { useCallback, useEffect } from "react";
+import { PanelLeft, PanelRight } from "lucide-react";
+import { PanelBoundary } from "./PanelBoundary";
 import { Panel, PanelMode } from "../infinity-terminal/Panel";
 import { FooterPanel } from "../infinity-terminal/FooterPanel";
 import { KeyboardShortcutsHelp, type KeyboardShortcut } from "../ui/KeyboardShortcutsHelp";
@@ -26,6 +28,8 @@ import type { OracleMessage } from "../infinity-terminal/OracleFeedMarquee";
 import { useLayoutOptional } from "../../contexts/LayoutContext";
 import { useResizablePanels } from "../../hooks/useResizablePanels";
 import { logger } from "../../utils/browser-logger";
+
+const PANEL_BUTTON = "p-2 rounded-lg text-gray-300 bg-gray-800 hover:bg-gray-700 transition-colors";
 
 export interface AppShellProps {
   // Page identity (passed to AppHeader)
@@ -239,14 +243,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       className="h-16 border-b border-gray-800 bg-gray-900/95 backdrop-blur-sm flex-shrink-0 sticky top-0 z-30"
       data-testid="app-shell-header"
     >
-      <div className="h-full flex items-center justify-between px-6">
+      <div className="h-full flex items-center justify-between gap-2 px-3 sm:px-6">
         {/* Left section - Title & Icon */}
-        <div className="flex items-center gap-3">
-          {icon && <div className="text-purple-400">{icon}</div>}
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-white">{title}</h1>
+        <div className="flex items-center gap-3 min-w-0">
+          {icon && <div className="text-purple-400 flex-shrink-0">{icon}</div>}
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold text-white truncate">{title}</h1>
             {badge && (
-              <span className="px-2 py-0.5 text-xs font-semibold bg-purple-500/20 text-purple-400 rounded-full border border-purple-500/30">
+              <span className={`${headerActions ? "hidden sm:inline" : ""} px-2 py-0.5 text-xs font-semibold bg-purple-500/20 text-purple-400 rounded-full border border-purple-500/30`}>
                 {badge}
               </span>
             )}
@@ -254,9 +258,22 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
 
         {/* Right section - Actions */}
-        {headerActions && (
-          <div className="flex items-center gap-2">{headerActions}</div>
-        )}
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {headerActions}
+          {/* In a narrow window the panels lie over the page. These two are always there to open them. */}
+          {panelMode === "overlay" && leftPanel && (
+            <button type="button" onClick={toggleSidebar} aria-expanded={sidebarVisible} className={PANEL_BUTTON} data-testid="open-left-panel">
+              <PanelLeft className="w-5 h-5" />
+              <span className="sr-only">{leftPanelTitle ?? "Context"}</span>
+            </button>
+          )}
+          {panelMode === "overlay" && rightPanel && (
+            <button type="button" onClick={toggleHUD} aria-expanded={hudVisible} className={PANEL_BUTTON} data-testid="open-right-panel">
+              <PanelRight className="w-5 h-5" />
+              <span className="sr-only">{rightPanelTitle ?? "Governance"}</span>
+            </button>
+          )}
+        </div>
       </div>
     </header>
   );
@@ -312,7 +329,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={leftPanelTitle}
             className="h-full"
           >
-            {leftPanel}
+            <PanelBoundary name={leftPanelTitle ?? "Context"}>{leftPanel}</PanelBoundary>
           </Panel>
         )}
 
@@ -345,7 +362,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={rightPanelTitle}
             className="h-full"
           >
-            {rightPanel}
+            <PanelBoundary name={rightPanelTitle ?? "Governance"}>{rightPanel}</PanelBoundary>
           </Panel>
         )}
       </div>

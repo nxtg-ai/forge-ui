@@ -141,6 +141,13 @@ interface DepPackageJson {
   repository?: string | { type?: string; url?: string };
 }
 
+/** Not a fault: the project has nothing that these reports are made from. */
+export class NoPackageJsonError extends Error {
+  constructor() {
+    super("This project has no package.json, so there are no dependencies to report on.");
+  }
+}
+
 export class ComplianceService {
   constructor(
     private projectRoot: string,
@@ -192,12 +199,18 @@ export class ComplianceService {
     }
   }
 
+  private async readPackageJson(pkgPath: string): Promise<string> {
+    return readCapped(pkgPath).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === "ENOENT" ? new NoPackageJsonError() : error;
+    });
+  }
+
   /**
    * Gather tech stack summary from package.json and environment
    */
   private async getTechStack(): Promise<TechStackSummary> {
     const pkgPath = path.join(this.projectRoot, "package.json");
-    const pkgData = await readCapped(pkgPath);
+    const pkgData = await this.readPackageJson(pkgPath);
     const pkg = JSON.parse(pkgData) as {
       name?: string;
       version?: string;
@@ -280,7 +293,7 @@ export class ComplianceService {
   private async scanDependencies(): Promise<DependencyInfo[]> {
     // Read package.json to know which are dev deps
     const pkgPath = path.join(this.projectRoot, "package.json");
-    const pkgData = await readCapped(pkgPath);
+    const pkgData = await this.readPackageJson(pkgPath);
     const pkg = JSON.parse(pkgData) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;

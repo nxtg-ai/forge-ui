@@ -1,9 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, Activity } from "lucide-react";
-import { isSampleConstitution } from "../../core/sample-texts";
+import { isSampleConstitution, writtenConfidence } from "../../core/sample-texts";
 import type { Constitution } from "../../types/governance.types";
-import { getOpenFolder } from "../../services/open-folder";
+import { useDraft } from "../../hooks/useDraft";
 import { apiFetch } from "../../utils/api-fetch";
 
 interface ConstitutionCardProps {
@@ -12,10 +12,9 @@ interface ConstitutionCardProps {
 
 /** Asks for the project's directive and saves it. The card then gets the new state from the server. */
 const WriteDirective: React.FC = () => {
-  const [text, setText] = useState("");
+  const { text, setText, writtenFor, forget } = useDraft("directive");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const writtenFor = useRef<string | undefined>(undefined);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -27,7 +26,8 @@ const WriteDirective: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ directive: text, forFolder: writtenFor.current }),
       });
-      if (!response.ok) setError(((await response.json()) as { error?: string }).error ?? "Not saved");
+      if (response.ok) forget();
+      else setError(((await response.json()) as { error?: string }).error ?? "Not saved");
     } catch {
       setError("Not saved: the server did not answer");
     }
@@ -38,10 +38,7 @@ const WriteDirective: React.FC = () => {
     <form onSubmit={save} className="mt-2 flex gap-2">
       <input
         value={text}
-        onChange={(e) => {
-          if (!text) writtenFor.current = getOpenFolder();
-          setText(e.target.value);
-        }}
+        onChange={(e) => setText(e.target.value)}
         maxLength={2000}
         aria-label="Your directive"
         placeholder="What is this project for?"
@@ -68,7 +65,9 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
   constitution,
 }) => {
   const isSample = isSampleConstitution(constitution);
-  const vision = constitution.vision ?? [];
+  const confidence = writtenConfidence(constitution);
+  // The file is written by hand too: one text instead of a list is one line.
+  const vision = [constitution.vision ?? []].flat().filter((line) => typeof line === "string");
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -140,17 +139,19 @@ export const ConstitutionCard: React.FC<ConstitutionCardProps> = ({
         ))}
       </div>}
 
-      {/* Confidence Meter. Nobody measured the sample's. */}
-      {!isSample && typeof constitution.confidence === "number" && <div>
-        <div className="flex justify-between text-xs mb-1">
-          <span className="text-gray-500">Confidence</span>
-          <span className="text-purple-400">{constitution.confidence}%</span>
+      {/* Confidence: only what a person wrote. The sample's and our setup's 100 % were never measured. */}
+      {confidence === null ? (
+        <p className="text-xs text-gray-500">Confidence: not measured</p>
+      ) : <div>
+        <div className="flex justify-between gap-2 text-xs mb-1">
+          <span className="text-gray-500">Confidence, as written in governance.json</span>
+          <span className="text-purple-400">{confidence}%</span>
         </div>
         <div className="h-1 bg-gray-800 rounded-full overflow-hidden">
           <motion.div
             className="h-full bg-gradient-to-r from-purple-500 to-blue-500"
             initial={{ width: 0 }}
-            animate={{ width: `${constitution.confidence}%` }}
+            animate={{ width: `${confidence}%` }}
             transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
           />
         </div>

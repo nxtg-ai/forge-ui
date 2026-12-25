@@ -27,11 +27,8 @@ interface VisionContentProps {
   onMissionSave: (mission: string, forFolder?: string) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
-  progress: {
-    overall: number;
-    phase: string;
-    velocity: number;
-  };
+  /** The average of the goals that have a progress, or null when none has. */
+  progress: number | null;
 }
 
 export const VisionContent: React.FC<VisionContentProps> = ({
@@ -61,7 +58,8 @@ export const VisionContent: React.FC<VisionContentProps> = ({
                 North Star Vision
               </h2>
               <div className="text-xs text-gray-500">
-                v{vision.version || 1} - Updated {vision.lastUpdated ? formatTimeAgo(vision.lastUpdated) : "recently"}
+                {vision.version ? `v${vision.version}` : "No version"} -{" "}
+                {vision.lastUpdated ? `Updated ${formatTimeAgo(vision.lastUpdated)}` : "no date in the file"}
               </div>
             </div>
           </div>
@@ -102,7 +100,7 @@ export const VisionContent: React.FC<VisionContentProps> = ({
         />
 
         {/* Progress Summary */}
-        <div className="flex items-center gap-6 text-sm mt-6 pt-4 border-t border-gray-800/50">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm mt-6 pt-4 border-t border-gray-800/50">
           <div className="flex items-center gap-1">
             <Clock className="w-4 h-4 text-gray-500" />
             <span className="text-gray-400">Timeframe:</span>
@@ -111,12 +109,12 @@ export const VisionContent: React.FC<VisionContentProps> = ({
           <div className="flex items-center gap-1">
             <TrendingUp className="w-4 h-4 text-gray-500" />
             <span className="text-gray-400">Progress:</span>
-            <span className="text-gray-200 font-medium">{progress.overall}%</span>
+            <span className="text-gray-200 font-medium">{progress === null ? "not measured" : `${progress}%`}</span>
           </div>
           <div className="flex items-center gap-1">
             <Zap className="w-4 h-4 text-gray-500" />
             <span className="text-gray-400">Velocity:</span>
-            <span className="text-gray-200 font-medium">{progress.velocity}x</span>
+            <span className="text-gray-200 font-medium">not measured</span>
           </div>
         </div>
       </motion.div>

@@ -12,6 +12,8 @@ import {
   CheckCircle,
   ArrowRight,
 } from "lucide-react";
+import { writtenConfidence } from "../../core/sample-texts";
+import { averageProgress } from "../../utils/workstreams";
 import type { GovernanceState } from "../../types/governance.types";
 
 interface StrategicAdvisorProps {
@@ -24,7 +26,6 @@ interface Recommendation {
   action: string;
   reasoning: string[];
   impact: string;
-  confidence: number;
   nextSteps: string[];
 }
 
@@ -75,7 +76,7 @@ export const StrategicAdvisor: React.FC<StrategicAdvisorProps> = ({
       data-testid="strategic-advisor"
     >
       {/* Header */}
-      <div className="flex items-start justify-between mb-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 mb-3">
         <div className="flex items-center gap-2">
           <div className={`p-1.5 ${config.bg} rounded-md`}>
             <Icon className={`w-4 h-4 ${config.text}`} />
@@ -84,13 +85,13 @@ export const StrategicAdvisor: React.FC<StrategicAdvisorProps> = ({
             <h4 className="text-xs font-semibold text-gray-200">
               Strategic Recommendation
             </h4>
-            <p className="text-2xs text-gray-500">AI-driven insights</p>
+            <p className="text-2xs text-gray-500">From fixed rules, no AI is asked</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <span className="text-2xs text-gray-500">Confidence:</span>
           <span className={`text-2xs font-mono ${config.text}`}>
-            {recommendation.confidence}%
+            not measured
           </span>
         </div>
       </div>
@@ -115,7 +116,7 @@ export const StrategicAdvisor: React.FC<StrategicAdvisorProps> = ({
       {/* Reasoning */}
       <div className="mb-3">
         <p className="text-2xs font-medium text-gray-400 mb-1.5">
-          Data-Backed Reasoning:
+          Why:
         </p>
         <ul className="space-y-1">
           {recommendation.reasoning.map((reason, idx) => (
@@ -159,7 +160,8 @@ export const StrategicAdvisor: React.FC<StrategicAdvisorProps> = ({
  * Analyze governance state and generate data-driven recommendation
  */
 function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
-  const { workstreams, sentinelLog, constitution } = state;
+  const { workstreams, sentinelLog } = state;
+  const confidence = writtenConfidence(state.constitution);
 
   // Calculate metrics
   const totalWorkstreams = workstreams.length;
@@ -172,8 +174,8 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   const blockedWorkstreams = workstreams.filter(
     (w) => w.status === "blocked",
   ).length;
-  const averageProgress =
-    workstreams.reduce((sum, w) => sum + w.progress, 0) / totalWorkstreams;
+  const { progress } = averageProgress(workstreams);
+  const progressReason = progress === null ? "Average progress: not measured" : `Average progress: ${progress}%`;
 
   const criticalEvents = sentinelLog.filter(
     (log) => log.type === "CRITICAL" || log.type === "ERROR",
@@ -195,7 +197,6 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
         "User experience likely degraded",
       ],
       impact: "High - System reliability compromised",
-      confidence: 95,
       nextSteps: [
         "Review sentinel log for critical events",
         "Identify root cause of errors",
@@ -216,7 +217,6 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
         `${activeWorkstreams} active workstream(s) may have dependencies`,
       ],
       impact: "High - Delays cascade across dependent work",
-      confidence: 90,
       nextSteps: [
         "Identify blockers for each blocked workstream",
         "Escalate blockers that need external resources",
@@ -227,7 +227,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   }
 
   // SCENARIO 3: All workstreams complete (like current state)
-  if (completedWorkstreams === totalWorkstreams && averageProgress === 100) {
+  if (completedWorkstreams === totalWorkstreams && progress === 100) {
     return {
       priority: "medium",
       action: "Ship Completed Work and Start Next Initiative",
@@ -238,7 +238,6 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
         "Opportunity cost: Every day in branch = no usage data",
       ],
       impact: "Medium - Unlock next value stream",
-      confidence: 88,
       nextSteps: [
         "Create pull request for completed work",
         "Merge to main after review",
@@ -249,7 +248,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   }
 
   // SCENARIO 4: Work in progress (normal development)
-  if (activeWorkstreams > 0 && averageProgress < 100) {
+  if (activeWorkstreams > 0 && progress !== 100) {
     const highRiskWorkstreams = workstreams.filter(
       (w) => w.risk === "high" || w.risk === "critical",
     ).length;
@@ -260,11 +259,10 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
         action: "Mitigate High-Risk Workstreams",
         reasoning: [
           `${highRiskWorkstreams} high/critical risk workstream(s) detected`,
-          `Average progress: ${averageProgress.toFixed(0)}%`,
+          progressReason,
           "Risk compounds over time if not addressed",
         ],
         impact: "High - Prevent failures before completion",
-        confidence: 85,
         nextSteps: [
           "Review high-risk workstreams in Impact Matrix",
           "Identify specific risk factors",
@@ -279,12 +277,11 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
       action: "Continue Current Development with Monitoring",
       reasoning: [
         `${activeWorkstreams} active workstream(s) in progress`,
-        `Average progress: ${averageProgress.toFixed(0)}%`,
+        progressReason,
         `${recentEvents} events in last hour (system active)`,
         "Low risk profile across workstreams",
       ],
       impact: "Medium - Maintain velocity",
-      confidence: 80,
       nextSteps: [
         "Monitor sentinel log for drift or scope violations",
         "Update workstream progress regularly",
@@ -302,10 +299,9 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
       reasoning: [
         "No active workstreams detected",
         "System idle - no value being created",
-        ...(typeof constitution.confidence === "number" ? [`Constitution confidence: ${constitution.confidence}%`] : []),
+        ...(confidence === null ? [] : [`Confidence, as written in governance.json: ${confidence}%`]),
       ],
       impact: "Medium - Activate value creation",
-      confidence: 82,
       nextSteps: [
         "Review strategic objectives and update constitution",
         "Define new workstreams with clear directives",
@@ -325,7 +321,6 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
       "Progress tracking as expected",
     ],
     impact: "Low - Maintain status quo",
-    confidence: 75,
     nextSteps: [
       "Monitor sentinel log for anomalies",
       "Update workstream progress daily",

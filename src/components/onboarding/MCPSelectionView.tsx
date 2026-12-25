@@ -118,7 +118,7 @@ export function MCPSelectionView({
               </span>
               <span className="ml-auto text-sm text-gray-400 flex items-center gap-1">
                 <Zap className="w-4 h-4" />
-                {server.relevanceScore}% relevant
+                {server.relevanceScore}% relevant, by Claude's guess
               </span>
             </div>
 
@@ -222,12 +222,15 @@ export function MCPSelectionView({
           🔌 Supercharge Your Development with MCP Servers
         </h1>
         <p className="text-gray-400 text-lg">
-          Our AI analyzed your project and recommends these integrations
+          Claude read your five answers and suggests these
+        </p>
+        <p className="mt-2 text-sm text-amber-400" data-testid="mcp-preview-notice">
+          Preview: forge-ui does not save or install your choice yet. Write down what you want to add.
         </p>
         <div className="flex items-center justify-center gap-4 mt-4 text-sm text-gray-500">
           <span className="flex items-center gap-1">
             <Clock className="w-4 h-4" />
-            Setup time: {suggestions.totalEstimatedSetupTime}
+            Setup time: not measured
           </span>
           <span>•</span>
           <span>{selectedIds.size} selected</span>
@@ -315,7 +318,7 @@ export function MCPSelectionView({
                 selected
               </p>
               <p className="text-xs text-gray-500">
-                ~{selectedIds.size * 2} minutes setup time
+                Preview: your choice is not saved or installed yet.
               </p>
             </div>
 

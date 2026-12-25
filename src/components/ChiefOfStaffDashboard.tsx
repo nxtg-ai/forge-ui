@@ -28,6 +28,7 @@ import {
   Layers,
 } from "lucide-react";
 import { ProgressBar } from "./ui/ProgressBar";
+import { estimateFrom } from "../types/health";
 import type { HealthSource } from "../services/status-service";
 
 interface DashboardProps {
@@ -53,8 +54,12 @@ export interface VisionData {
 }
 
 export interface ProjectState {
-  phase: "planning" | "architecting" | "building" | "testing" | "deploying";
-  progress: number;
+  /** null when nobody has set one */
+  phase: string | null;
+  /** null when no workstream has a progress */
+  progress: number | null;
+  /** How many workstreams the progress is the average of */
+  progressFrom?: number;
   blockers: Blocker[];
   recentDecisions: Decision[];
   activeAgents: Agent[];
@@ -66,6 +71,8 @@ export interface ProjectState {
    * such so it is never mistaken for the canonical score.
    */
   healthSource?: HealthSource;
+  /** How many parts of the estimate were measured */
+  healthParts?: number;
 }
 
 interface Blocker {
@@ -122,7 +129,7 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
   // Show Getting Started card when no governance data exists (first run)
   const isFirstRun =
     !gettingStartedDismissed &&
-    projectState.progress === 0 &&
+    !projectState.progress &&
     (projectState.activeAgents || []).length === 0 &&
     (projectState.recentDecisions || []).length === 0;
 
@@ -174,13 +181,16 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
     },
   };
 
-  const phaseProgress = {
+  const phaseProgress: Record<string, number> = {
     planning: 20,
     architecting: 40,
     building: 60,
     testing: 80,
     deploying: 100,
   };
+
+  // The API takes any word for the phase. One without a place on the line is shown as a word.
+  const phaseOnLine = projectState.phase !== null && Object.hasOwn(phaseProgress, projectState.phase) ? projectState.phase : null;
 
   const getHealthColor = (score: number | null) => {
     // No score is NOT a bad score — render it neutral rather than alarming red.
@@ -265,13 +275,13 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                   <div>
                     <span className="text-gray-500">Goals:</span>
                     <span className="ml-2 text-gray-300">
-                      {visionData.goals.length} defined
+                      {visionData.goals.length} written
                     </span>
                   </div>
                   <div>
                     <span className="text-gray-500">Metrics:</span>
                     <span className="ml-2 text-gray-300">
-                      {visionData.successMetrics.length} tracked
+                      {visionData.successMetrics.length} written
                     </span>
                   </div>
                 </div>
@@ -359,7 +369,7 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
             className="lg:col-span-2 p-6 rounded-2xl bg-gray-900/50 border border-gray-800"
             data-testid="dashboard-progress-card"
           >
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center justify-between mb-2">
               <h3
                 className="text-lg font-semibold flex items-center gap-2"
                 data-testid="dashboard-progress-title"
@@ -371,9 +381,14 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 className="text-2xl font-bold text-blue-400"
                 data-testid="dashboard-progress-value"
               >
-                {projectState.progress}%
+                {projectState.progress === null ? "—" : `${projectState.progress}%`}
               </div>
             </div>
+            <p className="text-sm text-gray-400 mb-6" data-testid="dashboard-progress-source">
+              {projectState.progress === null
+                ? "Not measured: no workstream in governance.json has a progress yet."
+                : `Average of ${projectState.progressFrom === 1 ? "1 workstream" : `${projectState.progressFrom ?? 0} workstreams`}, as written in governance.json`}
+            </p>
 
             {/* Phase Indicator */}
             <div className="mb-6">
@@ -394,10 +409,13 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 <motion.div
                   className="h-full bg-gradient-to-r from-blue-500 to-purple-500"
                   initial={{ width: 0 }}
-                  animate={{ width: `${phaseProgress[projectState.phase] ?? 0}%` }}
+                  animate={{ width: `${phaseOnLine ? phaseProgress[phaseOnLine] : 0}%` }}
                   transition={{ duration: 1, ease: "easeOut" }}
                 />
               </div>
+              {!phaseOnLine && (
+                <p className="mt-2 text-xs text-gray-500 break-words">{projectState.phase ? `Phase: ${projectState.phase}` : "No phase is set."}</p>
+              )}
             </div>
 
             {/* Active Agents */}
@@ -409,6 +427,9 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 >
                   Active Agents
                 </h4>
+                {(projectState.activeAgents || []).length === 0 && (
+                  <p className="text-sm text-gray-500">None. No agent reports to forge-ui yet.</p>
+                )}
                 {(projectState.activeAgents || []).map((agent) => (
                   <div
                     key={agent.id}
@@ -472,17 +493,17 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 {projectState.healthScore === null
                   ? "Health unavailable — no score reported"
                   : projectState.healthScore >= 80
-                    ? "All systems optimal"
+                    ? "Good"
                     : projectState.healthScore >= 60
                       ? "Minor issues detected"
                       : "Attention required"}
               </div>
               {projectState.healthSource === "estimate" && (
                 <div
-                  className="text-xs opacity-60 mt-1"
+                  className="text-xs opacity-60 mt-1 first-letter:uppercase"
                   data-testid="dashboard-health-estimate-label"
                 >
-                  Estimate — no MCP health source
+                  {estimateFrom(projectState.healthParts ?? 0)}
                 </div>
               )}
             </div>
@@ -569,6 +590,7 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-2 max-h-96 overflow-y-auto">
+              {visibleActivities.length === 0 && <p className="text-sm text-gray-500">Nothing is sent here yet.</p>}
               <AnimatePresence>
                 {visibleActivities
                   .slice(0, showDetails ? undefined : 5)

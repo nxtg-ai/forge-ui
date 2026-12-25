@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { StatusService } from "../status-service";
+import { ESTIMATE_PARTS } from "../../types/health";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { tmpdir } from "os";
@@ -16,7 +17,7 @@ vi.mock("../project-git", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../project-git")>()),
   projectGitStatus: async (root: string) => {
     const s = await simpleGit(root).status();
-    return { branch: s.current ?? "unknown", ahead: s.ahead, behind: s.behind, staged: s.staged.length, modified: s.modified.length, untracked: s.not_added.length };
+    return { branch: s.current ?? "unknown", ahead: s.ahead, behind: s.behind, followsRemote: s.followsRemote ?? true, staged: s.staged.length, modified: s.modified.length, untracked: s.not_added.length };
   },
   projectGit: async (root: string) => {
     const { latest } = await simpleGit(root).log();
@@ -109,6 +110,8 @@ describe("StatusService", () => {
           modified: 2,
           untracked: 1,
           hasUncommitted: true,
+          measured: true,
+          followsRemote: true,
         });
       }
     });
@@ -724,7 +727,8 @@ describe("StatusService", () => {
       expect(testHealthFactor!.value).toBe(15); // 50% pass rate = 15/30 points
     });
 
-    it("should give default test score when no tests", async () => {
+    // Nobody measured it, so it is no part of the score (GoPMO 1.18.7.7.23). It used to be 15 of 30.
+    it("should leave the tests out when there are no results", async () => {
       const mockGit = {
         status: vi.fn().mockResolvedValue({
           current: "main",
@@ -743,8 +747,8 @@ describe("StatusService", () => {
       const testHealthFactor = context.health.factors.find(
         (f) => f.label === "Test health",
       );
-      expect(testHealthFactor).toBeDefined();
-      expect(testHealthFactor!.value).toBe(15); // Default when no tests
+      expect(testHealthFactor).toBeUndefined();
+      expect(context.health.score).toBe(100);
     });
 
     it("should penalize health for behind remote", async () => {
@@ -844,6 +848,46 @@ describe("StatusService", () => {
     });
   });
 
+  // NEXUS: GoPMO 1.18.7.7.23. A part that nobody measured gives no points and takes none.
+  describe("the health estimate", () => {
+    const clean = { current: "main", ahead: 0, behind: 0, modified: [], staged: [], not_added: [] };
+    const estimate = async (git: object | null, files: Record<string, object> = {}) => {
+      vi.stubEnv("FORGE_BIN", "/nonexistent/forge");
+      for (const [name, content] of Object.entries(files)) {
+        await fs.mkdir(path.dirname(path.join(testDir, ".claude", name)), { recursive: true });
+        await fs.writeFile(path.join(testDir, ".claude", name), JSON.stringify(content));
+      }
+      const status = git ? vi.fn().mockResolvedValue({ ...clean, ...git }) : vi.fn().mockRejectedValue(new Error("not a git repository"));
+      vi.mocked(simpleGit).mockReturnValue({ status, log: vi.fn().mockResolvedValue({ latest: null }) });
+      const live = (await service.getLiveContext()).health;
+      const whole = await service.getStatus();
+      vi.unstubAllEnvs();
+      // Both screens stand on the same parts.
+      expect(whole.isOk() && [whole.value.health.score, whole.value.health.factors]).toEqual([live.score, live.factors]);
+      return [live.score, live.factors.map(({ label, value, max }) => `${label} ${value}/${max}`)];
+    };
+    const results = (passing: number, failing: number) => ({ "state/test-results.json": { passing, failing, skipped: 0 } });
+    const says = (confidence: unknown, blocked = 0) => ({
+      "governance.json": { constitution: { confidence }, workstreams: Array.from({ length: blocked }, () => ({ status: "blocked" })) },
+    });
+
+    it.each<[string, object | null, Record<string, object>, number | null, string[]]>([
+      ["no git, no tests, nothing written", null, {}, null, []],
+      ["a clean repository without a remote", { followsRemote: false }, {}, 100, ["Git hygiene 30/30"]],
+      ["one behind its remote", { behind: 2 }, {}, 80, ["Git hygiene 30/30", "Sync status 10/20"]],
+      ["results without git", null, results(1, 1), 50, ["Test health 15/30"]],
+      ["counts that are no numbers", null, { "state/test-results.json": { passing: "9", failing: 1, skipped: 0 } }, null, []],
+      ["a workstream that is none", null, { "governance.json": { constitution: { confidence: 100 }, workstreams: [null, { status: "blocked" }] } }, 75, ["Governance 15/20"]],
+      ["5 % confidence", null, says(5), 5, ["Governance 1/20"]],
+      ["confidence and two blocked", null, says(100, 2), 50, ["Governance 10/20"]],
+      ["more blocked than points", null, says(50, 9), 0, ["Governance 0/20"]],
+      ["all four", { not_added: ["a"] }, { ...results(9, 1), ...says(80) }, 90, ["Git hygiene 27/30", "Test health 27/30", "Governance 16/20", "Sync status 20/20"]],
+    ])("%s", async (_name, git, files, score, parts) => {
+      expect(await estimate(git, files)).toEqual([score, parts]);
+      expect(parts.length).toBeLessThanOrEqual(ESTIMATE_PARTS);
+    });
+  });
+
   describe("formatForCLI", () => {
     it("should format status for CLI output", () => {
       const status = {
@@ -896,8 +940,8 @@ describe("StatusService", () => {
       expect(formatted).toContain("NXTG-Forge Status");
       expect(formatted).toContain("Project: my-project");
       expect(formatted).toContain("Branch: main");
-      expect(formatted).toContain("Tests: 42 passing (85% coverage)");
-      expect(formatted).toContain("Build: OK");
+      expect(formatted).toContain("Tests: 42 of 50 pass\nCoverage: 85% of the lines");
+      expect(formatted).toContain("Build: there is a dist folder, not checked");
       expect(formatted).toContain("Governance: ACTIVE");
       expect(formatted).toContain("Agents: 8 available");
     });
@@ -998,7 +1042,7 @@ describe("StatusService", () => {
 
       const formatted = StatusService.formatForCLI(status);
 
-      expect(formatted).toContain("Tests: No coverage data");
+      expect(formatted).toContain("Tests: not measured");
     });
 
     it("should not show uncommitted section when clean", () => {

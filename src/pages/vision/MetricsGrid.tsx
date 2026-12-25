@@ -35,7 +35,7 @@ export const MetricsGrid: React.FC<MetricsGridProps> = ({ metrics }) => {
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="vision-metrics-grid">
-      {normalizedMetrics.map((metric) => (
+      {normalizedMetrics.map((metric, index) => (
         <div
           key={metric.id}
           className="p-4 rounded-xl bg-gray-900/50 border border-gray-800"
@@ -46,9 +46,9 @@ export const MetricsGrid: React.FC<MetricsGridProps> = ({ metrics }) => {
             {getTrendIcon(metric.trend)}
           </div>
           <div className="text-2xl font-bold text-gray-200 mb-1">
-            {metric.current}{metric.unit}
+            {typeof metrics[index] === "string" ? "not measured" : `${metric.current}${metric.unit}`}
           </div>
-          {metric.target && (
+          {typeof metrics[index] !== "string" && metric.target && (
             <>
               <div className="text-xs text-gray-500 mb-2">
                 Target: {metric.target}{metric.unit}
