@@ -16,7 +16,7 @@ forge-ui is a **Public preview**. **Several numbers on the screen were made up:*
 ### What the numbers mean now
 
 - **Health**, when forge-ui estimates it: from what it can measure of four parts, which are uncommitted files, test results, the confidence in `governance.json`, and the distance to the remote. The screen says from how many, for example "Estimate from 2 of 4 parts". Before, missing test results counted as half good, a folder without git counted as clean, and 5 % confidence gave full points.
-- **Confidence:** only a number that a person wrote into `.claude/governance.json`. Our own setup wrote 100 into every new project. It writes none any more, and a 100 from our setup counts as not measured. forge-ui does not change your file.
+- **Confidence:** only a number that a person wrote into `.claude/governance.json`. Our own setup wrote 100 into every new project. It writes none any more. A 100 from our setup counts as not measured, and so does the 75 of our old sample text and a number outside of 0 to 100. forge-ui does not change your file.
 - **Project Progress:** the average of the workstreams in `governance.json`. It always showed 0 %.
 - **Not measured** now stands where there was a fixed or random number: Velocity (always 1.2x), the progress and the state of the goals in Vision, the tokens in the panel on the left, the confidence of the Strategic Recommendation, and the impact of a decision in Architect.
 
@@ -29,7 +29,12 @@ forge-ui is a **Public preview**. **Several numbers on the screen were made up:*
 
 ### Fixed
 
-- Vision shows the timeframe that you gave in the five steps, and the version and the date of the file. The Dashboard counts your goals and metrics; it always said 0.
+- Vision shows the timeframe that you gave in the five steps, and the version and the date of the file. The Dashboard counts your goals and metrics; it always said 0. Vision lists the metrics too.
+- One broken entry in the lists of `governance.json`, for example `null`, no longer takes the Governance panel away. Counts in `test-results.json` that are no numbers count as not measured.
+- A phase that was set over the API is shown, whatever word it is.
+- The choice of MCP servers says that Claude read your five answers. It got only the mission and the goals; now it gets all five.
+- What you type into the directive or into the alignment check of Vision is still there when its panel closes and opens again, for example when you turn a phone.
+- The dot at the bottom of the Dashboard is no longer green without a connection.
 - The line at the bottom of Vision, Terminal, Command and Architect can be seen, and says since when there is a connection to the server. The Terminal's dot is no longer green without a connection.
 - The two buttons at the bottom right of Vision open and close the panels. They did nothing.
 - A list item in `VISION.md` that begins with a number, such as "- 1. Safety first", keeps its number on the screen.
@@ -38,6 +43,7 @@ forge-ui is a **Public preview**. **Several numbers on the screen were made up:*
 
 ### Known issues
 
+- The Dashboard and the Governance panel ask for the health one after the other. For up to 30 seconds after a change the two can show different numbers.
 - The state and the progress of a goal have no place in `VISION.md`, so Vision cannot show them. No agent reports to forge-ui yet, so the lists of agents and of their activity stay empty.
 - With the worker pool switched on, the Agents tab still shows 75 % confidence for a worker that has done nothing, and its lines only join neighbours in the list.
 - The notes reach the prompt of an agent only when the worker pool is on. The Memory card and the Intelligence view show them without that.

@@ -11,6 +11,7 @@ import { wsManager } from "../services/ws-manager";
 import { logger } from "../utils/browser-logger";
 import { apiFetch } from "../utils/api-fetch";
 import { apiBase } from "../services/api-base";
+import { averageProgress } from "../utils/workstreams";
 
 // Endpoints are written "/api/..."; resolve them against the same-origin API base.
 const apiUrl = (endpoint: string) => `${apiBase()}${endpoint.replace(/^\/api/, "")}`;
@@ -32,8 +33,8 @@ export interface VisionData {
   pending?: boolean;
 }
 
-/** What the server sends: the goals as objects, the metrics by their names. */
-type VisionAnswer = VisionData & { strategicGoals?: (string | { title?: string; description?: string })[] };
+/** What the server sends: the goals as objects, and every metric that the file names as a line of text. */
+type VisionAnswer = VisionData & { statedMetrics?: string[]; strategicGoals?: (string | { title?: string; description?: string })[] };
 
 /**
  * Complete dashboard data structure
@@ -97,19 +98,13 @@ const DEFAULT_PROJECT_STATE: DashboardData["projectState"] = {
   healthParts: 0,
 };
 
-const PHASES = ["planning", "architecting", "building", "testing", "deploying"];
-/** The phase that somebody set over the API, if it is one that the screen knows. */
-const readPhase = (state: { phase?: unknown; metadata?: { currentPhase?: unknown } } | null) =>
-  PHASES.find((phase) => phase === (state?.metadata?.currentPhase ?? state?.phase)) ?? null;
+/** The phase that somebody set over the API, which takes any word. */
+const readPhase = (state: { phase?: unknown; metadata?: { currentPhase?: unknown } } | null) => {
+  const phase = state?.metadata?.currentPhase ?? state?.phase;
+  return typeof phase === "string" && phase.trim() ? phase : null;
+};
 
-/** Project progress: the average of what governance.json says about the workstreams. */
-function readProgress(governance: { workstreams?: { progress?: unknown }[] } | null) {
-  const written = (governance?.workstreams ?? []).flatMap(({ progress }) =>
-    typeof progress === "number" && Number.isFinite(progress) ? [Math.min(100, Math.max(0, progress))] : [],
-  );
-  const sum = written.reduce((total, progress) => total + progress, 0);
-  return { progress: written.length === 0 ? null : Math.round(sum / written.length), progressFrom: written.length };
-}
+type Governance = { workstreams?: { progress?: unknown }[] } | null;
 
 /**
  * Hook for fetching and managing live dashboard data
@@ -180,10 +175,10 @@ export function useDashboardData(): DashboardData {
           fetchEndpoint<VisionAnswer>("/api/vision", { ...DEFAULT_VISION, notRead: true }, DEFAULT_VISION),
           fetchEndpoint<Partial<ProjectState> | null>("/api/state", null),
           fetchEndpoint<Agent[]>("/api/agents/active", []),
-          fetchEndpoint<{ workstreams?: { progress?: unknown }[] } | null>("/api/governance/state", null),
+          fetchEndpoint<Governance>("/api/governance/state", null),
         ]);
       const measured = {
-        ...readProgress(governance),
+        ...averageProgress(governance?.workstreams),
         healthScore: readHealthScore(forgeStatusData),
         healthSource: readHealthSource(forgeStatusData),
         healthParts: forgeStatusData?.health?.factors?.length ?? 0,
@@ -201,11 +196,11 @@ export function useDashboardData(): DashboardData {
         constraints: Array.isArray(visionDataRaw.constraints)
           ? visionDataRaw.constraints
           : [],
-        successMetrics: Array.isArray(visionDataRaw.successMetrics)
+        successMetrics: visionDataRaw.statedMetrics ?? (Array.isArray(visionDataRaw.successMetrics)
           ? visionDataRaw.successMetrics.map((m: string | { name?: string }) =>
               typeof m === "string" ? m : m.name || "",
             )
-          : Object.keys(visionDataRaw.successMetrics ?? {}),
+          : Object.keys(visionDataRaw.successMetrics ?? {})),
         timeframe: visionDataRaw.timeframe || DEFAULT_VISION.timeframe,
         isSample: visionDataRaw.isSample === true,
         notRead: visionDataRaw.notRead === true,
@@ -265,8 +260,8 @@ export function useDashboardData(): DashboardData {
         }
       }),
 
-      wsManager.subscribe("governance.update", (state: Parameters<typeof readProgress>[0]) => {
-        if (state) setProjectState((prev) => ({ ...prev, ...readProgress(state) }));
+      wsManager.subscribe("governance.update", (state: Governance) => {
+        if (state) setProjectState((prev) => ({ ...prev, ...averageProgress(state.workstreams) }));
       }),
 
       wsManager.subscribe("agent.activity", () => {

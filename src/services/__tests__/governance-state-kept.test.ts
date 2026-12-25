@@ -583,10 +583,12 @@ describe("a project with neither file", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", dir);
     expect(await governanceFactor(SAMPLE)).toBeUndefined();
     expect(await governanceFactor({})).toBeUndefined();
-    expect(await governanceFactor({ ...SAMPLE, directive: "Sell shoes" })).toBe(15); // 75 % of 20
+    expect(await governanceFactor({ ...SAMPLE, directive: "Sell shoes" })).toBeUndefined(); // the 75 is still ours
+    expect(await governanceFactor({ ...SAMPLE, vision: ["Shoes for all"] })).toBe(15); // 75 % of 20
     // Up to v3.5.23 our own setup wrote 100, which nobody had measured (GoPMO 1.18.7.7.23).
     expect(await governanceFactor({ confidence: 100, updatedBy: "/frg-init wizard" })).toBeUndefined();
     expect(await governanceFactor({ confidence: 5 })).toBe(1);
+    expect(await governanceFactor({ confidence: 250 })).toBeUndefined();
     vi.unstubAllEnvs();
   }, 30_000);
 

@@ -1,9 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, Activity } from "lucide-react";
 import { isSampleConstitution, writtenConfidence } from "../../core/sample-texts";
 import type { Constitution } from "../../types/governance.types";
-import { getOpenFolder } from "../../services/open-folder";
+import { useDraft } from "../../hooks/useDraft";
 import { apiFetch } from "../../utils/api-fetch";
 
 interface ConstitutionCardProps {
@@ -12,10 +12,9 @@ interface ConstitutionCardProps {
 
 /** Asks for the project's directive and saves it. The card then gets the new state from the server. */
 const WriteDirective: React.FC = () => {
-  const [text, setText] = useState("");
+  const { text, setText, writtenFor, forget } = useDraft("directive");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const writtenFor = useRef<string | undefined>(undefined);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -27,7 +26,8 @@ const WriteDirective: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ directive: text, forFolder: writtenFor.current }),
       });
-      if (!response.ok) setError(((await response.json()) as { error?: string }).error ?? "Not saved");
+      if (response.ok) forget();
+      else setError(((await response.json()) as { error?: string }).error ?? "Not saved");
     } catch {
       setError("Not saved: the server did not answer");
     }
@@ -38,10 +38,7 @@ const WriteDirective: React.FC = () => {
     <form onSubmit={save} className="mt-2 flex gap-2">
       <input
         value={text}
-        onChange={(e) => {
-          if (!text) writtenFor.current = getOpenFolder();
-          setText(e.target.value);
-        }}
+        onChange={(e) => setText(e.target.value)}
         maxLength={2000}
         aria-label="Your directive"
         placeholder="What is this project for?"

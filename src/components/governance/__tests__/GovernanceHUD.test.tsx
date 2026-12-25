@@ -404,6 +404,14 @@ describe("GovernanceHUD", () => {
       expect(screen.getByTestId("stub-oracle")).toHaveTextContent("2");
     });
 
+    // NEXUS: GoPMO 1.18.7.7.23. One null in the list used to take the whole panel away.
+    it("leaves out what is no entry at all", async () => {
+      mockApiFetch.mockResolvedValueOnce(okResponse(makeState({ workstreams: [{ id: "w1" }, null, "x"] as never, sentinelLog: [null, { id: "s1" }] as never })));
+      render(<GovernanceHUD />);
+      expect(await screen.findByTestId("stub-impact")).toHaveTextContent("1");
+      expect(screen.getByTestId("stub-oracle")).toHaveTextContent("1");
+    });
+
     it("omits StrategicAdvisor and OracleFeed but renders ImpactMatrix when only workstreams is present", async () => {
       mockApiFetch.mockResolvedValueOnce(
         okResponse(makeState({ workstreams: [{ id: "w1" }], sentinelLog: undefined })),

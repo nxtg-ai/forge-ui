@@ -7,6 +7,7 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Shield, Target, CheckCircle, AlertTriangle, RefreshCw } from "lucide-react";
 import { ProgressBar } from "../../components/ui/ProgressBar";
+import { useDraft } from "../../hooks/useDraft";
 import type { VisionData, Goal } from "../../components/types";
 
 export interface AlignmentCheck {
@@ -30,7 +31,7 @@ export const AlignmentPanel: React.FC<AlignmentPanelProps> = ({
   recentChecks,
   onCheckAlignment,
 }) => {
-  const [inputValue, setInputValue] = useState("");
+  const { text: inputValue, setText: setInputValue } = useDraft("alignment");
   const [checking, setChecking] = useState(false);
   const [lastCheck, setLastCheck] = useState<AlignmentCheck | null>(null);
 

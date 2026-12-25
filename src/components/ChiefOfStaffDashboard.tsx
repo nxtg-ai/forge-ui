@@ -55,7 +55,7 @@ export interface VisionData {
 
 export interface ProjectState {
   /** null when nobody has set one */
-  phase: "planning" | "architecting" | "building" | "testing" | "deploying" | null;
+  phase: string | null;
   /** null when no workstream has a progress */
   progress: number | null;
   /** How many workstreams the progress is the average of */
@@ -181,13 +181,16 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
     },
   };
 
-  const phaseProgress = {
+  const phaseProgress: Record<string, number> = {
     planning: 20,
     architecting: 40,
     building: 60,
     testing: 80,
     deploying: 100,
   };
+
+  // The API takes any word for the phase. One without a place on the line is shown as a word.
+  const phaseOnLine = projectState.phase !== null && Object.hasOwn(phaseProgress, projectState.phase) ? projectState.phase : null;
 
   const getHealthColor = (score: number | null) => {
     // No score is NOT a bad score — render it neutral rather than alarming red.
@@ -406,11 +409,13 @@ export const ChiefOfStaffDashboard: React.FC<DashboardProps> = ({
                 <motion.div
                   className="h-full bg-gradient-to-r from-blue-500 to-purple-500"
                   initial={{ width: 0 }}
-                  animate={{ width: `${projectState.phase ? phaseProgress[projectState.phase] : 0}%` }}
+                  animate={{ width: `${phaseOnLine ? phaseProgress[phaseOnLine] : 0}%` }}
                   transition={{ duration: 1, ease: "easeOut" }}
                 />
               </div>
-              {!projectState.phase && <p className="mt-2 text-xs text-gray-500">No phase is set.</p>}
+              {!phaseOnLine && (
+                <p className="mt-2 text-xs text-gray-500 break-words">{projectState.phase ? `Phase: ${projectState.phase}` : "No phase is set."}</p>
+              )}
             </div>
 
             {/* Active Agents */}

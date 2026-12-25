@@ -34,6 +34,7 @@ import {
 } from "../hooks/useRealtimeConnection";
 import { useForgeCommands } from "../hooks/useForgeCommands";
 import { useDashboardData } from "../hooks/useDashboardData";
+import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { useCommandOutput } from "../hooks/useCommandOutput";
 import { wsManager } from "../services/ws-manager";
 import { apiFetch } from "../utils/api-fetch";
@@ -337,6 +338,8 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
     return () => clearInterval(interval);
   }, []);
 
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
+
   // Announce connection status changes
   useEffect(() => {
     if (connectionState.status === "connected") {
@@ -354,6 +357,8 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
       title="Dashboard"
       icon={<BarChart3 className="w-6 h-6" />}
       badge={isConnected ? "Live" : "Offline"}
+      isConnected={isConnected}
+      oracleMessages={connectionMessage}
       leftPanel={<ContextWindowHUD />}
       rightPanel={<GovernanceHUD />}
       customShortcuts={DASHBOARD_SHORTCUTS}

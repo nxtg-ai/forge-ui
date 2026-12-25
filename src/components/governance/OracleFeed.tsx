@@ -117,7 +117,7 @@ export const OracleFeed: React.FC<OracleFeedProps> = ({ logs }) => {
                 exit={{ opacity: 0, y: -20 }}
                 transition={{ duration: 0.2 }}
                 className="flex items-start gap-2 group hover:bg-gray-900/30 px-1 py-0.5 rounded"
-                data-testid={`log-entry-${log.type.toLowerCase()}`}
+                data-testid={`log-entry-${String(log.type).toLowerCase()}`}
               >
                 {/* Timestamp */}
                 <span className="text-gray-600 flex-shrink-0 select-none">

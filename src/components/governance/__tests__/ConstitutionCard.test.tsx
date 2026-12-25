@@ -58,7 +58,8 @@ describe("ConstitutionCard", () => {
     ["the 100 of our setup", { confidence: 100, updatedBy: "/frg-init wizard" }, null],
     ["another number after our setup", { confidence: 60, updatedBy: "/frg-init wizard" }, "60%"],
     ["a person's 100", { confidence: 100, updatedBy: "Ana" }, "100%"],
-    ["a number out of range", { confidence: 250 }, "100%"],
+    ["a number out of range", { confidence: 250 }, null],
+    ["the sample's 75 beside a new directive", { ...SAMPLE, directive: "Sell" }, null],
     ["no number", { confidence: "high" }, null],
   ])("shows a confidence only when a person wrote it: %s", (_name, constitution, shown) => {
     render(<ConstitutionCard constitution={{ directive: "Sell", ...constitution } as never} />);
@@ -69,6 +70,30 @@ describe("ConstitutionCard", () => {
       expect(screen.getByText("Confidence: not measured")).toBeInTheDocument();
       expect(screen.queryByText(/%/)).toBeNull();
     }
+  });
+
+  // GoPMO 1.18.7.7.23: a panel is taken away when it closes, and when the window gets narrow.
+  it("keeps an unsaved directive for its own project until it is saved", async () => {
+    const field = () => screen.getByTestId("constitution-directive-input");
+    setOpenFolder("/work/a");
+    const first = render(<ConstitutionCard constitution={{}} />);
+    fireEvent.change(field(), { target: { value: "Sell" } });
+    first.unmount();
+    setOpenFolder("/work/b");
+    const other = render(<ConstitutionCard constitution={{}} />);
+    expect(field()).toHaveValue("");
+    other.unmount();
+    setOpenFolder("/work/a");
+    const again = render(<ConstitutionCard constitution={{}} />);
+    expect(field()).toHaveValue("Sell");
+    answer(true, { success: true });
+    save("Sell shoes");
+    await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/api/governance/directive", expect.objectContaining({ body: JSON.stringify({ directive: "Sell shoes", forFolder: "/work/a" }) })));
+    await waitFor(() => expect(screen.getByTestId("constitution-directive-save")).toBeEnabled());
+    again.unmount();
+    render(<ConstitutionCard constitution={{}} />);
+    expect(field()).toHaveValue("");
+    setOpenFolder(undefined);
   });
 
   it("shows a person's own values and asks for nothing", () => {

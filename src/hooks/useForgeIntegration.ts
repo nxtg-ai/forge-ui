@@ -30,6 +30,7 @@ interface BackendVision {
   updated?: string;
   version?: string | number;
   isSample?: boolean;
+  statedMetrics?: string[];
 }
 
 const GOAL_STATES = ["in-progress", "completed", "blocked"] as const;
@@ -58,7 +59,7 @@ function mapBackendVisionToFrontend(backendData: BackendVision | null): VisionDa
       },
     ),
     constraints: backendData.principles || [],
-    successMetrics: [],
+    successMetrics: backendData.statedMetrics ?? [],
     timeframe: backendData.timeframe ?? "",
     createdAt: backendData.created ? new Date(backendData.created) : undefined,
     lastUpdated: backendData.updated ? new Date(backendData.updated) : undefined,

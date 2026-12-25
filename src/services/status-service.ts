@@ -7,6 +7,7 @@ import { isSampleConstitution, writtenConfidence } from "../core/sample-texts";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { readCapped } from "./contained-fs";
+import { objectsIn } from "../utils/workstreams";
 import { GitNotMeasuredError, projectGit, projectGitStatus } from "./project-git";
 import { Result } from "../utils/result";
 import type { GovernanceState } from "../types/governance.types";
@@ -128,6 +129,8 @@ export interface LiveTestResults {
   skipped: number;
   lastRun: string | null;
 }
+
+const NO_RESULTS: LiveTestResults = { passing: 0, failing: 0, skipped: 0, lastRun: null };
 
 export interface LiveContext {
   git: {
@@ -395,7 +398,7 @@ export class StatusService {
       // The numbers in our old sample text were never measured.
       const constitution = isSampleConstitution(governance.constitution) ? undefined : governance.constitution;
 
-      const workstreams = governance.workstreams || [];
+      const workstreams = objectsIn(governance.workstreams);
       const activeWorkstreams = workstreams.filter(
         (ws) => ws.status === "active" || ws.status === "completed",
       );
@@ -408,7 +411,7 @@ export class StatusService {
       let tasksCompleted = 0;
 
       for (const ws of workstreams) {
-        for (const task of ws.tasks || []) {
+        for (const task of objectsIn(ws.tasks)) {
           if (task.status === "completed") {
             tasksCompleted++;
           } else {
@@ -588,14 +591,13 @@ export class StatusService {
       );
       const data = await readCapped(testPath);
       const parsed = JSON.parse(data);
-      return {
-        passing: parsed.passing ?? 0,
-        failing: parsed.failing ?? 0,
-        skipped: parsed.skipped ?? 0,
-        lastRun: parsed.lastRun ?? parsed.timestamp ?? null,
-      };
+      const { passing = 0, failing = 0, skipped = 0 } = parsed;
+      // One count that is none makes the others say nothing either.
+      if (![passing, failing, skipped].every((count) => Number.isSafeInteger(count) && count >= 0)) return NO_RESULTS;
+      const lastRun = parsed.lastRun ?? parsed.timestamp ?? null;
+      return { passing, failing, skipped, lastRun: Number.isNaN(new Date(lastRun).getTime()) ? null : lastRun };
     } catch {
-      return { passing: 0, failing: 0, skipped: 0, lastRun: null };
+      return NO_RESULTS;
     }
   }
 

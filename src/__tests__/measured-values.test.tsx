@@ -5,8 +5,10 @@
 import React from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ImpactMatrix } from "../components/governance/ImpactMatrix";
 import { StrategicAdvisor } from "../components/governance/StrategicAdvisor";
 import { AppShell } from "../components/layout/AppShell";
+import { IntelligenceHub } from "../components/intelligence/IntelligenceHub";
 import { MCPSelectionView } from "../components/onboarding/MCPSelectionView";
 import { ChiefOfStaffDashboard } from "../components/ChiefOfStaffDashboard";
 import { LayoutProvider } from "../contexts/LayoutContext";
@@ -39,6 +41,21 @@ describe("Vision", () => {
     expect(screen.getAllByText("not measured")).toHaveLength(2); // progress and velocity
     expect(screen.getByText("No version - no date in the file")).toBeInTheDocument();
     expect(words()).not.toMatch(/\d\s*(%|x\b)|just now|pending/);
+  });
+
+  it("shows the metrics that the file names, without a number for them", async () => {
+    await show({ mission: "Sell", statedMetrics: ["50 cups a day"] });
+    expect(within(screen.getByTestId("vision-metrics-section")).getByText("50 cups a day")).toBeInTheDocument();
+    expect(within(screen.getByTestId("vision-metrics-section")).getByText("not measured")).toBeInTheDocument();
+  });
+
+  it("keeps a decision that was typed when its panel closes", () => {
+    const panel = <AlignmentPanel vision={null} recentChecks={[]} onCheckAlignment={async () => null} />;
+    const first = render(panel);
+    fireEvent.change(screen.getByTestId("alignment-input"), { target: { value: "Close the shop" } });
+    first.unmount();
+    render(panel);
+    expect(screen.getByTestId("alignment-input")).toHaveValue("Close the shop");
   });
 
   it("shows a state and a progress that somebody set", async () => {
@@ -84,6 +101,12 @@ describe("Dashboard", () => {
     expect(screen.getByText("Nothing is sent here yet.")).toBeInTheDocument();
   });
 
+  it("shows a phase that has no place on the line", () => {
+    show({ phase: "maintenance" });
+    expect(screen.getByText("Phase: maintenance")).toBeInTheDocument();
+    expect(screen.queryByText("No phase is set.")).not.toBeInTheDocument();
+  });
+
   it.each([
     [1, "Average of 1 workstream, as written in governance.json"],
     [3, "Average of 3 workstreams, as written in governance.json"],
@@ -101,6 +124,16 @@ it("the advisor does not claim an AI or a confidence", () => {
   expect(screen.getByText("From fixed rules, no AI is asked")).toBeInTheDocument();
   expect(screen.getByText("not measured")).toBeInTheDocument();
   expect(words()).not.toMatch(/\d+\s*%|AI-driven|Data-Backed/);
+});
+
+it("the workstreams say when nobody wrote a progress", () => {
+  const workstreams = [{ id: "a", name: "Shop", status: "active", risk: "low" }, { id: "b", name: "Bar", status: "active", risk: "low", progress: 40 }];
+  const advisor = render(<StrategicAdvisor state={{ workstreams: workstreams.slice(0, 1), sentinelLog: [], constitution: {} } as unknown as GovernanceState} />);
+  expect(screen.getByText("Average progress: not measured")).toBeInTheDocument();
+  advisor.unmount();
+  render(<ImpactMatrix workstreams={workstreams as never} />);
+  expect(screen.getByText("Progress: not measured")).toBeInTheDocument();
+  expect(screen.getByText("40% complete")).toBeInTheDocument();
 });
 
 describe("Architect", () => {
@@ -134,6 +167,18 @@ it("a footer says since when there is a connection, and when there is none", () 
   expect(result.current).toMatchObject([{ type: "warning", message: "No connection to the server" }]);
   rerender({ on: true });
   expect(result.current).toMatchObject([{ type: "info", message: expect.stringMatching(/^Connected since \d/) }]);
+  // A page that is opened later says when the connection began, not when the page did.
+  const opened = new Date(2026, 11, 1, 8, 5, 9);
+  expect(renderHook(() => useConnectionMessage(true, opened)).result.current[0].message).toBe(`Connected since ${opened.toLocaleTimeString()}`);
+});
+
+it("the Intelligence view says how many notes it leaves out, and counts none of them", async () => {
+  const card = { id: "a", title: "Tests", category: "rule", content: "Run them", priority: "high", estimatedTokens: 3, source: "native-memory", tags: [], lastUpdated: "2026-12-25T00:00:00Z" };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ success: true, data: { cards: [card], totalTokens: 3, moreNotes: 1203 } })));
+  render(<IntelligenceHub />);
+  expect(await screen.findByTestId("intelligence-more-notes")).toHaveTextContent(/^1.?203 more notes are in MEMORY\.md and not counted here\.$/);
+  expect(screen.getByText("All (1)")).toBeInTheDocument();
+  vi.restoreAllMocks();
 });
 
 describe("the panels at the sides", () => {

@@ -25,6 +25,8 @@ export interface IntelligenceCardBudget {
   cards: IntelligenceCard[];
   totalTokens: number;
   cardCount: number;
+  /** How many notes of MEMORY.md have no card, because there are too many */
+  moreNotes: number;
   categoryCounts: Record<string, number>;
   priorityCounts: Record<string, number>;
 }
@@ -154,13 +156,18 @@ function parseSection(
   };
 }
 
-/** So many cards a file gets at most; one more says how many notes are left. */
+/** So many cards a file gets at most. */
 const MAX_CARDS = 200;
 
 /**
  * Parse MEMORY.md file into intelligence cards
  */
 export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCard[]> {
+  return (await readMemoryCards(memoryPath)).cards;
+}
+
+async function readMemoryCards(memoryPath: string): Promise<{ cards: IntelligenceCard[]; moreNotes: number }> {
+  let moreNotes = 0;
   const cards: IntelligenceCard[] = [];
 
   try {
@@ -173,21 +180,19 @@ export async function parseMemoryMd(memoryPath: string): Promise<IntelligenceCar
       const heading = block ?? section;
       return heading === null ? items.map((item) => ["Notes", item]) : [[heading, text || heading]];
     });
-    const shown = notes.slice(0, MAX_CARDS);
-    if (notes.length > MAX_CARDS) shown.push(["Notes", `${notes.length - MAX_CARDS} more notes are in the file.`]);
-    for (const [heading, text] of shown) {
+    moreNotes = Math.max(0, notes.length - MAX_CARDS);
+    for (const [heading, text] of notes.slice(0, MAX_CARDS)) {
       const card = parseSection(heading, text, "native-memory", lastUpdated);
       if (card) cards.push(card);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      // File not found - return empty array
-      return [];
+      return { cards: [], moreNotes: 0 };
     }
     throw error;
   }
 
-  return cards;
+  return { cards, moreNotes };
 }
 
 /**
@@ -296,13 +301,13 @@ export async function getAllIntelligenceCards(
   const governancePath = path.join(projectRoot, ".claude", "governance.json");
 
   // Parse all sources
-  const [memoryCards, governanceCards] = await Promise.all([
-    memoryPath ? parseMemoryMd(memoryPath) : [],
+  const [memory, governanceCards] = await Promise.all([
+    memoryPath ? readMemoryCards(memoryPath) : { cards: [], moreNotes: 0 },
     parseGovernanceJson(governancePath),
   ]);
 
   // Combine and sort by priority
-  const allCards = [...memoryCards, ...governanceCards];
+  const allCards = [...memory.cards, ...governanceCards];
 
   const priorityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
   allCards.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]);
@@ -322,6 +327,7 @@ export async function getAllIntelligenceCards(
     cards: allCards,
     totalTokens,
     cardCount: allCards.length,
+    moreNotes: memory.moreNotes,
     categoryCounts,
     priorityCounts,
   };
@@ -355,6 +361,7 @@ export async function getCompactIntelligenceCards(
     cards: compactCards,
     totalTokens,
     cardCount: compactCards.length,
+    moreNotes: fullBudget.moreNotes,
     categoryCounts,
     priorityCounts,
   };

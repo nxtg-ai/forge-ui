@@ -115,13 +115,13 @@ const CommandView: React.FC = () => {
   }, [forgeStatus, projectState]);
 
   // WebSocket connection
-  const { isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
+  const { connectionState, isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
     url: wsUrl(),
     onOpen: () => {
       toast.success("Connected to Forge", { message: "Real-time updates enabled" });
     },
   });
-  const connectionMessage = useConnectionMessage(isConnected);
+  const connectionMessage = useConnectionMessage(isConnected, connectionState.lastConnected);
 
   // Execute command
   const executeCommand = useCallback(async (command: CommandType) => {

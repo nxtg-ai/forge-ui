@@ -876,6 +876,8 @@ describe("StatusService", () => {
       ["a clean repository without a remote", { followsRemote: false }, {}, 100, ["Git hygiene 30/30"]],
       ["one behind its remote", { behind: 2 }, {}, 80, ["Git hygiene 30/30", "Sync status 10/20"]],
       ["results without git", null, results(1, 1), 50, ["Test health 15/30"]],
+      ["counts that are no numbers", null, { "state/test-results.json": { passing: "9", failing: 1, skipped: 0 } }, null, []],
+      ["a workstream that is none", null, { "governance.json": { constitution: { confidence: 100 }, workstreams: [null, { status: "blocked" }] } }, 75, ["Governance 15/20"]],
       ["5 % confidence", null, says(5), 5, ["Governance 1/20"]],
       ["confidence and two blocked", null, says(100, 2), 50, ["Governance 10/20"]],
       ["more blocked than points", null, says(50, 9), 0, ["Governance 0/20"]],

@@ -71,7 +71,7 @@ describe("useDashboardData", () => {
       "/api/forge/status": { git: { hasUncommitted: false, modified: 0, untracked: 0 }, tests: { passing: 10, total: 10 }, build: { status: "success" } },
       "/api/vision": { mission: "Build amazing features", goals: ["Goal 1", "Goal 2"], constraints: ["C1"], successMetrics: ["M1"], timeframe: "Q1 2026" },
       "/api/state": { phase: "building", blockers: [], recentDecisions: [] },
-      "/api/governance/state": { workstreams: [{ progress: 100 }, { progress: 1 }, { name: "no progress written" }, { progress: 49 }] },
+      "/api/governance/state": { workstreams: [{ progress: 100 }, null, { progress: 1 }, { name: "no progress written" }, { progress: 250 }, { progress: 49 }] },
       "/api/agents/active": [{ id: "agent-1", name: "Agent 1", role: "developer" }],
     });
 
@@ -229,13 +229,13 @@ describe("useDashboardData", () => {
   it("reads goals and metrics as the server sends them, and the phase that was set", async () => {
     global.fetch = createFetchMock({
       "/api/vision": { mission: "Sell", strategicGoals: [{ title: "Open the bar" }], successMetrics: { "cups a day": 50, returns: "few" }, timeframe: "2 weeks" },
-      "/api/state": { metadata: { currentPhase: "testing" } },
+      "/api/state": { metadata: { currentPhase: "maintenance" } },
       "/api/forge/status": { health: { score: 70, source: "estimate", factors: [{}, {}] } },
     });
     const { result } = renderHook(() => useDashboardData());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.visionData).toMatchObject({ goals: ["Open the bar"], successMetrics: ["cups a day", "returns"], timeframe: "2 weeks" });
-    expect(result.current.projectState).toMatchObject({ phase: "testing", healthScore: 70, healthParts: 2 });
+    expect(result.current.projectState).toMatchObject({ phase: "maintenance", healthScore: 70, healthParts: 2 });
   });
 
   it("should use fallback data when API returns null", async () => {

@@ -13,6 +13,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { writtenConfidence } from "../../core/sample-texts";
+import { averageProgress } from "../../utils/workstreams";
 import type { GovernanceState } from "../../types/governance.types";
 
 interface StrategicAdvisorProps {
@@ -173,8 +174,8 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   const blockedWorkstreams = workstreams.filter(
     (w) => w.status === "blocked",
   ).length;
-  const averageProgress =
-    workstreams.reduce((sum, w) => sum + w.progress, 0) / totalWorkstreams;
+  const { progress } = averageProgress(workstreams);
+  const progressReason = progress === null ? "Average progress: not measured" : `Average progress: ${progress}%`;
 
   const criticalEvents = sentinelLog.filter(
     (log) => log.type === "CRITICAL" || log.type === "ERROR",
@@ -226,7 +227,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   }
 
   // SCENARIO 3: All workstreams complete (like current state)
-  if (completedWorkstreams === totalWorkstreams && averageProgress === 100) {
+  if (completedWorkstreams === totalWorkstreams && progress === 100) {
     return {
       priority: "medium",
       action: "Ship Completed Work and Start Next Initiative",
@@ -247,7 +248,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
   }
 
   // SCENARIO 4: Work in progress (normal development)
-  if (activeWorkstreams > 0 && averageProgress < 100) {
+  if (activeWorkstreams > 0 && progress !== 100) {
     const highRiskWorkstreams = workstreams.filter(
       (w) => w.risk === "high" || w.risk === "critical",
     ).length;
@@ -258,7 +259,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
         action: "Mitigate High-Risk Workstreams",
         reasoning: [
           `${highRiskWorkstreams} high/critical risk workstream(s) detected`,
-          `Average progress: ${averageProgress.toFixed(0)}%`,
+          progressReason,
           "Risk compounds over time if not addressed",
         ],
         impact: "High - Prevent failures before completion",
@@ -276,7 +277,7 @@ function analyzeStateAndRecommend(state: GovernanceState): Recommendation {
       action: "Continue Current Development with Monitoring",
       reasoning: [
         `${activeWorkstreams} active workstream(s) in progress`,
-        `Average progress: ${averageProgress.toFixed(0)}%`,
+        progressReason,
         `${recentEvents} events in last hour (system active)`,
         "Low risk profile across workstreams",
       ],

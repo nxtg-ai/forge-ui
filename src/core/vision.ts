@@ -53,6 +53,8 @@ type ClientVision = Omit<CanonicalVision, "version" | "updated"> & {
   updated?: Date;
   /** A line of the current focus, where the five steps put it. */
   timeframe?: string;
+  /** Every metric that the file names, one line of text each */
+  statedMetrics: string[];
   isSample: boolean;
 };
 
@@ -328,9 +330,12 @@ export class VisionManager {
       score: Math.max(0, Math.min(1, score)),
       violations,
       suggestions,
+      // Only what a rule below looks at for this decision
       checked:
         this.currentVision.strategicGoals.some(({ status }) => status === "in-progress") ||
-        this.currentVision.principles.some((principle) => /Developer Experience|Enterprise Grade/.test(principle)),
+        this.currentVision.principles.some(
+          (principle) => principle.includes("Enterprise Grade") || (principle.includes("Developer Experience") && decision.impact === "high"),
+        ),
     };
   }
 
@@ -577,17 +582,23 @@ export class VisionManager {
     return this.currentVision;
   }
 
-  /** What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none. */
-  /** The vision. What the file leaves out is undefined: no date and no version is made up for it. */
+  /**
+   * What the dashboard gets: the vision, with a mark on our old sample text. Null when there is none.
+   * What the file leaves out is undefined: no date and no version is made up for it.
+   */
   getVisionForClient(): ClientVision | null {
     if (!this.currentVision) return null;
     const front = /^\s*---\r?\n([\s\S]*?)\n---/.exec(this.fileText ?? "")?.[1] ?? "";
-    const timeframe = /^\s*Timeframe:\s*(\S.*)$/m.exec(this.currentVision.currentFocus)?.[1].trim();
+    // The five steps put the metrics and the timeframe into the current focus (project-vision.ts).
+    const { currentFocus, successMetrics } = this.currentVision;
+    const timeframe = /^[ \t]*Timeframe:[ \t]*(\S.*)$/m.exec(currentFocus)?.[1].trim();
+    const listed = /^[ \t]*Success looks like:[ \t]*\r?\n((?:[ \t]*- .*(?:\r?\n|$))+)/m.exec(currentFocus)?.[1] ?? "";
     return {
       ...this.currentVision,
-      version: /^version:\s*\S/m.test(front) ? this.currentVision.version : undefined,
-      updated: /^updated:\s*\S/m.test(front) ? this.currentVision.updated : undefined,
+      version: /^version[ \t]*:[ \t]*\S/m.test(front) ? this.currentVision.version : undefined,
+      updated: /^updated[ \t]*:[ \t]*\S/m.test(front) ? this.currentVision.updated : undefined,
       timeframe,
+      statedMetrics: [...Object.entries(successMetrics).map(([name, value]) => `${name}: ${value}`), ...listed.split("\n").flatMap((line) => line.trim().slice(2).trim() || [])],
       isSample: this.sample,
     };
   }

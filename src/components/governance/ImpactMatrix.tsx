@@ -9,6 +9,7 @@ import {
   Loader2,
 } from "lucide-react";
 import type { Workstream } from "../../types/governance.types";
+import { writtenPercent } from "../../utils/workstreams";
 
 interface ImpactMatrixProps {
   workstreams: Workstream[];
@@ -131,14 +132,14 @@ export const ImpactMatrix: React.FC<ImpactMatrixProps> = ({ workstreams }) => {
             {/* Progress Bar */}
             <div className="h-1 bg-gray-800 rounded-full overflow-hidden">
               <motion.div
-                className={getProgressColor(ws.progress)}
+                className={getProgressColor(writtenPercent(ws.progress) ?? 0)}
                 initial={{ width: 0 }}
-                animate={{ width: `${ws.progress ?? 0}%` }}
+                animate={{ width: `${writtenPercent(ws.progress) ?? 0}%` }}
                 transition={{ duration: 0.5 }}
               />
             </div>
             <div className="mt-1 flex justify-between text-xs text-gray-500">
-              <span>{ws.progress ?? 0}% complete</span>
+              <span>{writtenPercent(ws.progress) === null ? "Progress: not measured" : `${ws.progress}% complete`}</span>
               {ws.metrics && (
                 <span>
                   {ws.metrics.tasksCompleted}/{ws.metrics.totalTasks} tasks
