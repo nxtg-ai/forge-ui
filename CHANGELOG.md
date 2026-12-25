@@ -16,13 +16,14 @@ forge-ui is a **Public preview**. This release uses the notes that Claude Code k
 ### Fixed
 
 - Claude Code keeps notes for each project in a `MEMORY.md`. forge-ui looked for that file in a folder of ours and in folders with a similar name, so most projects got none, and some got the notes of another project. Now the Intelligence view, the Memory card and the tasks of the worker pool use the file of the open project or none. They also follow `CLAUDE_CONFIG_DIR`.
-- Plain lists in `MEMORY.md` are read, which is how Claude Code writes most notes. Before, only `###` headings counted for a prompt. The most important lines that fit the task come first, up to about 500 tokens.
+- The Memory card and the prompt of an agent also read plain lists in `MEMORY.md`, which is how Claude Code writes most notes. Before, only `###` headings counted for a prompt. The most important lines that fit the task come first, up to about 500 tokens.
 - The Memory card also works when forge-ui is installed without its development packages.
 - While the Dashboard loads, it no longer says that the project has no vision.
 
 ### Known issues
 
-- When you have a `~/.claude` folder, which Claude Code makes, forge-ui switches its worker pool off and runs no agent tasks. So the notes reach the prompt of an agent only when you start forge-ui with `FORGE_BACKEND=node-worker`. The Intelligence view and the Memory card show them in every case.
+- When you have a `~/.claude` folder, which Claude Code makes, forge-ui switches its worker pool off and runs no agent tasks. So the notes reach the prompt of an agent only when you start forge-ui with `FORGE_BACKEND=node-worker`. The Memory card shows them without that.
+- The Intelligence view leaves out a list that has no `##` or `###` heading above it, so for many projects it stays empty. The Memory card leaves out `###` headings that have no `##` heading above them. (Corrected on 2026-12-25: these notes said that both show the notes in every case.)
 - The worker pool works in the folder where you started forge-ui, also when you have switched to another project.
 - When you open a subfolder or a git worktree of a repository, forge-ui finds no notes, because Claude Code keeps them under the main folder of the repository. It also finds none when you moved them with Claude Code's `autoMemoryDirectory` setting.
 - Claude Code uses one notes folder for paths that differ only in signs, for example `my-shop` and `my.shop`. forge-ui cannot tell them apart either.
