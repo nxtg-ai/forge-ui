@@ -150,15 +150,12 @@ describe("BetaBanner", () => {
   });
 
   describe("Banner Styling", () => {
-    test("has correct positioning classes", () => {
-      const { container } = render(<BetaBanner />);
-
-      const banner = container.firstChild;
-      expect(banner).toHaveClass("fixed");
-      expect(banner).toHaveClass("top-0");
-      expect(banner).toHaveClass("left-0");
-      expect(banner).toHaveClass("right-0");
-      expect(banner).toHaveClass("z-40");
+    // NEXUS: GoPMO 1.18.7.7.23. Fixed over the page it covered the navigation; behind the header nobody could press it.
+    test("takes its own place on the page, neither over nor under the header", () => {
+      render(<BetaBanner />);
+      for (let box = screen.getByText("Share Feedback").parentElement; box; box = box.parentElement) {
+        expect(box.className).not.toMatch(/\b(fixed|absolute|sticky)\b/);
+      }
     });
 
     test("has gradient background", () => {

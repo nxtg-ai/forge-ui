@@ -381,7 +381,7 @@ ${error?.stack}
             <p className="text-sm text-gray-500">
               Need help? Check the{" "}
               <a
-                href="https://github.com/nxtg-ai/forge/issues"
+                href="https://github.com/nxtg-ai/forge-ui/issues"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-blue-400 hover:text-blue-300 underline"
