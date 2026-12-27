@@ -28,8 +28,8 @@ forge-ui is a **Public preview**. **A command in the Terminal could run in the w
 
 ### Changed
 
-- **The request limits are the same however you start forge-ui:** 2,000 requests, 100 changes and 50 sign-in requests a minute. We measured up to 118 requests a minute for one tab and 770 for six tabs with constant clicks. With `NODE_ENV=production` the limit was 300, so a few open tabs could stop the dashboard; without it, 5,000. `npm start` writes no log files, as before; they start with `NODE_ENV=production`.
-- On Windows forge-ui starts npm without a shell.
+- **The request limits are the same however you start forge-ui:** 2,000 requests, 100 changes and 50 sign-in requests a minute. We measured up to 118 requests a minute for one tab and 770 for six tabs with constant clicks. **With `NODE_ENV=production` this is looser than before:** requests go from 300 to 2,000, changes from 30 to 100 and sign-in requests from 10 to 50 a minute. The 300 could stop the dashboard with a few open tabs. The secret for the sign-in is long and random. Without that setting only the requests change, from 5,000 to 2,000. `npm start` writes no log files, as before; they start with `NODE_ENV=production`.
+- On Windows forge-ui starts npm without a shell. This is tested with a folder built like the one of the npm installer, not on a real Windows computer.
 - To install, clone the branch `stable`. It always has the newest full release.
 
 ## [3.5.25] - 2026-12-25
