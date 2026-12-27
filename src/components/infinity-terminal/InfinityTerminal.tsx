@@ -36,6 +36,7 @@ interface InfinityTerminalProps {
   projectName?: string;
   /** The project that the shell is for. For another project, mount another terminal (`key`). */
   projectId?: string;
+  folder?: string;
   layout?: string;
   className?: string;
   onSessionRestore?: (sessionId: string) => void;
@@ -55,6 +56,7 @@ interface InfinityTerminalProps {
 export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   projectName = "nxtg-forge",
   projectId,
+  folder,
   layout = "default",
   className = "",
   onSessionRestore,
@@ -98,6 +100,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   } = useSessionPersistence({
     projectName,
     projectId,
+    folder,
     layout,
     onSessionRestore,
     onConnectionChange,
@@ -211,7 +214,10 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
         switch (message.type) {
           case "output":
             if (message.replay) {
+              // It is the whole text, so after a lost connection it takes the place of what stands here.
               replaying = true;
+              term.reset();
+              term.writeln("\x1b[32m● Session restored\x1b[0m");
               term.write(message.data, () => {
                 replaying = false;
               });

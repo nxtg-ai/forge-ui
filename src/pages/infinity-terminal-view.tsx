@@ -252,6 +252,7 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate,
             key={folder}
             projectName={folderName(folder) || "project"}
             projectId={projectId}
+            folder={folder}
             layout="default"
             onSessionRestore={handleSessionRestore}
             onConnectionChange={handleConnectionChange}

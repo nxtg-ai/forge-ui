@@ -47,6 +47,8 @@ interface UseSessionPersistenceOptions {
   projectName?: string;
   /** The project that the shell is for. Without it the server takes the open one. */
   projectId?: string;
+  /** Its folder. It says which project is meant when that one is in no list and has no id. */
+  folder?: string;
   layout?: string;
   config?: Partial<SessionConfig>;
   onSessionRestore?: (sessionId: string) => void;
@@ -72,6 +74,7 @@ export function useSessionPersistence(
   const {
     projectName = "nxtg-forge",
     projectId,
+    folder,
     layout = "default",
     config: userConfig = {},
     onSessionRestore,
@@ -111,6 +114,8 @@ export function useSessionPersistence(
   // The bridge's last {type:"error"} reason, shown if the connection then fails.
   const serverErrorRef = useRef<string | null>(null);
   const isManualDisconnectRef = useRef(false);
+  // The page of this terminal is gone. A late timer must not connect for a project that was left.
+  const goneRef = useRef(false);
 
   // Generate session name from project
   const generateSessionName = useCallback(() => {
@@ -191,10 +196,12 @@ export function useSessionPersistence(
     }
     if (projectId) {
       params.set("runspace", projectId);
+    } else if (folder) {
+      params.set("folder", folder);
     }
     const queryString = params.toString();
     return queryString ? `${base}?${queryString}` : base;
-  }, [config.wsPath, projectId]);
+  }, [config.wsPath, projectId, folder]);
 
   // Alias for backward compatibility
   const getTtydUrl = getWsUrl;
@@ -215,6 +222,7 @@ export function useSessionPersistence(
   // Connect to terminal - reuses existing session if available
   const connect = useCallback(() => {
     if (
+      goneRef.current ||
       wsRef.current?.readyState === WebSocket.CONNECTING ||
       wsRef.current?.readyState === WebSocket.OPEN
     ) {
@@ -452,7 +460,9 @@ export function useSessionPersistence(
   // Cleanup on unmount — close WebSocket to prevent zombie reconnection loops.
   // The PTY session persists on the backend; reconnecting with the stored sessionId restores it.
   useEffect(() => {
+    goneRef.current = false;
     return () => {
+      goneRef.current = true;
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }

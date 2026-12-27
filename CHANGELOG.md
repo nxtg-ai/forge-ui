@@ -16,9 +16,10 @@ forge-ui is a **Public preview**. **A command in the Terminal could run in the w
 ### The Terminal
 
 - After a switch the Terminal is in the folder of the project on screen. A line above it names the project and the folder.
-- When you switch back you get the old shell with its text. A command that ran there went on, and the Terminal says so.
-- A shell stays while a window of the dashboard is open, on whatever page, and ends 5 minutes after the last one has gone, also when a command runs in it. Before, it ended 5 minutes after you left the Terminal.
-- The server checks it too: a session of one project never opens under another.
+- When you switch back you get the old shell with its text. A command that ran there went on, and the Terminal says so when it is a program; it cannot tell for a command of the shell itself, such as `read`, or on Windows.
+- A shell stays while a window of the dashboard is open, on whatever page, and ends 5 minutes after the last one has gone, also when a command runs in it. As when you close any terminal window, a program that was started to survive this, for example with `nohup`, goes on. Before, the shell ended 5 minutes after you left the Terminal.
+- The server checks it too: a session of one project never opens under another. It compares the real folders, so a link that leads elsewhere later does not matter. **Load the page again after the upgrade:** a window that still shows the page of the old version does not tell the server its project.
+- After a lost connection the text comes back once, in the place of what stood there.
 - When you end the shell with `exit` in a folder that is not in your list of projects, the next one works. Before, the Terminal stayed dead until you started forge-ui again.
 
 ### Fixed

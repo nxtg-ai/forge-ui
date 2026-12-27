@@ -17,8 +17,9 @@ const SECRET = vi.hoisted(() => {
   process.env.SHELL = "/bin/bash";
   return (process.env.FORGE_UI_SECRET = "p".repeat(64));
 });
-// Token checks are covered by security-auth.integration.test.ts.
-vi.mock("../routes/features", () => ({ validateWSAuthToken: () => true, consumeWSAuthToken: () => true }));
+// As the real one: a token opens one connection, then it is spent.
+const tokens = vi.hoisted(() => new Set<string>());
+vi.mock("../routes/features", () => ({ consumeWSAuthToken: (token?: string) => tokens.delete(token ?? "") }));
 vi.unmock("fs");
 vi.unmock("node:fs");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -36,6 +37,7 @@ let wss: WebSocketServer;
 let projects: Record<string, Project>;
 let active: string | null;
 let windowOpen: boolean;
+let windowGone: number;
 const clients: WebSocket[] = [];
 const until = async (what: string, check: () => boolean) => {
   for (let i = 0; i < 300; i += 1) {
@@ -59,7 +61,7 @@ beforeEach(async () => {
     getActiveRunspace: () => (active ? projects[active] : null),
   };
   server = http.createServer();
-  wss = createPTYBridge(server, manager as unknown as RunspaceManager, () => windowOpen);
+  wss = createPTYBridge(server, manager as unknown as RunspaceManager, () => (windowOpen ? Date.now() : windowGone));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
 });
 afterEach(async () => {
@@ -74,11 +76,13 @@ afterEach(async () => {
 /** A Terminal in a browser: opens a session, and runs lines in its shell. */
 async function terminal(query: Record<string, string>) {
   const { port } = server.address() as { port: number };
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/terminal?${new URLSearchParams({ token: "t", ...query })}`, {
+  const token = `t-${Math.random()}`;
+  tokens.add(token);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/terminal?${new URLSearchParams({ token, ...query })}`, {
     headers: { authorization: `Bearer ${SECRET}` },
   });
   clients.push(ws);
-  let session: { sessionId: string; restored: boolean; hasText?: boolean; folder: string; wentOn?: string } | undefined;
+  let session: { sessionId: string; restored: boolean; hasText?: boolean; folder: string; token: string; wentOn?: string } | undefined;
   let text = "";
   let error = "";
   ws.on("message", (raw) => {
@@ -121,6 +125,41 @@ describe("the Terminal's shell belongs to one project", () => {
     expect(await b.ask("$PWD")).toBe(projects["shop-b"].path);
     expect(a.ws.readyState).toBe(WebSocket.OPEN); // and nothing happened to the first one
     expect(await a.ask("$PWD")).toBe(projects["shop-a"].path);
+  });
+
+  it("a token of the old session opens no other project's shell", async () => {
+    const a = await terminal({ sessionId: "same", ...A });
+    const { token } = a.session();
+    expect((await terminal({ sessionId: "same", ...B, token })).error()).toMatch(/^Authentication required/);
+    expect((await terminal({ sessionId: "same", ...A, token })).session().restored).toBe(true);
+  });
+
+  it("follows the folder, not the name of a link", async () => {
+    const link = path.join(base, "link");
+    fs.symlinkSync(projects["shop-a"].path, link);
+    projects.link = { ...projects["shop-a"], id: "id-link", path: link };
+    const a = await terminal({ sessionId: "one", ...A });
+    await a.ask("$(true)");
+    a.run("MARK=a");
+    const same = await terminal({ sessionId: "two", runspace: "id-link" });
+    expect(await same.ask("$MARK")).toBe("a");
+    fs.unlinkSync(link);
+    fs.symlinkSync(projects["shop-b"].path, link);
+    for (const query of [{ sessionId: "two" }, { sessionId: "three" }]) {
+      const other = await terminal({ ...query, runspace: "id-link" });
+      expect(await other.ask("$(pwd -P)")).toBe(projects["shop-b"].path);
+    }
+    expect(await a.ask("$(pwd -P) $MARK")).toBe(`${projects["shop-a"].path} a`);
+  });
+
+  it("is the one of the page's folder when another window has opened a project meanwhile", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue(projects["shop-a"].path);
+    active = "shop-b";
+    const shown = await terminal({ sessionId: "one", folder: projects["shop-a"].path });
+    expect(await shown.ask("$PWD")).toBe(projects["shop-a"].path);
+    const elsewhere = await terminal({ sessionId: "two", folder: base });
+    expect(elsewhere.error()).toBe(`This project is not open any more: ${base}`);
+    expect((await terminal({ sessionId: "three", folder: projects["shop-b"].path })).session().folder).toBe(projects["shop-b"].path);
   });
 
   it("nor when the page does not say the project: then the open one counts", async () => {
@@ -186,9 +225,9 @@ describe("the Terminal's shell belongs to one project", () => {
     await new Promise((resolve) => setTimeout(resolve, 4_500));
     expect(alive(shell)).toBe(true); // a window is open, on another project or page
     windowOpen = false;
-    const from = Date.now();
+    const from = (windowGone = Date.now());
     await until("the end of the shell", () => !alive(shell));
-    expect(Date.now() - from).toBeGreaterThan(2_000);
+    expect(Date.now() - from).toBeGreaterThan(2_900);
   });
 
   it("is the same one before and after the start folder is put into the list", async () => {
@@ -209,6 +248,11 @@ describe("the Terminal's shell belongs to one project", () => {
     await until("the end of the connection", () => first.ws.readyState === WebSocket.CLOSED);
     const next = await terminal({ sessionId: "two" });
     expect(next.session().hasText).toBe(false);
+    expect(await next.ask("$PWD")).toBe(projects["shop-a"].path);
+    // Nothing of the ended one is left that could end this one.
+    windowOpen = false;
+    windowGone = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
     expect(await next.ask("$PWD")).toBe(projects["shop-a"].path);
   });
 

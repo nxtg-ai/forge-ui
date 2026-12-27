@@ -32,6 +32,7 @@ import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
 import { inTurn, lastTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
+import { openWindows } from "./open-windows";
 import {
   initSentryServer,
   captureException,
@@ -131,6 +132,7 @@ function getWorkerPool(): AgentWorkerPool | null {
 // ============= WebSocket Connection Management =============
 
 const clients = new Set<WebSocket>();
+const windows = openWindows();
 
 function broadcast(type: string, payload: unknown) {
   const message = JSON.stringify({
@@ -171,6 +173,7 @@ wss.on("connection", (ws, req) => {
   }
 
   clients.add(ws);
+  windows.add(ws);
   logger.info("New WebSocket client connected (authenticated)");
 
   // Send initial state
@@ -546,7 +549,7 @@ server.listen(PORT, HOST, async () => {
   });
   logger.info("RunspaceManager initialized");
 
-  createPTYBridge(server, runspaceManager, () => clients.size > 0);
+  createPTYBridge(server, runspaceManager, windows.last);
   logger.info(`PTY Bridge initialized at ws://localhost:${PORT}/terminal`);
 
   // Load, migrate, or seed governance state (BEFORE the watcher so the file
@@ -660,6 +663,7 @@ process.on("SIGTERM", async () => {
   authLimiter.cleanup();
   logger.info("Rate limiters cleaned up");
 
+  windows.stop();
   clients.forEach((client) => client.close());
 
   server.close(() => {

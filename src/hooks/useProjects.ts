@@ -2,7 +2,7 @@
  * The projects forge-ui knows, which one is open, and what a person can do with them.
  * NEXUS: GoPMO 1.18.7.7.23.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Runspace } from "../core/runspace";
 import { apiClient } from "../services/api-client";
 import { setOpenFolder } from "../services/open-folder";
@@ -38,9 +38,12 @@ export function useProjects() {
   const [list, setList] = useState<ProjectList>({ runspaces: [], activeRunspaceId: null });
   const [loading, setLoading] = useState(false);
 
+  const newest = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++newest.current;
     setLoading(true);
     const response = await apiClient.get<ProjectList>("/runspaces");
+    if (mine !== newest.current) return; // a later question is under way, or answered
     if (response.success && response.data) {
       setList({ ...response.data, runspaces: response.data.runspaces ?? [] });
       setOpenFolder(response.data.openFolder);
@@ -53,6 +56,12 @@ export function useProjects() {
     // Another window can add, open, stop or remove one as well.
     const events = ["runspace.created", "runspace.activated", "runspace.updated", "runspace.deleted"];
     const stops = events.map((event) => wsManager.subscribe(event, () => void reload()));
+    // What another window did while there was no connection sent no message to this one.
+    let status = wsManager.getState().status;
+    stops.push(wsManager.onStateChange((now) => {
+      if (now.status === "connected" && status !== "connected") void reload();
+      status = now.status;
+    }));
     return () => stops.forEach((stop) => stop());
   }, [reload]);
 

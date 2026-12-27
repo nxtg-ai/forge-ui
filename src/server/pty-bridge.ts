@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import * as http from "http";
 import * as crypto from "crypto";
 import * as path from "path";
-import { readFileSync } from "fs";
+import { readFileSync, realpathSync } from "fs";
 import type { RunspaceManager } from "../core/runspace-manager";
 import type { Runspace } from "../core/runspace";
 import { WSLBackend } from "../core/backends/wsl-backend";
@@ -38,8 +38,10 @@ interface PtyHandle {
 interface TerminalSession {
   /** What the backend keeps this session's PTY under. */
   runspaceId: string;
-  /** The project's folder, where the PTY was started. A session never leaves it. */
+  /** The project's folder as the project names it, where the PTY was started. */
   folder: string;
+  /** The same without links, as it was at the start. A session never leaves it. */
+  place: string;
   sessionId: string;
   ws: WebSocket | null;
   pty: PtyHandle;
@@ -99,6 +101,15 @@ function commandRuns({ pty }: PtyHandle): boolean {
   if (process.platform === "win32" || !pty.process) return false;
   const name = (program: string) => path.basename(program).replace(/^-/, "");
   return name(pty.process) !== name(process.env.SHELL || "/bin/bash");
+}
+
+/** A folder without links. A link can lead to another folder tomorrow, and two names can mean one folder. */
+function placeOf(folder: string): string {
+  try {
+    return realpathSync(folder) ?? path.resolve(folder);
+  } catch {
+    return path.resolve(folder); // it is gone; the shell will not start
+  }
 }
 
 /** What became of the command that ran when the last client of this shell left. Told once. */
@@ -172,8 +183,8 @@ function isDangerousCommand(command: string): boolean {
 export function createPTYBridge(
   server: http.Server,
   runspaceManager: RunspaceManager,
-  /** Whether a window of the dashboard is open, on whatever page. */
-  windowOpen: () => boolean = () => false,
+  /** When a window of the dashboard was open last, on whatever page: now, while one is. */
+  lastWindow: () => number = () => 0,
 ) {
   // Security: Periodic cleanup of expired tokens
   const tokenCleanupInterval = setInterval(() => {
@@ -225,7 +236,13 @@ export function createPTYBridge(
       session.cleanupTimer = null;
     }
     if (sessions.get(session.sessionId) === session) sessions.delete(session.sessionId);
+    session.ws = null; // so the end of its connection starts no timer
     for (const listener of session.ptyListeners.splice(0)) listener.dispose();
+  }
+
+  /** The backend forgets this shell, and only this one: the project can have a newer one by now. */
+  function removeShell(session: TerminalSession) {
+    if (wslBackend.getSession(session.runspaceId) === session.pty) wslBackend.removeSession(session.runspaceId);
   }
 
   /**
@@ -297,26 +314,25 @@ export function createPTYBridge(
       // Who switches to another project comes back to the shell with its text and its running command. So it
       // stays while a window of the dashboard is open, and its time begins when the last one has gone.
       session.ranAtClose = commandRuns(session.pty);
-      let since = Date.now();
-      const step = SESSION_KEEPALIVE_MS / 5;
+      const left = Date.now();
       const check = () => {
         // The sessions of one project share one PTY. Killing it here
         // would end every other tab's live terminal 5 minutes after a reload
         // (DIRECTIVE-NXTG-20261014-15 review). Kill only the last user's PTY.
         const shared = [...sessions.values()].some((s) => s !== session && s.pty === session.pty);
-        if (!shared && windowOpen()) since = Date.now();
-        if (Date.now() - since < SESSION_KEEPALIVE_MS - step / 2) {
-          session.cleanupTimer = setTimeout(check, step);
+        const rest = Math.max(left, shared ? 0 : lastWindow()) + SESSION_KEEPALIVE_MS - Date.now();
+        if (rest > 0) {
+          session.cleanupTimer = setTimeout(check, Math.min(rest, SESSION_KEEPALIVE_MS / 5));
           return;
         }
         logger.info(`[PTY Bridge] Session ${session.sessionId} timed out, cleaning up`);
         releaseSession(session);
         if (!shared) {
           session.pty.pty.kill();
-          wslBackend.removeSession(session.runspaceId);
+          removeShell(session);
         }
       };
-      session.cleanupTimer = setTimeout(check, step);
+      check();
     });
 
     // ws always emits "close" after "error", and the close handler starts the
@@ -361,13 +377,21 @@ export function createPTYBridge(
 
       // The project that the shell is for: the one the page shows, else the open one. A session belongs to
       // its folder. A known session id together with another project gets that project's shell, never the
-      // old one: a command would run in the wrong project (NEXUS: GoPMO 1.18.7.7.23).
-      const runspace: Runspace | null = (runspaceId
+      // old one: a command would run in the wrong project (NEXUS: GoPMO 1.18.7.7.33).
+      let runspace: Runspace | null = (runspaceId
         ? runspaceManager.getRunspace(runspaceId)
         : runspaceManager.getActiveRunspace()) ?? null;
-      const folder = runspaceId && !runspace ? null : runspace?.path ?? process.cwd();
+      let folder: string | null = runspaceId && !runspace ? null : runspace?.path ?? process.cwd();
+      // A folder that is in no list has no id, so the page names it. It is only compared: no request
+      // starts a shell in a folder that is not a project here.
+      const shown = runspaceId ? null : url.searchParams.get("folder");
+      if (shown && folder && placeOf(folder) !== placeOf(shown)) {
+        runspace = null;
+        folder = placeOf(process.cwd()) === placeOf(shown) ? process.cwd() : null;
+      }
+      const place = folder === null ? null : placeOf(folder);
       const known = requestedSessionId ? sessions.get(requestedSessionId) : undefined;
-      const existingSession = known?.folder === folder ? known : undefined;
+      const existingSession = known?.place === place ? known : undefined;
 
       // Security: which token a connection needs depends on whether its
       // session exists (DIRECTIVE-NXTG-20261014-15). The upgrade itself already
@@ -459,16 +483,17 @@ export function createPTYBridge(
         return;
       }
 
-      if (folder === null) {
-        logger.error(`[PTY Bridge] Runspace not found: ${runspaceId}`);
-        ws.send(JSON.stringify({ type: "error", data: `Runspace not found: ${runspaceId}` }));
+      if (folder === null || place === null) {
+        const reason = runspaceId ? `Runspace not found: ${runspaceId}` : `This project is not open any more: ${shown}`;
+        logger.error(`[PTY Bridge] ${reason}`);
+        ws.send(JSON.stringify({ type: "error", data: reason }));
         ws.close();
         return;
       }
 
       // The project's shell, when it still runs, with its text. By folder: the folder that forge-ui was
       // started in has a shell before it is in the list of projects.
-      const same = [...sessions.values()].filter((s) => s.folder === folder);
+      const same = [...sessions.values()].filter((s) => s.place === place);
       const open = same.sort((p, q) => q.scrollbackSize - p.scrollbackSize)[0];
       const wentOn = whatWentOn(same);
 
@@ -478,6 +503,8 @@ export function createPTYBridge(
         ptySession = open.pty;
       } else if (runspace) {
         logger.info(`[PTY Bridge] Attaching PTY to runspace: ${runspace.displayName} (${runspace.id})`);
+        // A shell that the backend still has under this id is of another folder, else it was found above.
+        wslBackend.forget(runspace.id);
         ptySession = await wslBackend.attachPTY(runspace);
       } else {
         logger.info("[PTY Bridge] No active runspace, creating default PTY session");
@@ -497,6 +524,7 @@ export function createPTYBridge(
       const session: TerminalSession = {
         runspaceId: open?.runspaceId ?? runspace?.id ?? "default",
         folder,
+        place,
         sessionId,
         ws,
         pty: ptySession,
@@ -539,7 +567,7 @@ export function createPTYBridge(
         }
         releaseSession(session);
         // Also the shell of a folder that is no project yet: it stayed, and the next one was dead at once.
-        wslBackend.removeSession(session.runspaceId);
+        removeShell(session);
       }));
 
       // Wire WebSocket (message forwarding + close/error handlers)

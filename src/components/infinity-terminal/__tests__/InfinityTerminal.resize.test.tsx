@@ -81,6 +81,7 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
       open: vi.fn(),
       writeln: vi.fn(),
       write: vi.fn(),
+      reset: vi.fn(),
       onData: vi.fn(() => ({ dispose: vi.fn() })),
       onResize: vi.fn(() => ({ dispose: vi.fn() })),
       cols: 80,
@@ -138,6 +139,8 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
     mocks.terminal.write.mock.calls[0][1](); // the old text is written
     type("ls");
     expect(typed()).toEqual(["ls"]);
+    // The old text is the whole text: it takes the place of what was there.
+    expect(mocks.terminal.reset.mock.invocationCallOrder[0]).toBeLessThan(mocks.terminal.write.mock.invocationCallOrder[0]);
   });
 
   it("should create ResizeObserver on mount", () => {

@@ -228,6 +228,11 @@ export class WSLBackend implements IRunspaceBackend {
     return this.sessions.get(runspaceId);
   }
 
+  /** Let go of a PTY without ending it: its runspace lies in another folder now. */
+  forget(runspaceId: string): void {
+    this.sessions.delete(runspaceId);
+  }
+
   /**
    * Remove PTY session
    */

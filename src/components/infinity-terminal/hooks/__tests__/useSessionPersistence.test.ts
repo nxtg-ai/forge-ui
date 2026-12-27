@@ -465,6 +465,21 @@ describe("useSessionPersistence", () => {
       expect(result.current.state.projectRoot).toBe("/work/shop-b");
     });
 
+    it("names the folder of a project without an id, and connects no more when the page is gone", async () => {
+      const { result, unmount } = renderHook(() => useSessionPersistence({ folder: "/work/shop-a" }));
+      act(() => result.current.connect());
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      const { searchParams } = new URL((result.current.getWebSocket() as WebSocket).url);
+      expect([searchParams.get("folder"), searchParams.get("runspace")]).toEqual(["/work/shop-a", null]);
+      const { connect, getWebSocket } = result.current;
+      unmount();
+      connect(); // the late timer of the Reconnect button
+      await vi.runAllTimersAsync();
+      expect(getWebSocket()).toBeNull();
+    });
+
     it("should restore session from localStorage", async () => {
       const onSessionRestore = vi.fn();
 
