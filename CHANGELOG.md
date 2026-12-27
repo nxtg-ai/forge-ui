@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.26] - 2026-12-28
+
+forge-ui is a **Public preview**. **A command in the Terminal could run in the wrong project.** If you had the Terminal open and switched to another project, there or in another window, the header showed the new project while the shell was still the one of the old project. Now each project has its own shell. **Upgrade from v3.5.25.** Seen by clicks on v3.5.25; by reading, the code is the same since v3.0.0. If you use an older version, leave the Terminal and open it again after you switch the project.
+
+### The Terminal
+
+- After a switch the Terminal is in the folder of the project on screen. A line above it names the project and the folder.
+- When you switch back you get the old shell with its text. A command that ran there went on, and the Terminal says so.
+- A shell stays while a window of the dashboard is open, on whatever page, and ends 5 minutes after the last one has gone, also when a command runs in it. Before, it ended 5 minutes after you left the Terminal.
+- The server checks it too: a session of one project never opens under another.
+- When you end the shell with `exit` in a folder that is not in your list of projects, the next one works. Before, the Terminal stayed dead until you started forge-ui again.
+
+### Fixed
+
+- The Dashboard follows the mode that you choose in the header at once. It kept the old one until you left the page.
+- The letters beside the commands in the search (Ctrl+K) work, together with Alt: Alt+S runs the Status Report. They did nothing.
+
+### Changed
+
+- **The request limits are the same however you start forge-ui:** 2,000 requests, 100 changes and 50 sign-in requests a minute. We measured up to 118 requests a minute for one tab and 770 for six tabs with constant clicks. With `NODE_ENV=production` the limit was 300, so a few open tabs could stop the dashboard; without it, 5,000. `npm start` writes no log files, as before; they start with `NODE_ENV=production`.
+- On Windows forge-ui starts npm without a shell.
+- To install, clone the branch `stable`. It always has the newest full release.
+
 ## [3.5.25] - 2026-12-25
 
 forge-ui is a **Public preview**. **Several numbers on the screen were made up:** fixed numbers, random ones, or a full score for something that nobody had measured. Now a number is measured, or a person wrote it, or the screen says "not measured". **The health number of your project can change with this version, up or down,** although nothing in the project changed. **Upgrade from v3.5.23.** There is no release v3.5.24: its tag exists, but the last check of the package still asked for a health number where nothing can be measured, and stopped it. That check is the only change since the tag.
