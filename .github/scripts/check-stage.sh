@@ -62,9 +62,9 @@ README=README.md
 FINAL_B="The Forge plugin and orchestrator are in alpha. This dashboard, forge-ui, was not part of the pre-registered core-job test behind that stage and is still a public preview."
 if [ "$(sed -n 9p "$README" | tr -d '\r')" = "**Stage: $L.** $FINAL_B" ]; then ok "README line 9 is the ruled stage text"
 else bad "README line 9 is not '**Stage: $L.** ' + FINAL B"; fi
-# The install path clones the current release tag, so a release PR must move it with the version.
-VER=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -1)
-has  "$README" "git clone --branch v$VER https://github.com/nxtg-ai/forge-ui" "README clones the release tag v$VER"
+# The install path names no version: the release job moves the branch stable (move-stable.sh).
+has  "$README" "git clone --branch stable https://github.com/nxtg-ai/forge-ui" "README clones the branch stable"
+none "$README" "git clone --branch v[0-9]"                "README clones no fixed version"
 has  "$README" "img.shields.io/badge/stage-$SLUG-"        "README badge = stage-$SLUG"
 none "$README" "badge/stage-($OTHER_SLUGS)-"              "README has no other stage badge"
 has  "$README" "**Stage: $L.**"                            "README stage line"

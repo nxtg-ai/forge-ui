@@ -58,11 +58,13 @@ When you run long-lived AI coding sessions across a workstation, WSL2, or a seco
 ### Install & Run Standalone
 
 ```bash
-git clone --branch v3.5.25 https://github.com/nxtg-ai/forge-ui
+git clone --branch stable https://github.com/nxtg-ai/forge-ui
 cd forge-ui
 npm install
 npm run dev
 ```
+
+The branch `stable` is always the newest full release. For one fixed version, put its tag from the [releases page](https://github.com/nxtg-ai/forge-ui/releases) in the place of `stable`.
 
 The archive on the release page (`.tar.gz`, `.zip`) is the API server only: `npm start` in it serves no page. For the dashboard, use the clone above.
 

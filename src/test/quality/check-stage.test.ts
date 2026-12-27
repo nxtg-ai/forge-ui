@@ -3,7 +3,7 @@
  * Red controls for .github/scripts/check-stage.sh.
  *
  * NEXUS: forge-pm al:a984d7463ae70cd4 (check-stage reads forge-ui's own registry
- * row; README clones the release tag) and EMMA-SOUL Dx3 cc950597 (README line 9
+ * row; README clones the branch stable, DIRECTIVE-NXTG-20261227-01) and EMMA-SOUL Dx3 cc950597 (README line 9
  * is FINAL B, kept literal). Each mutation must turn the check red, so a pass
  * means "checked", not "skipped".
  */
@@ -98,12 +98,12 @@ describe("check-stage", () => {
     expect(run().code).toBe(1);
   });
 
-  it("is red when the README clone tag does not match package.json", () => {
-    const version = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf-8")).version;
-    edit("package.json", `"version": "${version}"`, '"version": "9.9.9"');
+  it("is red when the README clones one version and not the branch stable", () => {
+    edit("README.md", "git clone --branch stable", "git clone --branch v9.9.9");
     const { code, out } = run();
     expect(code).toBe(1);
-    expect(out).toContain("README clones the release tag v9.9.9");
+    expect(out).toMatch(/RED\s+README clones the branch stable/i);
+    expect(out).toMatch(/RED\s+README clones no fixed version/i);
   });
 
   // Under `set -o pipefail`, `tr | grep -q` turned a found string red when grep
