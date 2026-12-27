@@ -50,7 +50,7 @@ describe("CommandCenter", () => {
         name: "Status Check",
         description: "View current project status",
         category: "forge",
-        hotkey: "Ctrl+S",
+        hotkey: "s",
         icon: <div>Icon</div>,
       },
       {
@@ -292,7 +292,7 @@ describe("CommandCenter", () => {
       fireEvent.keyDown(window, { key: "k", metaKey: true });
 
       await waitFor(() => {
-        expect(screen.getByText("Ctrl+S")).toBeInTheDocument();
+        expect(screen.getByText("Alt+S")).toBeInTheDocument();
       });
     });
   });
@@ -593,6 +593,54 @@ describe("CommandCenter", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("command-center-modal")).not.toBeInTheDocument();
       });
+    });
+  });
+
+  // NEXUS: GoPMO 1.18.7.7.23. The letter beside a command was shown and did nothing.
+  describe("The letter beside a command", () => {
+    const open = (over: Partial<Command> = {}) => {
+      render(
+        <CommandCenter
+          onCommandExecute={mockOnCommandExecute}
+          availableCommands={[{ ...mockCommands[0], ...over }, ...mockCommands.slice(1)]}
+          projectContext={mockProjectContext}
+          isExecuting={false}
+        />
+      );
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    };
+
+    test("runs it with Alt, also where Alt types another letter", () => {
+      open();
+      fireEvent.keyDown(window, { key: "\u00df", code: "KeyS", altKey: true });
+      expect(mockOnCommandExecute.mock.calls).toEqual([["frg-status"]]);
+    });
+
+    test("does nothing without Alt, with AltGr, on a held key or for a command that the search left out", async () => {
+      open();
+      fireEvent.keyDown(window, { key: "s", code: "KeyS" });
+      fireEvent.keyDown(window, { key: "s", code: "KeyS", altKey: true, ctrlKey: true });
+      fireEvent.keyDown(window, { key: "s", code: "KeyS", altKey: true, repeat: true });
+      fireEvent.keyDown(window, { key: "x", code: "KeyX", altKey: true });
+      fireEvent.change(await screen.findByTestId("command-center-search-input"), { target: { value: "commit" } });
+      fireEvent.keyDown(window, { key: "s", code: "KeyS", altKey: true });
+      expect(mockOnCommandExecute).not.toHaveBeenCalled();
+    });
+
+    test("does nothing while the palette is closed", () => {
+      open();
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(window, { key: "s", code: "KeyS", altKey: true });
+      expect(mockOnCommandExecute).not.toHaveBeenCalled();
+    });
+
+    test("asks first when the command wants a yes", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      open({ requiresConfirmation: true });
+      fireEvent.keyDown(window, { key: "s", code: "KeyS", altKey: true });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(mockOnCommandExecute).not.toHaveBeenCalled();
+      confirm.mockRestore();
     });
   });
 

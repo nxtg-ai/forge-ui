@@ -38,7 +38,7 @@ import { useConnectionMessage } from "../hooks/useConnectionMessage";
 import { useCommandOutput } from "../hooks/useCommandOutput";
 import { wsManager } from "../services/ws-manager";
 import { apiFetch } from "../utils/api-fetch";
-import { EngagementProvider, useEngagement } from "../contexts/EngagementContext";
+import { useEngagement } from "../contexts/EngagementContext";
 import { useLayout } from "../contexts/LayoutContext";
 import type {
   Agent,
@@ -582,14 +582,12 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
   );
 };
 
-// Wrap with providers
+// The engagement mode is the one of the header: a provider of its own here kept the mode from before.
 const DashboardPage: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }) => {
   return (
-    <EngagementProvider>
-      <ToastProvider>
-        <LiveDashboard onOpenVision={onOpenVision} />
-      </ToastProvider>
-    </EngagementProvider>
+    <ToastProvider>
+      <LiveDashboard onOpenVision={onOpenVision} />
+    </ToastProvider>
   );
 };
 
