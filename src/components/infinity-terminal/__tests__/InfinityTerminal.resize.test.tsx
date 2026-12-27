@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor, act } from "@testing-library/react";
 import { InfinityTerminal } from "../InfinityTerminal";
+import { useSessionPersistence } from "../hooks/useSessionPersistence";
 
 // Storage for mock instances - populated in beforeEach
 const mocks = {
@@ -120,6 +121,23 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
     global.ResizeObserver = originalResizeObserver;
     global.requestAnimationFrame = originalRAF;
     vi.restoreAllMocks();
+  });
+
+  // NEXUS: GoPMO 1.18.7.7.23. Old text can hold questions, for example where the cursor is.
+  it("does not type the answers to old text into the shell", () => {
+    const socket = { readyState: WebSocket.OPEN, send: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const state = vi.mocked(useSessionPersistence)();
+    vi.mocked(useSessionPersistence).mockReturnValue({ ...state, getWebSocket: () => socket as unknown as WebSocket });
+    render(<InfinityTerminal />);
+    const receive = socket.addEventListener.mock.calls.find(([type]) => type === "message")![1];
+    const type = mocks.terminal.onData.mock.calls[0][0];
+    const typed = () => socket.send.mock.calls.map(([sent]) => JSON.parse(sent)).filter((sent) => sent.type === "input").map((sent) => sent.data);
+
+    receive({ data: JSON.stringify({ type: "output", data: "old\u001b[6n", replay: true }) });
+    type("\u001b[1;4R"); // xterm's answer, while it writes
+    mocks.terminal.write.mock.calls[0][1](); // the old text is written
+    type("ls");
+    expect(typed()).toEqual(["ls"]);
   });
 
   it("should create ResizeObserver on mount", () => {

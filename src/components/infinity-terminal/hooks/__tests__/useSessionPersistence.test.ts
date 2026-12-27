@@ -452,6 +452,19 @@ describe("useSessionPersistence", () => {
       expect(result.current.state.sessionName).toBe("forge-test-project");
     });
 
+    // NEXUS: GoPMO 1.18.7.7.23
+    it("asks for the shell of its project and takes the folder from the server", async () => {
+      const { result } = renderHook(() => useSessionPersistence({ projectId: "id-shop-b" }));
+      act(() => result.current.connect());
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      const ws = result.current.getWebSocket() as WebSocket;
+      expect(new URL(ws.url).searchParams.get("runspace")).toBe("id-shop-b");
+      act(() => ws.onmessage?.(new MessageEvent("message", { data: '{"type":"session","folder":"/work/shop-b"}' })));
+      expect(result.current.state.projectRoot).toBe("/work/shop-b");
+    });
+
     it("should restore session from localStorage", async () => {
       const onSessionRestore = vi.fn();
 

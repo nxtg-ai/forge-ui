@@ -8,6 +8,8 @@
 import { WebSocketServer, WebSocket } from "ws";
 import * as http from "http";
 import * as crypto from "crypto";
+import * as path from "path";
+import { readFileSync } from "fs";
 import type { RunspaceManager } from "../core/runspace-manager";
 import type { Runspace } from "../core/runspace";
 import { WSLBackend } from "../core/backends/wsl-backend";
@@ -27,11 +29,17 @@ interface PtyHandle {
     write: (data: string) => void;
     resize: (cols: number, rows: number) => void;
     kill: () => void;
+    pid?: number;
+    /** The name of the program in front. */
+    process?: string;
   };
 }
 
 interface TerminalSession {
+  /** What the backend keeps this session's PTY under. */
   runspaceId: string;
+  /** The project's folder, where the PTY was started. A session never leaves it. */
+  folder: string;
   sessionId: string;
   ws: WebSocket | null;
   pty: PtyHandle;
@@ -41,10 +49,14 @@ interface TerminalSession {
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   scrollbackBuffer: string[];
   scrollbackSize: number;
+  /** The client has not said "ready" yet: what comes meanwhile is part of the text it gets then. */
+  textPending: boolean;
+  /** A command ran when the client left. */
+  ranAtClose: boolean;
   authToken: string;
 }
 
-// How long to keep a PTY alive after WebSocket disconnects (5 minutes)
+// How long to keep a PTY alive after the last window of the dashboard has gone (5 minutes)
 // Overridable for tests only (FORGE_TERMINAL_KEEPALIVE_MS); 5 minutes otherwise.
 const SESSION_KEEPALIVE_MS = Number(process.env.FORGE_TERMINAL_KEEPALIVE_MS) || 5 * 60 * 1000;
 // Max scrollback buffer size in bytes (~100KB)
@@ -69,6 +81,33 @@ const DANGEROUS_COMMANDS = [
   /curl.*\|\s*bash/,  // Pipe to bash
   /nc.*-e\s+\/bin\/(ba)?sh/,  // Netcat reverse shells
 ];
+
+/**
+ * Whether a program runs in front of the shell. On Linux by the terminal's process group, because a
+ * script has the shell's own name; elsewhere by the name. Windows does not tell, so it says no.
+ */
+function commandRuns({ pty }: PtyHandle): boolean {
+  if (process.platform === "linux" && pty.pid) {
+    try {
+      const stat = readFileSync(`/proc/${pty.pid}/stat`, "utf-8");
+      const inFront = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
+      return inFront > 0 && inFront !== pty.pid;
+    } catch {
+      return false; // the shell has ended
+    }
+  }
+  if (process.platform === "win32" || !pty.process) return false;
+  const name = (program: string) => path.basename(program).replace(/^-/, "");
+  return name(pty.process) !== name(process.env.SHELL || "/bin/bash");
+}
+
+/** What became of the command that ran when the last client of this shell left. Told once. */
+function whatWentOn(same: TerminalSession[]): "running" | "ended" | undefined {
+  const left = same.length > 0 && same.every((s) => !s.ws) && same.some((s) => s.ranAtClose);
+  for (const session of same) session.ranAtClose = false;
+  if (!left) return undefined;
+  return commandRuns(same[0].pty) ? "running" : "ended";
+}
 
 /**
  * Generate secure authentication token
@@ -133,6 +172,8 @@ function isDangerousCommand(command: string): boolean {
 export function createPTYBridge(
   server: http.Server,
   runspaceManager: RunspaceManager,
+  /** Whether a window of the dashboard is open, on whatever page. */
+  windowOpen: () => boolean = () => false,
 ) {
   // Security: Periodic cleanup of expired tokens
   const tokenCleanupInterval = setInterval(() => {
@@ -192,13 +233,21 @@ export function createPTYBridge(
    * Does NOT register PTY onData/onExit — those are registered once at session creation
    * and read from session.ws which gets swapped on reattach.
    */
-  function wireWebSocket(ws: WebSocket, session: TerminalSession, pendingScrollback?: string) {
+  function wireWebSocket(ws: WebSocket, session: TerminalSession) {
+    const sendText = () => {
+      if (!session.textPending || session.ws !== ws) return;
+      session.textPending = false;
+      // "replay": the answers that a terminal gives to old text must not reach the shell again.
+      ws.send(JSON.stringify({ type: "output", data: session.scrollbackBuffer.join(""), replay: true }));
+    };
+
     // Forward WebSocket messages to PTY
     ws.on("message", (message: Buffer) => {
       try {
         const data = JSON.parse(message.toString());
         switch (data.type) {
           case "input": {
+            sendText(); // a client that never says "ready" still gets the text
             const input: string = data.data;
             session.commandBuffer += input;
 
@@ -227,10 +276,7 @@ export function createPTYBridge(
             break;
           case "ready":
             // Client signals its message handler is attached — safe to send scrollback
-            if (pendingScrollback) {
-              ws.send(JSON.stringify({ type: "output", data: pendingScrollback }));
-              pendingScrollback = undefined;
-            }
+            sendText();
             break;
         }
       } catch (error) {
@@ -248,18 +294,29 @@ export function createPTYBridge(
       logger.info(`[PTY Bridge] WebSocket closed for session ${session.sessionId}, keeping PTY alive`);
       session.ws = null;
 
-      session.cleanupTimer = setTimeout(() => {
-        logger.info(`[PTY Bridge] Session ${session.sessionId} timed out, cleaning up`);
-        releaseSession(session);
-        // Default-shell and runspace sessions can share one PTY. Killing it here
+      // Who switches to another project comes back to the shell with its text and its running command. So it
+      // stays while a window of the dashboard is open, and its time begins when the last one has gone.
+      session.ranAtClose = commandRuns(session.pty);
+      let since = Date.now();
+      const step = SESSION_KEEPALIVE_MS / 5;
+      const check = () => {
+        // The sessions of one project share one PTY. Killing it here
         // would end every other tab's live terminal 5 minutes after a reload
         // (DIRECTIVE-NXTG-20261014-15 review). Kill only the last user's PTY.
-        const shared = [...sessions.values()].some((s) => s.pty === session.pty);
+        const shared = [...sessions.values()].some((s) => s !== session && s.pty === session.pty);
+        if (!shared && windowOpen()) since = Date.now();
+        if (Date.now() - since < SESSION_KEEPALIVE_MS - step / 2) {
+          session.cleanupTimer = setTimeout(check, step);
+          return;
+        }
+        logger.info(`[PTY Bridge] Session ${session.sessionId} timed out, cleaning up`);
+        releaseSession(session);
         if (!shared) {
           session.pty.pty.kill();
           wslBackend.removeSession(session.runspaceId);
         }
-      }, SESSION_KEEPALIVE_MS);
+      };
+      session.cleanupTimer = setTimeout(check, step);
     });
 
     // ws always emits "close" after "error", and the close handler starts the
@@ -302,6 +359,16 @@ export function createPTYBridge(
       const requestedSessionId = url.searchParams.get("sessionId");
       const authToken = url.searchParams.get("token");
 
+      // The project that the shell is for: the one the page shows, else the open one. A session belongs to
+      // its folder. A known session id together with another project gets that project's shell, never the
+      // old one: a command would run in the wrong project (NEXUS: GoPMO 1.18.7.7.23).
+      const runspace: Runspace | null = (runspaceId
+        ? runspaceManager.getRunspace(runspaceId)
+        : runspaceManager.getActiveRunspace()) ?? null;
+      const folder = runspaceId && !runspace ? null : runspace?.path ?? process.cwd();
+      const known = requestedSessionId ? sessions.get(requestedSessionId) : undefined;
+      const existingSession = known?.folder === folder ? known : undefined;
+
       // Security: which token a connection needs depends on whether its
       // session exists (DIRECTIVE-NXTG-20261014-15). The upgrade itself already
       // required the per-install secret (authorize() above).
@@ -318,7 +385,7 @@ export function createPTYBridge(
       // The reattach check used to run first for ANY sessionId + token, so a
       // first visit (client-generated sessionId + bootstrap token) was always
       // rejected as "Invalid or expired auth token".
-      if (requestedSessionId && sessions.has(requestedSessionId)) {
+      if (existingSession) {
         const tokenData = authToken ? authTokens.get(authToken) : undefined;
         const reattachTokenOk =
           tokenData !== undefined &&
@@ -341,9 +408,10 @@ export function createPTYBridge(
 
       // --- REATTACH to existing session ---
       if (requestedSessionId) {
-        const existingSession = sessions.get(requestedSessionId);
         if (existingSession) {
           logger.info(`[PTY Bridge] Reattaching to session: ${requestedSessionId}`);
+
+          const wentOn = whatWentOn([existingSession]); // before the new connection takes its place
 
           // Cancel cleanup timer
           if (existingSession.cleanupTimer) {
@@ -366,19 +434,19 @@ export function createPTYBridge(
             sessionId: requestedSessionId,
             token: existingSession.authToken,
             restored: true,
+            folder,
+            wentOn,
           }));
 
-          // Collect scrollback — will be sent when client sends "ready" message
-          const scrollback = existingSession.scrollbackBuffer.length > 0
-            ? existingSession.scrollbackBuffer.join("")
-            : undefined;
+          // The scrollback is sent when the client sends its "ready" message
+          existingSession.textPending = existingSession.scrollbackBuffer.length > 0;
 
           // Wire new WebSocket (message forwarding + close/error handlers)
-          wireWebSocket(ws, existingSession, scrollback);
+          wireWebSocket(ws, existingSession);
 
           return;
         } else {
-          logger.info(`[PTY Bridge] Session ${requestedSessionId} not found, creating new`);
+          logger.info(`[PTY Bridge] Session ${requestedSessionId} ${known ? "is of another project" : "not found"}, creating new`);
         }
       }
 
@@ -391,61 +459,60 @@ export function createPTYBridge(
         return;
       }
 
-      let runspace: Runspace | null | undefined = null;
-      let useDefaultShell = false;
-
-      if (runspaceId) {
-        runspace = runspaceManager.getRunspace(runspaceId);
-        if (!runspace) {
-          logger.error(`[PTY Bridge] Runspace not found: ${runspaceId}`);
-          ws.send(JSON.stringify({ type: "error", data: `Runspace not found: ${runspaceId}` }));
-          ws.close();
-          return;
-        }
-      } else {
-        runspace = runspaceManager.getActiveRunspace();
-        if (!runspace) {
-          logger.info("[PTY Bridge] No active runspace, using default shell mode");
-          useDefaultShell = true;
-        }
+      if (folder === null) {
+        logger.error(`[PTY Bridge] Runspace not found: ${runspaceId}`);
+        ws.send(JSON.stringify({ type: "error", data: `Runspace not found: ${runspaceId}` }));
+        ws.close();
+        return;
       }
+
+      // The project's shell, when it still runs, with its text. By folder: the folder that forge-ui was
+      // started in has a shell before it is in the list of projects.
+      const same = [...sessions.values()].filter((s) => s.folder === folder);
+      const open = same.sort((p, q) => q.scrollbackSize - p.scrollbackSize)[0];
+      const wentOn = whatWentOn(same);
 
       let ptySession: PtyHandle;
 
-      if (useDefaultShell) {
-        logger.info("[PTY Bridge] Creating default PTY session");
-        ptySession = await wslBackend.createDefaultPTY();
+      if (open) {
+        ptySession = open.pty;
+      } else if (runspace) {
+        logger.info(`[PTY Bridge] Attaching PTY to runspace: ${runspace.displayName} (${runspace.id})`);
+        ptySession = await wslBackend.attachPTY(runspace);
       } else {
-        logger.info(`[PTY Bridge] Attaching PTY to runspace: ${runspace!.displayName} (${runspace!.id})`);
-        ptySession = await wslBackend.attachPTY(runspace!);
+        logger.info("[PTY Bridge] No active runspace, creating default PTY session");
+        ptySession = await wslBackend.createDefaultPTY();
       }
 
       // A server-generated session id is cryptographically random. A client-
       // supplied one is not: the browser makes it with Math.random
       // (useSessionPersistence.ts). It is not a secret; access is gated by the
       // install secret on the upgrade plus the tokens checked above.
-      const sessionId = requestedSessionId || generateSessionId();
+      const sessionId = (!known && requestedSessionId) || generateSessionId();
 
       // Security: Generate auth token for this session
       const newAuthToken = generateAuthToken();
       authTokens.set(newAuthToken, { sessionId, createdAt: Date.now() });
 
       const session: TerminalSession = {
-        runspaceId: runspace?.id || "default",
+        runspaceId: open?.runspaceId ?? runspace?.id ?? "default",
+        folder,
         sessionId,
         ws,
         pty: ptySession,
         commandBuffer: "",
         cleanupTimer: null,
-        scrollbackBuffer: [],
-        scrollbackSize: 0,
+        scrollbackBuffer: [...(open?.scrollbackBuffer ?? [])],
+        scrollbackSize: open?.scrollbackSize ?? 0,
+        textPending: (open?.scrollbackSize ?? 0) > 0,
+        ranAtClose: false,
         authToken: newAuthToken,
         ptyListeners: [],
       };
       sessions.set(sessionId, session);
 
       // Send session info with auth token
-      ws.send(JSON.stringify({ type: "session", sessionId, token: newAuthToken, restored: false }));
+      ws.send(JSON.stringify({ type: "session", sessionId, token: newAuthToken, restored: false, hasText: session.textPending, folder, wentOn }));
 
       // PTY output → active WebSocket (registered ONCE, reads session.ws on each call)
       session.ptyListeners.push(ptySession.pty.onData((data: string) => {
@@ -453,7 +520,7 @@ export function createPTYBridge(
         appendScrollback(session, data);
 
         const currentWs = session.ws;
-        if (currentWs && currentWs.readyState === WebSocket.OPEN) {
+        if (currentWs && currentWs.readyState === WebSocket.OPEN && !session.textPending) {
           const enrichedData = interceptOutput(data, currentWs);
           currentWs.send(JSON.stringify({ type: "output", data: enrichedData }));
         }
@@ -471,9 +538,8 @@ export function createPTYBridge(
           currentWs.close();
         }
         releaseSession(session);
-        if (runspace) {
-          wslBackend.removeSession(runspace.id);
-        }
+        // Also the shell of a folder that is no project yet: it stayed, and the next one was dead at once.
+        wslBackend.removeSession(session.runspaceId);
       }));
 
       // Wire WebSocket (message forwarding + close/error handlers)

@@ -261,7 +261,11 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
       {/* Infinity Terminal View - full-width with own AppShell */}
       {currentView === "infinity-terminal" && (
         <Suspense fallback={<LazyLoadFallback />}>
-          <InfinityTerminalView onNavigate={(viewId) => setCurrentView(viewId)} />
+          <InfinityTerminalView
+            onNavigate={(viewId) => setCurrentView(viewId)}
+            projectId={activeRunspace?.id}
+            folder={props.openFolder}
+          />
         </Suspense>
       )}
 

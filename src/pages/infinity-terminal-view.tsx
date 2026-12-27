@@ -37,13 +37,14 @@ import { useToast } from "../components/feedback/ToastSystem";
 import { AppShell } from "../components/layout";
 import { useLayout } from "../contexts/LayoutContext";
 import type { KeyboardShortcut } from "../components/ui/KeyboardShortcutsHelp";
+import { folderName } from "../hooks/useProjects";
 
-// Check for stored session
-function getLastSession() {
+// Check for a stored session of this project
+function getLastSession(folder: string) {
   try {
     const stored = localStorage.getItem("infinity-terminal-sessions");
     if (!stored) return null;
-    const sessions = JSON.parse(stored);
+    const sessions = JSON.parse(stored).filter((s: { projectRoot?: string }) => s.projectRoot === folder);
     return sessions.length > 0 ? sessions[sessions.length - 1] : null;
   } catch {
     return null;
@@ -52,9 +53,12 @@ function getLastSession() {
 
 interface InfinityTerminalViewProps {
   onNavigate?: (viewId: string) => void;
+  /** The open project, and its folder. */
+  projectId?: string;
+  folder?: string;
 }
 
-const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate }) => {
+const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate, projectId, folder = "" }) => {
   const { toast } = useToast();
 
   // Use centralized layout context for panel state
@@ -82,12 +86,12 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate 
 
   // Check for previous session on mount
   useEffect(() => {
-    const session = getLastSession();
+    const session = getLastSession(folder);
     if (session && !sessionRestored) {
       setLastSession(session);
       setShowRestoreModal(true);
     }
-  }, [sessionRestored]);
+  }, [sessionRestored, folder]);
 
   const handleSessionRestore = useCallback(
     (sessionId: string) => {
@@ -230,8 +234,24 @@ const InfinityTerminalView: React.FC<InfinityTerminalViewProps> = ({ onNavigate 
       >
         {/* Terminal Content */}
         <div className="flex-1 min-h-0 bg-black flex flex-col" data-testid="infinity-terminal-view">
+          {terminalState?.projectRoot && (
+            <div className="px-3 py-1 text-xs text-gray-400 border-b border-gray-800" data-testid="terminal-folder">
+              <p className="truncate" title={terminalState.projectRoot}>
+                Shell of <strong className="text-gray-200">{folderName(terminalState.projectRoot)}</strong>, opened in{" "}
+                <span className="font-mono">{terminalState.projectRoot}</span>
+              </p>
+              {terminalState.wentOn && (
+                <p className="text-green-400">
+                  The command that ran here went on while you were away.{terminalState.wentOn === "ended" && " It has ended."}
+                </p>
+              )}
+            </div>
+          )}
+          {/* One shell for each project: another folder is another terminal, never the old connection. */}
           <InfinityTerminal
-            projectName="nxtg-forge-v3"
+            key={folder}
+            projectName={folderName(folder) || "project"}
+            projectId={projectId}
             layout="default"
             onSessionRestore={handleSessionRestore}
             onConnectionChange={handleConnectionChange}

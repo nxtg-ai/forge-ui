@@ -15,6 +15,8 @@ export interface SessionState {
   error: string | null;
   layout: string;
   projectRoot: string;
+  /** What became of the command that ran here when this project was left. */
+  wentOn?: "running" | "ended";
   createdAt: Date | null;
   lastActivity: Date | null;
   reconnectAttempts: number;
@@ -43,6 +45,8 @@ const DEFAULT_CONFIG: SessionConfig = {
 
 interface UseSessionPersistenceOptions {
   projectName?: string;
+  /** The project that the shell is for. Without it the server takes the open one. */
+  projectId?: string;
   layout?: string;
   config?: Partial<SessionConfig>;
   onSessionRestore?: (sessionId: string) => void;
@@ -67,6 +71,7 @@ export function useSessionPersistence(
 ) {
   const {
     projectName = "nxtg-forge",
+    projectId,
     layout = "default",
     config: userConfig = {},
     onSessionRestore,
@@ -184,9 +189,12 @@ export function useSessionPersistence(
     if (authToken) {
       params.set("token", authToken);
     }
+    if (projectId) {
+      params.set("runspace", projectId);
+    }
     const queryString = params.toString();
     return queryString ? `${base}?${queryString}` : base;
-  }, [config.wsPath]);
+  }, [config.wsPath, projectId]);
 
   // Alias for backward compatibility
   const getTtydUrl = getWsUrl;
@@ -268,6 +276,9 @@ export function useSessionPersistence(
             const message = JSON.parse(event.data);
             if (message?.type === "error" && typeof message.data === "string") {
               serverErrorRef.current = message.data;
+            } else if (message?.type === "session" && typeof message.folder === "string") {
+              // The folder as the server says it, not as the page thinks.
+              setState((prev) => ({ ...prev, projectRoot: message.folder, wentOn: message.wentOn }));
             }
           } catch {
             // Not JSON: terminal output, handled by the component.

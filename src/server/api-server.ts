@@ -546,7 +546,7 @@ server.listen(PORT, HOST, async () => {
   });
   logger.info("RunspaceManager initialized");
 
-  createPTYBridge(server, runspaceManager);
+  createPTYBridge(server, runspaceManager, () => clients.size > 0);
   logger.info(`PTY Bridge initialized at ws://localhost:${PORT}/terminal`);
 
   // Load, migrate, or seed governance state (BEFORE the watcher so the file
