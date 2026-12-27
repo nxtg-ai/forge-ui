@@ -15,12 +15,12 @@ stop() { echo "::error::$BRANCH was not moved: $1"; exit 1; }
 state=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '"draft=\(.draft) prerelease=\(.prerelease)"') || stop "there is no public release $TAG"
 [ "$state" = "draft=false prerelease=false" ] || stop "$TAG is not a public full release ($state)"
 
-git fetch --quiet origin "refs/tags/$TAG"
+git fetch --quiet origin "refs/tags/$TAG" || stop "the tag $TAG could not be fetched"
 new=$(git rev-parse --verify --quiet 'FETCH_HEAD^{commit}') || stop "the tag $TAG has no commit"
-old=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+old=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1) || stop "the branch could not be read"
 if [ -n "$old" ]; then
   [ "$old" != "$new" ] || { echo "$BRANCH is already at $TAG ($new)"; exit 0; }
-  git fetch --quiet origin "refs/heads/$BRANCH"
+  git fetch --quiet origin "refs/heads/$BRANCH" || stop "the branch could not be fetched"
   if git merge-base --is-ancestor "$new" "$old"; then echo "$BRANCH stays at $old: $TAG is older"; exit 0; fi
   git merge-base --is-ancestor "$old" "$new" || stop "$TAG ($new) does not come after $old"
 fi
