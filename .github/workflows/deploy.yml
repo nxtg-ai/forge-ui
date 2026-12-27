@@ -228,6 +228,31 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ============================================
+  # `git clone --branch stable` gives the newest full release
+  # ============================================
+  # A job of its own, after the release is public: when it fails, the run is red and the release stays.
+  # `release` does not run on a dry run, so neither does this.
+  move-stable:
+    needs: [build, release]
+    if: ${{ !inputs.dry_run && !inputs.prerelease && !contains(needs.build.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Move the branch stable to the released commit
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/move-stable.sh "$VERSION"
+
+  # ============================================
   # Smoke-test the archive BEFORE it is released
   # ============================================
   smoke-test:
