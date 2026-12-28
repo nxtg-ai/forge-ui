@@ -216,12 +216,14 @@ async function handleWSMessage(ws: WebSocket, message: Record<string, unknown>) 
       ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
       break;
 
-    case "state.update":
+    case "state.update": {
+      const updates = message.payload as Record<string, unknown>;
       // A page of an older version sends the same again after every answer: no save and no answer then.
-      if (!stateManager.differs(message.payload as Record<string, unknown>)) break;
-      await stateManager.updateState(message.payload as Record<string, unknown>);
+      if (!stateManager.differs(updates)) break;
+      await stateManager.updateState(updates);
       broadcast("state.update", stateManager.getState());
       break;
+    }
 
     case "command.execute": {
       const result = await orchestrator.executeCommand(message.payload as string);
