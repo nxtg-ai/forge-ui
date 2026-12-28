@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.27] - 2026-12-28
+
+forge-ui is a **Public preview**. **An open dashboard wrote to your disk all the time.** With one window that nobody touched, it saved its small state file 120 to 280 times a second. In a new project that is about 1 to 2 GB an hour. **Upgrade, start forge-ui again and load every open page again.** Now it saves when something changes, and an open window that nobody touches saves nothing.
+
+We measured this on v3.5.25 and v3.5.26, eight times for 20 seconds, and saw no difference between the two. By reading, not by test, it is so since v3.0.0. As far as we have seen, nobody lost data by it.
+
+### Fixed
+
+- **The page and the server no longer keep each other busy.** The page sent your mode (CEO, Engineer and so on) after every answer of the server, and the server saved it and answered again. When two windows stand on different modes, the last change counts. Load old pages again: a page of an older version still sends its old mode, and two of them on different modes would go on like before.
+- **forge-ui does not make a project folder again that you moved or deleted.** Before, it made the old path anew within a minute, with its own `.claude/state` files in it. Now a line above every page says that the folder is not there any more, and nothing is saved in it until it is back. What forge-ui keeps for itself, for example your mode, is in the folder where you started it and is still saved there.
+- The Agents tab, with the worker pool on, shows how many runs of a worker worked. A task that is tried again counts for each try. Before, it said 75 % for every worker, whatever had happened, and called it confidence. It says "not measured" until a run has ended. The lines between the workers are gone: they only joined neighbours in the list, and no handoff is measured yet.
+- The search (Ctrl+K) shows the name of the open project as the header does. For a folder that is not in your list, where the header says "No Project", it shows the name of the folder. Before, it said "unknown" for a project without a `package.json`.
+- Two quick clicks on Reconnect in the Terminal open one connection, also when the server answers slowly. They could open two.
+
 ## [3.5.26] - 2026-12-28
 
 forge-ui is a **Public preview**. **A command in the Terminal could run in the wrong project.** If you had the Terminal open and switched to another project, there or in another window, the header showed the new project while the shell was still the one of the old project. Now each project has its own shell. **Upgrade from v3.5.25.** Seen by clicks on v3.5.25; by reading, the code is the same since v3.0.0. If you use an older version, leave the Terminal and open it again after you switch the project.

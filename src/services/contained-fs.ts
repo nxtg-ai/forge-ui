@@ -148,14 +148,14 @@ async function withDirInside<T>(
   create: boolean,
   use: (dir: HeldDir) => Promise<T>,
 ): Promise<T | null> {
-  // The project root itself is the configured folder, so it is trusted and may be created.
-  if (create) await fs.mkdir(root, { recursive: true });
   let rootReal: string;
   try {
     rootReal = await fs.realpath(root);
   } catch (error) {
-    if (!create && errnoCode(error) === "ENOENT") return null;
-    throw error;
+    if (errnoCode(error) !== "ENOENT") throw error;
+    if (!create) return null;
+    // The project folder itself is never made: a project that was moved away would come back empty.
+    throw Object.assign(new Error(`The project folder is not there any more: ${root}`), { code: "ENOENT" });
   }
   const parts = relParts(relDir);
   const real = path.join(rootReal, ...parts);

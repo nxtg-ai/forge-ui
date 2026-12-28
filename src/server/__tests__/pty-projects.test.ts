@@ -22,13 +22,27 @@ const tokens = vi.hoisted(() => new Set<string>());
 vi.mock("../routes/features", () => ({ consumeWSAuthToken: (token?: string) => tokens.delete(token ?? "") }));
 vi.unmock("fs");
 vi.unmock("node:fs");
+// The real one. node-pty reports the end of a shell from a thread of its own, and aborts the whole test
+// run when the worker has closed by then. So each test waits until its shells are gone.
+const shells = vi.hoisted(() => new Set<number>());
+vi.mock("node-pty", async (real) => {
+  const pty = await real<typeof import("node-pty")>();
+  return {
+    ...pty,
+    spawn: (...how: Parameters<typeof pty.spawn>) => {
+      const shell = pty.spawn(...how);
+      shells.add(shell.pid);
+      return shell;
+    },
+  };
+});
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 import { cleanupPTYBridge, createPTYBridge } from "../pty-bridge";
 import type { RunspaceManager } from "../../core/runspace-manager";
 
 // Real shells on a busy machine.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 interface Project { id: string; path: string; realPath: string; displayName: string; name: string }
 let base: string;
@@ -46,6 +60,15 @@ const until = async (what: string, check: () => boolean) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`waited for: ${what}`);
+};
+
+const alive = (shell: number) => {
+  try {
+    process.kill(shell, 0);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 beforeEach(async () => {
@@ -69,6 +92,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const client of clients.splice(0)) client.terminate();
   cleanupPTYBridge();
+  // By the process and not by onExit, which did not come twice on a busy machine.
+  for (const shell of shells) await until("the end of a shell", () => !alive(shell));
+  shells.clear();
+  await new Promise((resolve) => setTimeout(resolve, 50)); // node-pty's thread hands its last report over
   await new Promise<void>((resolve) => wss.close(() => resolve()));
   await new Promise<void>((resolve) => server.close(() => resolve()));
   fs.rmSync(base, { recursive: true, force: true });
@@ -219,15 +246,6 @@ describe("the Terminal's shell belongs to one project", () => {
     await back.leave(); // now without a command, so there is nothing to tell
     expect((await terminal({ sessionId: "four", ...A })).session().wentOn).toBeUndefined();
   });
-
-  const alive = (shell: number) => {
-    try {
-      process.kill(shell, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   it("says on return whether the command that went on still runs", async () => {
     const start = async (line: string) => {

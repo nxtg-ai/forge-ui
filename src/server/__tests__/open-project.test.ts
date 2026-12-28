@@ -79,6 +79,8 @@ async function startInA() {
   };
 }
 let server: Awaited<ReturnType<typeof startInA>>;
+let rounds: Promise<void> = Promise.resolve();
+let over = false;
 
 beforeEach(async () => {
   // The loops here save more often than the limit for a minute allows; the limit has tests of its own.
@@ -89,7 +91,11 @@ beforeEach(async () => {
   }
   server = await startInA();
 });
-afterEach(() => {
+afterEach(async () => {
+  // A test that ran into its time limit goes on. The next one uses the same folders, so wait for its last round.
+  over = true;
+  await rounds.catch(() => undefined);
+  over = false;
   for (const name of fs.readdirSync(HOME)) fs.rmSync(path.join(HOME, name), { recursive: true, force: true });
 });
 
@@ -155,12 +161,15 @@ describe("the project that is open", () => {
 });
 
 /** Run `second` after a different number of steps of `first`, so that it meets it at every point. */
-async function atEveryPoint(run: (wait: () => Promise<void>, at: string) => Promise<void>) {
-  for (let ticks = 0; ticks < 40; ticks++) {
-    await run(async () => {
-      for (let i = 0; i < ticks; i++) await new Promise((next) => setImmediate(next));
-    }, `after ${ticks} ticks`);
-  }
+function atEveryPoint(run: (wait: () => Promise<void>, at: string) => Promise<void>) {
+  rounds = (async () => {
+    for (let ticks = 0; ticks < 40 && !over; ticks++) {
+      await run(async () => {
+        for (let i = 0; i < ticks; i++) await new Promise((next) => setImmediate(next));
+      }, `after ${ticks} ticks`);
+    }
+  })();
+  return rounds;
 }
 
 /** Stop the first call of a method until it is let go, and say when it got there. */

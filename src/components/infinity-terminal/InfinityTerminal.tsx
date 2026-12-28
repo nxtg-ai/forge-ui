@@ -285,9 +285,12 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   }, [sessionState.connected, getWebSocket, sessionState.sessionName]);
 
   // Handle reconnect
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reconnectTimer.current), []);
   const handleReconnect = useCallback(() => {
     disconnect();
-    setTimeout(() => {
+    clearTimeout(reconnectTimer.current); // a second click within the half second takes the place of the first
+    reconnectTimer.current = setTimeout(() => {
       connect();
       if (xtermRef.current) {
         xtermRef.current.writeln("\x1b[33m⟳ Reconnecting...\x1b[0m");

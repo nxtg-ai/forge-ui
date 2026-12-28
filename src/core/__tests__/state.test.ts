@@ -718,6 +718,16 @@ describe("StateManager", () => {
       expect(updated.currentTasks[0].id).toBe("task-1");
     });
 
+    // NEXUS: GoPMO 1.18.7.7.38. The server saves and answers only when this says yes.
+    it("knows whether updates would change anything", async () => {
+      const mode = { engagementMode: "ceo" } as Parameters<typeof manager.differs>[0];
+      expect(manager.differs(mode)).toBe(true);
+      await manager.updateState(mode);
+      expect(manager.differs(mode)).toBe(false);
+      expect(manager.differs({ ...mode, currentTasks: [createTestTask("task-1")] })).toBe(true);
+      expect(manager.differs({})).toBe(false);
+    });
+
     it("should update timestamp", async () => {
       const oldTimestamp = manager.getCurrentState()?.timestamp;
       await new Promise((resolve) => setTimeout(resolve, 10));

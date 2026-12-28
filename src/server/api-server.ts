@@ -33,6 +33,7 @@ import { ComplianceService } from "../services/compliance-service";
 import { inTurn, lastTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
 import { openWindows } from "./open-windows";
+import { watchOpenFolder } from "./open-folder-watch";
 import {
   initSentryServer,
   captureException,
@@ -215,10 +216,14 @@ async function handleWSMessage(ws: WebSocket, message: Record<string, unknown>) 
       ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
       break;
 
-    case "state.update":
-      await stateManager.updateState(message.payload as Record<string, unknown>);
+    case "state.update": {
+      const updates = message.payload as Record<string, unknown>;
+      // A page of an older version sends the same again after every answer: no save and no answer then.
+      if (!stateManager.differs(updates)) break;
+      await stateManager.updateState(updates);
       broadcast("state.update", stateManager.getState());
       break;
+    }
 
     case "command.execute": {
       const result = await orchestrator.executeCommand(message.payload as string);
@@ -548,6 +553,7 @@ server.listen(PORT, HOST, async () => {
     await runspaceManager.openStartFolder(projectRoot);
   });
   logger.info("RunspaceManager initialized");
+  watchOpenFolder(() => ctx.projectRoot, () => broadcast("runspace.updated", runspaceManager.getActiveRunspace() ?? null));
 
   createPTYBridge(server, runspaceManager, windows.last);
   logger.info(`PTY Bridge initialized at ws://localhost:${PORT}/terminal`);

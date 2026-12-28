@@ -50,7 +50,7 @@ interface CommandMessage {
 
 // ============= Main Component =============
 
-const CommandView: React.FC = () => {
+const CommandView: React.FC<{ projectName?: string }> = ({ projectName }) => {
   const { toast } = useToast();
 
   // Layout management from centralized context
@@ -101,7 +101,7 @@ const CommandView: React.FC = () => {
     }
 
     return {
-      name: forgeStatus.project.name,
+      name: projectName || null, // the open project, as the app calls it
       phase: projectState.phase,
       activeAgents: projectState.activeAgents.length,
       pendingTasks: forgeStatus.governance.tasksPending,
@@ -112,7 +112,7 @@ const CommandView: React.FC = () => {
         ? new Date(forgeStatus.timestamp)
         : null,
     };
-  }, [forgeStatus, projectState]);
+  }, [forgeStatus, projectState, projectName]);
 
   // WebSocket connection
   const { connectionState, isConnected, sendMessage, messages, clearMessages } = useRealtimeConnection({
@@ -342,10 +342,10 @@ const CommandView: React.FC = () => {
 };
 
 // Wrap with providers
-const CommandPage: React.FC = () => {
+const CommandPage: React.FC<{ projectName?: string }> = ({ projectName }) => {
   return (
     <ToastProvider>
-      <CommandView />
+      <CommandView projectName={projectName} />
     </ToastProvider>
   );
 };

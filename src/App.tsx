@@ -15,6 +15,7 @@ import {
 import { apiClient } from "./services/api-client";
 import { apiFetch } from "./utils/api-fetch";
 import type {
+  AutomationLevel,
   EngagementMode,
   Architect,
   Command,
@@ -254,6 +255,13 @@ function IntegratedApp() {
     },
   ];
 
+  // Once when the state is there, then when the mode changes. A new function on each render sent it after
+  // every answer of the server, which answered again: 120 to 280 a second, each one a save.
+  const stateIsThere = Boolean(forge.projectState.projectState);
+  const sendMode = useCallback((mode: EngagementMode, automation: AutomationLevel) => {
+    if (stateIsThere) apiClient.sendWSMessage("state.update", { engagementMode: mode, automationLevel: automation });
+  }, [stateIsThere]);
+
   // Show loading state
   if (forge.isLoading) {
     return <LoadingOverlay />;
@@ -262,15 +270,7 @@ function IntegratedApp() {
   return (
     <LayoutProvider>
       <EngagementProvider
-        onModeChange={(mode, automation) => {
-          // Sync to backend when mode changes
-          if (forge.projectState.projectState) {
-            apiClient.sendWSMessage("state.update", {
-              engagementMode: mode,
-              automationLevel: automation,
-            });
-          }
-        }}
+        onModeChange={sendMode}
       >
         <AppContent
         currentView={currentView}
@@ -303,6 +303,8 @@ function IntegratedApp() {
         loadRunspaces={projects.reload}
         openFolder={projects.openFolder}
         openFolderListed={projects.openFolderListed}
+        openFolderGone={projects.openFolderGone}
+        openName={projects.openName}
         showNewProject={showNewProject}
         setShowNewProject={setShowNewProject}
         handleProjectCreate={projects.create}

@@ -67,11 +67,17 @@ describe("CheckpointManager", () => {
     });
 
     it("should return Ok result", async () => {
-      const newManager = new CheckpointManager(
-        path.join(testProjectPath, "new"),
-      );
-      const result = await newManager.initialize();
+      const project = path.join(testProjectPath, "new");
+      await fs.mkdir(project);
+      const result = await new CheckpointManager(project).initialize();
       expect(result.isOk()).toBe(true);
+    });
+
+    // NEXUS: GoPMO 1.18.7.7.38.
+    it("does not make a project folder that is not there", async () => {
+      const gone = path.join(testProjectPath, "gone");
+      expect((await new CheckpointManager(gone).initialize()).isErr()).toBe(true);
+      await expect(fs.stat(gone)).rejects.toThrow("ENOENT");
     });
   });
 
