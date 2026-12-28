@@ -213,6 +213,25 @@ describe("InMemoryRateLimiter", () => {
 
 // ============= rateLimit Middleware Tests =============
 
+// NEXUS: GoPMO 1.18.7.7.18. The other mode stopped the dashboard at three open tabs.
+describe("the limits of the server", () => {
+  it.each([undefined, "development", "production"])("leave room for the busiest minute that was measured, NODE_ENV %s", async (mode) => {
+    vi.stubEnv("NODE_ENV", mode);
+    vi.resetModules();
+    const { generalLimiter, writeLimiter, authLimiter } = await import("../middleware");
+    try {
+      expect([generalLimiter, writeLimiter, authLimiter].map((limiter) => limiter.maxRequests)).toEqual([2000, 100, 50]);
+      for (let i = 0; i < 2 * 770; i += 1) expect(generalLimiter.check("a person").allowed).toBe(true);
+      for (let i = 0; i < 2 * 17; i += 1) expect(authLimiter.check("a person").allowed).toBe(true);
+      for (let i = 0; i < 2000; i += 1) generalLimiter.check("a program");
+      expect(generalLimiter.check("a program").allowed).toBe(false);
+    } finally {
+      for (const limiter of [generalLimiter, writeLimiter, authLimiter]) limiter.cleanup();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("rateLimit middleware", () => {
   let limiter: InMemoryRateLimiter;
 
@@ -380,7 +399,7 @@ describe("Global rate limiters", () => {
   });
 
   it("generalLimiter has correct limits for test environment", () => {
-    expect(generalLimiter.maxRequests).toBe(5000);
+    expect(generalLimiter.maxRequests).toBe(2000);
   });
 
   it("writeLimiter has correct limits for test environment", () => {
@@ -396,7 +415,7 @@ describe("Global rate limiters", () => {
     const result2 = writeLimiter.check("test-ip");
     const result3 = authLimiter.check("test-ip");
 
-    expect(result1.remaining).toBe(4999);
+    expect(result1.remaining).toBe(1999);
     expect(result2.remaining).toBe(99);
     expect(result3.remaining).toBe(49);
   });

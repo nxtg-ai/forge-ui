@@ -3,8 +3,17 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const heard = vi.hoisted(() => new Map<string, () => void>());
+const line = vi.hoisted(() => ({ tell: (_now: { status: string }) => {} }));
 vi.mock("../../services/ws-manager", () => ({
-  wsManager: { subscribe: (type: string, run: () => void) => (heard.set(type, run), () => void heard.delete(type)) },
+  wsManager: {
+    subscribe: (type: string, run: () => void) => (heard.set(type, run), () => void heard.delete(type)),
+    getState: () => ({ status: "connected" }),
+    onStateChange: (run: (now: { status: string }) => void) => {
+      line.tell = run;
+      run({ status: "connected" });
+      return () => {};
+    },
+  },
 }));
 import { folderName, useProjects } from "../useProjects";
 
@@ -51,6 +60,31 @@ describe("useProjects", () => {
     const { result } = await start();
     await act(() => result.current[action]("b"));
     expect(asked.map((one) => one.call)).toEqual([call, "GET /api/runspaces"]);
+  });
+
+  // NEXUS: GoPMO 1.18.7.7.33. The Terminal shows the shell of the project that this hook says is open.
+  it("does not go back to an older answer that comes late", async () => {
+    const { result } = await start();
+    const late: Array<(folder: string) => void> = [];
+    vi.stubGlobal("fetch", () => new Promise((resolve) => {
+      late.push((openFolder) => resolve(new Response(JSON.stringify({ success: true, data: { runspaces: [], activeRunspaceId: null, openFolder } }))));
+    }));
+    act(() => heard.get("runspace.activated")!());
+    act(() => heard.get("runspace.activated")!());
+    await waitFor(() => expect(late).toHaveLength(2));
+    await act(async () => late[1]("/work/c"));
+    await waitFor(() => expect(result.current.openFolder).toBe("/work/c"));
+    await act(async () => late[0]("/work/b"));
+    expect(result.current.openFolder).toBe("/work/c");
+  });
+
+  it("reads the list again when the connection is back", async () => {
+    await start();
+    act(() => line.tell({ status: "connected" }));
+    expect(asked).toEqual([]);
+    act(() => line.tell({ status: "disconnected" }));
+    act(() => line.tell({ status: "connected" }));
+    await waitFor(() => expect(asked.map((one) => one.call)).toEqual(["GET /api/runspaces"]));
   });
 
   it("passes on the server's own words when an action fails", async () => {

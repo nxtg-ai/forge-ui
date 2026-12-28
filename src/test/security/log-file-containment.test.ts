@@ -78,6 +78,18 @@ describe("production log files stay out of the project (GHSA-mf79-4w78-hr8j)", (
     expect(fs.readdirSync(outsideDir)).toEqual(["target"]);
   });
 
+  // NEXUS: GoPMO 1.18.7.7.18. npm start does not set the mode, so it writes no log file.
+  it("writes no log file until somebody starts the server in production mode", async () => {
+    process.env.FORGE_LOG_DIR = logDir;
+    delete process.env.NODE_ENV;
+    const { getLogger } = await import("../../utils/logger");
+    getLogger("log-containment-test").error("not asked for");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fs.readdirSync(logDir)).toEqual([]);
+    const { scripts } = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../package.json"), "utf-8"));
+    expect(scripts.start).toBe("node dist/server/api-server.js");
+  });
+
   it("writes the log files to FORGE_LOG_DIR", async () => {
     process.env.FORGE_LOG_DIR = logDir;
     await logInProduction("to-the-log-dir");

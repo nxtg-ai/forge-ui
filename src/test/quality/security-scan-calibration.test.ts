@@ -180,6 +180,46 @@ describe("command-injection rule (red control ii)", () => {
   });
 });
 
+/** A call is read to its end. NEXUS: GoPMO 1.18.7.7.19. */
+describe("a call of many lines", () => {
+  const IMPORTS = 'import { exec, execFile, spawn } from "child_process";\n';
+  const scan = async (code: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-scan-long-"));
+    try {
+      fs.mkdirSync(path.join(dir, "src"));
+      fs.writeFileSync(path.join(dir, "src", "long.ts"), IMPORTS + code);
+      return criticalLines(await new SecurityAuditor().runAudit(dir, { waivers: [] }), "long.ts");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  /** `count` harmless options, one a line, before `last`. */
+  const call = (count: number, last: string) =>
+    ['execFile("npm", ["ls", name], {', ...Array.from({ length: count }, (_, i) => `  option${i}: ${i},`), `  ${last}`, "}, done);"].join("\n");
+
+  it.each([1, 8, 12, 60])("finds the shell option below %i others", async (count) => {
+    expect(await scan(call(count, "shell: true,"))).toEqual([2]);
+    expect(await scan(call(count, "shell: windows,"))).toEqual([2]);
+    expect(await scan(call(count, "shell: false,"))).toEqual([]);
+  });
+
+  it.each([
+    ["a comment with an apostrophe", "  // npm's own words, (and more\n"],
+    ["a block comment with a bracket", "  /* the end ) of it\n   , isn't here */\n"],
+    ["an address in quotes", '  registry: "https://example.com",\n'],
+    ["a regular expression with a quote and two slashes", "  name: text.replace(/['\"(]|\\/\\//g, ''),\n"],
+    ["a division", "  limit: size / 2, half: size / 4,\n"],
+  ])("reads over %s", async (_name, line) => {
+    const code = (shell: string) => `execFile("npm", ["ls", name], {\n${line}  shell: ${shell},\n}, done);`;
+    expect(await scan(code("true"))).toEqual([2]);
+    expect(await scan(code("false"))).toEqual([]);
+  });
+
+  it("says so when it finds no end", async () => {
+    expect(await scan('execFile("npm", ["ls", name], {\n  cwd: root,\n')).toEqual([2]);
+  });
+});
+
 describe("classifyProcessCall", () => {
   it("clears a literal exec and flags any other exec argument", () => {
     expect(classifyProcessCall("execSync", ['"npm --version"'])).toBeNull();
@@ -196,6 +236,18 @@ describe("classifyProcessCall", () => {
     expect(classifyProcessCall("spawn", ['"bash"', '["-c", "echo ok"]'])).toBeNull();
     expect(classifyProcessCall("execFile", ['"git"', "[x]", "{ shell: true }"])?.severity).toBe("critical");
     expect(classifyProcessCall("spawn", ['"git"', '["status"]', "{ shell: false }"])).toBeNull();
+  });
+
+  it("takes options from their place only, and trusts no place after a spread", () => {
+    const [npm, list] = ['"npm"', '["ls", name]'];
+    expect(classifyProcessCall("execFile", [npm, list, "{ cwd }", "done"])).toBeNull();
+    for (const callback of ["(e, out) => done(out)", "(e: Error | null, out: string): void => done(out)", "out => done(out)", "async (e) => { done(e); }", "function (e) { done(e); }"]) {
+      expect(classifyProcessCall("execFile", [npm, list, callback])).toBeNull();
+    }
+    expect(classifyProcessCall("execFile", [npm, list, "done"])?.severity).toBe("critical"); // may be options
+    expect(classifyProcessCall("execFile", [npm, list, "(options)"])?.severity).toBe("critical");
+    expect(classifyProcessCall("execFile", [npm, "...rest"])?.severity).toBe("critical");
+    expect(classifyProcessCall("execFile", [npm, list, "...rest", "{ cwd }"])?.severity).toBe("critical");
   });
 
   it("parses arguments across quotes, templates and nesting", () => {

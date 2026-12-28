@@ -114,6 +114,15 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
         setSearchQuery("");
       }
 
+      // Alt and the letter beside a command run it. By the place of the key: Alt changes the letter on a Mac.
+      const byLetter = isOpen && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat
+        ? filteredCommands.find((command) => command.hotkey && e.code === `Key${command.hotkey.toUpperCase()}`)
+        : undefined;
+      if (byLetter) {
+        e.preventDefault();
+        handleCommandExecute(byLetter);
+      }
+
       // Enter to execute selected command
       if (e.key === "Enter" && selectedCommand && isOpen) {
         handleCommandExecute(selectedCommand);
@@ -122,7 +131,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedCommand, isOpen, searchQuery]);
+  }, [selectedCommand, isOpen, searchQuery, filteredCommands]);
 
   const handleCommandExecute = (command: Command) => {
     if (command.requiresConfirmation) {
@@ -413,7 +422,7 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({
                                   {command.name}
                                   {command.hotkey && (
                                     <kbd className="px-1.5 py-0.5 bg-gray-900 rounded text-xs text-gray-500">
-                                      {command.hotkey}
+                                      Alt+{command.hotkey.toUpperCase()}
                                     </kbd>
                                   )}
                                 </div>

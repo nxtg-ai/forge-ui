@@ -452,6 +452,34 @@ describe("useSessionPersistence", () => {
       expect(result.current.state.sessionName).toBe("forge-test-project");
     });
 
+    // NEXUS: GoPMO 1.18.7.7.23
+    it("asks for the shell of its project and takes the folder from the server", async () => {
+      const { result } = renderHook(() => useSessionPersistence({ projectId: "id-shop-b" }));
+      act(() => result.current.connect());
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      const ws = result.current.getWebSocket() as WebSocket;
+      expect(new URL(ws.url).searchParams.get("runspace")).toBe("id-shop-b");
+      act(() => ws.onmessage?.(new MessageEvent("message", { data: '{"type":"session","folder":"/work/shop-b"}' })));
+      expect(result.current.state.projectRoot).toBe("/work/shop-b");
+    });
+
+    it("names the folder of a project without an id, and connects no more when the page is gone", async () => {
+      const { result, unmount } = renderHook(() => useSessionPersistence({ folder: "/work/shop-a" }));
+      act(() => result.current.connect());
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      const { searchParams } = new URL((result.current.getWebSocket() as WebSocket).url);
+      expect([searchParams.get("folder"), searchParams.get("runspace")]).toEqual(["/work/shop-a", null]);
+      const { connect, getWebSocket } = result.current;
+      unmount();
+      connect(); // the late timer of the Reconnect button
+      await vi.runAllTimersAsync();
+      expect(getWebSocket()).toBeNull();
+    });
+
     it("should restore session from localStorage", async () => {
       const onSessionRestore = vi.fn();
 

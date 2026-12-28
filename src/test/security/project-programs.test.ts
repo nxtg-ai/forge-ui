@@ -25,7 +25,7 @@ import { clearOrchestratorHealthCache } from "../../services/orchestrator-health
 import { ComplianceService } from "../../services/compliance-service";
 import { clearGovernanceHealthCache } from "../../services/governance-health";
 import { StatusService } from "../../services/status-service";
-import { envWithoutSecret, toolEnv } from "../../services/tool-env";
+import { envWithoutSecret, npmStart, toolEnv } from "../../services/tool-env";
 
 const SECRET = "HARMLESS-MARKER-VALUE";
 let base: string;
@@ -571,6 +571,40 @@ it.each([["empty", ""], ["one with only folders of the project", "."]])("a PATH 
   vi.stubEnv("PATH", value);
   spawnSync("/bin/sh", ["-c", "npm --version"], { cwd: dir, env: toolEnv(dir) });
   expect(marks()).toEqual([]);
+});
+
+// NEXUS: GoPMO 1.18.7.7.19. On Windows npm is a file for the shell; the JS file beside it needs none.
+describe("npm is started without a shell", () => {
+  const install = (name: string) => {
+    const folder = at("tools of a person");
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, name), "", { mode: 0o755 });
+    vi.stubEnv("PATH", folder);
+    return folder;
+  };
+
+  it("on Windows node starts the JS file beside npm, and the arguments arrive as they are", () => {
+    const folder = install("npm");
+    const script = path.join(folder, "node_modules", "npm", "bin", "npm-cli.js");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)))");
+    const npm = npmStart(dir, true);
+    expect(npm).toEqual({ file: process.execPath, first: [script] });
+    const args = ["ls", "a & echo b", "%PATH%", '"'];
+    expect(JSON.parse(execFileSync(npm!.file, [...npm!.first, ...args], { encoding: "utf-8" }))).toEqual(args);
+  });
+
+  it("elsewhere npm is a program by itself", () => {
+    const folder = install("npm");
+    expect(npmStart(dir, false)).toEqual({ file: path.join(folder, "npm"), first: [] });
+  });
+
+  it("is not installed when there is no npm, or on Windows nothing beside it", () => {
+    install("other");
+    expect(npmStart(dir, false)).toBeNull();
+    install("npm");
+    expect(npmStart(dir, true)).toBeNull();
+  });
 });
 
 it("the dashboard's secret is left out in any spelling", () => {

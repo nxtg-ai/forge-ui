@@ -9,7 +9,7 @@ import * as path from "path";
 import * as crypto from "crypto";
 import { Result } from "../utils/result.js";
 import { MAX_LISTED_FILE_BYTES, readCapped, writeInside } from "./contained-fs";
-import { findProgram, toolEnv } from "./tool-env";
+import { npmStart, toolEnv } from "./tool-env";
 import type {
   LicenseRisk,
   DependencyInfo,
@@ -265,13 +265,12 @@ export class ComplianceService {
    * beside the server and not for longer than npmTimeoutMs.
    */
   private npmLs(): Promise<string> {
-    const windows = process.platform === "win32"; // npm is npm.cmd there, which needs a shell
-    const npm = findProgram(this.projectRoot, "npm");
+    const npm = npmStart(this.projectRoot);
     if (!npm) return Promise.resolve("");
     return new Promise((resolve) => {
       execFile(
-        windows ? `"${npm}"` : npm,
-        ["ls", "--json", "--all", "--no-update-notifier"],
+        npm.file,
+        [...npm.first, "ls", "--json", "--all", "--no-update-notifier"],
         {
           encoding: "utf-8",
           cwd: this.projectRoot,
@@ -279,7 +278,6 @@ export class ComplianceService {
           maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large trees
           timeout: this.npmTimeoutMs,
           killSignal: "SIGKILL",
-          shell: windows,
         },
         (_error, stdout) => resolve(stdout ?? ""),
       );

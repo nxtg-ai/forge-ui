@@ -34,6 +34,9 @@ import {
 
 interface InfinityTerminalProps {
   projectName?: string;
+  /** The project that the shell is for. For another project, mount another terminal (`key`). */
+  projectId?: string;
+  folder?: string;
   layout?: string;
   className?: string;
   onSessionRestore?: (sessionId: string) => void;
@@ -52,6 +55,8 @@ interface InfinityTerminalProps {
 
 export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   projectName = "nxtg-forge",
+  projectId,
+  folder,
   layout = "default",
   className = "",
   onSessionRestore,
@@ -94,6 +99,8 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     getTtydUrl,
   } = useSessionPersistence({
     projectName,
+    projectId,
+    folder,
     layout,
     onSessionRestore,
     onConnectionChange,
@@ -196,18 +203,32 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
 
     wsListenerAttached.current = true;
 
+    // While old text is written, xterm answers the questions in it (where is the cursor?). The program
+    // that asked is gone, so the answers would be typed into the shell.
+    let replaying = false;
+
     // Handle incoming messages from PTY bridge
     const handleMessage = (event: MessageEvent) => {
       try {
         const message = JSON.parse(event.data);
         switch (message.type) {
           case "output":
-            term.write(message.data);
+            if (message.replay) {
+              // It is the whole text, so after a lost connection it takes the place of what stands here.
+              replaying = true;
+              term.reset();
+              term.writeln("\x1b[32m● Session restored\x1b[0m");
+              term.write(message.data, () => {
+                replaying = false;
+              });
+            } else {
+              term.write(message.data);
+            }
             break;
           case "session":
             // Session info from backend — clear "Connecting..." line
             term.write("\x1b[1A\x1b[2K");
-            if (message.restored) {
+            if (message.restored || message.hasText) {
               // Restored session — scrollback replay follows automatically
               term.writeln(`\x1b[32m● Session restored\x1b[0m`);
             } else {
@@ -229,7 +250,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
 
     // Send terminal input as JSON
     const handleData = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === WebSocket.OPEN && !replaying) {
         ws.send(JSON.stringify({ type: "input", data }));
       }
     });

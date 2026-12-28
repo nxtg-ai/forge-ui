@@ -115,8 +115,6 @@ export function escapeRegExp(text: string): string {
 /** `const x = exec;`, `const x = cp.execSync;`, `const x = promisify(exec);` — aliases processCallContext follows. */
 const TRACKED_ALIAS =
   /^\s*(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*=\s*(?:[\w$.]+\(\s*)?(?:[\w$]+\.)?[\w$]+\s*\)?\s*;?\s*$/;
-/** Lines after the call line searched for its arguments. */
-const CALL_WINDOW_LINES = 8;
 
 export interface ProcessCallContext {
   /** Names bound to a process module: `import * as cp from "child_process"`. */
@@ -202,10 +200,27 @@ export function processCallContext(content: string): ProcessCallContext {
 
 /**
  * The top-level items of the list that opens at `text[open]` ("(", "[" or "{").
- * Quotes, templates and nested brackets are respected. If the text ends
- * before the list closes, the items read so far are returned.
+ * Quotes, templates and nested brackets are respected, and comments are left out. If the text
+ * ends before the list closes, the items read so far are returned.
  */
 export function splitTopLevel(text: string, open: number): string[] {
+  return readList(text, open).items;
+}
+
+/** Where the regular expression that opens at `text[start]` ends, or -1. A slash in a class ends nothing. */
+function regExpEnd(text: string, start: number): number {
+  let inClass = false;
+  for (let i = start + 1; i < text.length && text[i] !== "\n"; i += 1) {
+    if (text[i] === "\\") i += 1;
+    else if (text[i] === "[") inClass = true;
+    else if (text[i] === "]") inClass = false;
+    else if (text[i] === "/" && !inClass) return i;
+  }
+  return -1;
+}
+
+/** The same, with `closed`: whether the end of the list was found. */
+export function readList(text: string, open: number): { items: string[]; closed: boolean } {
   const close = text[open] === "[" ? "]" : text[open] === "{" ? "}" : ")";
   const items: string[] = [];
   const stack: string[] = [];
@@ -227,6 +242,23 @@ export function splitTopLevel(text: string, open: number): string[] {
       }
       continue;
     }
+    // An apostrophe or a comma in a comment is neither a quote nor the end of an argument.
+    if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      const end = text[i + 1] === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2) + 1;
+      if (end <= 0) break;
+      i = end;
+      cur += " ";
+      continue;
+    }
+    // Quotes, brackets and slashes in a regular expression are text. Where a value starts, a slash opens one.
+    if (c === "/" && /(?:^|[(,=:[!&|?{};>+]|\breturn)\s*$/.test(cur)) {
+      const end = regExpEnd(text, i);
+      if (end > 0) {
+        cur += text.slice(i, end + 1);
+        i = end;
+        continue;
+      }
+    }
     if (stack.length === 0 && c === ",") {
       items.push(cur.trim());
       cur = "";
@@ -234,14 +266,14 @@ export function splitTopLevel(text: string, open: number): string[] {
     }
     if (stack.length === 0 && c === close) {
       items.push(cur.trim());
-      return items.filter((x) => x.length > 0);
+      return { items: items.filter((x) => x.length > 0), closed: true };
     }
     cur += c;
     if (c === '"' || c === "'" || c === "`" || c === "(" || c === "[" || c === "{") stack.push(c);
     else if (c === ")" || c === "]" || c === "}") stack.pop();
   }
   if (cur.trim()) items.push(cur.trim());
-  return items;
+  return { items, closed: false };
 }
 
 /** `[ … ]` with nothing after the closing bracket. */
@@ -277,6 +309,9 @@ export function isLiteralString(arg: string | undefined): boolean {
   );
 }
 
+/** `(a) => …`, `a => …`, `function (…) …`, also async. */
+const FUNCTION_EXPRESSION = /^(?:async\s+)?(?:function\b|\([^()]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)/;
+
 export interface ProcessCallVerdict {
   severity: "critical" | "high";
   description: string;
@@ -298,8 +333,12 @@ export function classifyProcessCall(fn: string, args: string[]): ProcessCallVerd
   // With two arguments the second is options only when it is an object literal;
   // otherwise it is the argv (a non-literal argv is judged below).
   const argvIsOptions = args.length === 2 && (argv?.startsWith("{") ?? false);
-  const optionArgs = args.length >= 3 ? args.slice(2) : argvIsOptions ? [argv!] : [];
-  const optionsHidden = optionArgs.some((o) => !o.startsWith("{") || splitTopLevel(o, 0).some((x) => x.startsWith("...")));
+  // Node takes options in the third place only: a function there, and all that follows, is the callback.
+  // After a spread argument no place is known.
+  const spread = args.some((o) => o.startsWith("..."));
+  const third = args.slice(2, spread ? undefined : 3).filter((o) => !FUNCTION_EXPRESSION.test(o));
+  const optionArgs = args.length >= 3 ? third : argvIsOptions ? [argv!] : [];
+  const optionsHidden = spread || optionArgs.some((o) => !o.startsWith("{") || splitTopLevel(o, 0).some((x) => x.startsWith("...")));
   const shellSet = optionArgs.some((o) =>
     splitTopLevel(o.startsWith("{") ? o : `{${o}}`, 0).some((x) =>
       /^["'`]?shell["'`]?\s*(?::\s*(?!false\b)\S|$)/.test(x),
@@ -699,7 +738,6 @@ export class SecurityAuditor {
     // Comment lines: `//`, `/*`, and block-comment continuations (`* text`, `*/`).
     if (trimmed.startsWith("//") || trimmed.startsWith("/*") || /^\*(?:\s|\/|$)/.test(trimmed)) return;
 
-    const window = lines.slice(index, index + 1 + CALL_WINDOW_LINES).join("\n");
     const names = [...context.locals.keys(), "eval"].map((n) => escapeRegExp(n)).join("|");
     const callRe = new RegExp(String.raw`(?<![\w$])(?:([\w$]+)\s*\.\s*)?(${names})\s*\(`, "g");
     const requireRe = new RegExp(
@@ -785,10 +823,14 @@ export class SecurityAuditor {
       }
     }
 
+    // From here to the end of the file: a call is read to its end, however many lines it has.
+    const rest = found.length > 0 ? lines.slice(index).join("\n") : "";
     for (const { fn, open } of found) {
-      const callArgs = splitTopLevel(window, open);
+      const { items: callArgs, closed } = readList(rest, open);
       const verdict: ProcessCallVerdict | null =
-        fn === "eval"
+        !closed
+          ? { severity: "critical", description: `${fn}() has no end that the scanner can find, so its options are not known` }
+        : fn === "eval"
           ? { severity: "critical", description: "eval() runs a string as code" }
           : fn === "Function" || fn === "vm"
             ? callArgs.length > 0 && callArgs.every(isLiteralString)

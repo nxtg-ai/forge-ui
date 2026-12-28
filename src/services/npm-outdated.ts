@@ -13,7 +13,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { MAX_LISTED_FILE_BYTES, readCapped } from "./contained-fs";
-import { findProgram, npmEnv } from "./tool-env";
+import { npmStart, npmEnv } from "./tool-env";
 
 const TIMEOUT_MS = 30_000;
 const NAME = /^(@[a-z0-9~._-]+\/)?[a-z0-9~._-]+$/i;
@@ -56,13 +56,12 @@ async function installedVersion(root: string, name: string): Promise<string | un
 }
 
 function runNpmOutdated(root: string, cwd: string): Promise<string> {
-  const npm = findProgram(root, "npm");
+  const npm = npmStart(root);
   if (!npm) return Promise.reject(new Error("Not checked: npm is not installed."));
-  const windows = process.platform === "win32"; // npm is npm.cmd there, which needs a shell
   return new Promise((resolve, reject) => {
     execFile(
-      windows ? `"${npm}"` : npm,
-      ["outdated", "--json"],
+      npm.file,
+      [...npm.first, "outdated", "--json"],
       {
         cwd,
         env: npmEnv(root),
@@ -70,7 +69,6 @@ function runNpmOutdated(root: string, cwd: string): Promise<string> {
         timeout: TIMEOUT_MS,
         killSignal: "SIGKILL",
         maxBuffer: 16 * 1024 * 1024,
-        shell: windows,
         windowsHide: true,
       },
       // npm exits with 1 when something is outdated, so only the output counts.

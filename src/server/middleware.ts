@@ -56,10 +56,12 @@ export class InMemoryRateLimiter {
   }
 }
 
-const isProd = process.env.NODE_ENV === "production";
-export const generalLimiter = new InMemoryRateLimiter(60000, isProd ? 300 : 5000);
-export const writeLimiter = new InMemoryRateLimiter(60000, isProd ? 30 : 100);
-export const authLimiter = new InMemoryRateLimiter(60000, isProd ? 10 : 50);
+// Requests a minute, the same however the server is started. Measured on v3.5.25 (GoPMO 1.18.7.7.18): one
+// tab sends 118, six tabs with 85 page changes in the minute 770, of these 17 for a Terminal's token. All
+// tabs of a person count together, so a limit for one tab would stop the dashboard itself.
+export const generalLimiter = new InMemoryRateLimiter(60000, 2000);
+export const writeLimiter = new InMemoryRateLimiter(60000, 100);
+export const authLimiter = new InMemoryRateLimiter(60000, 50);
 
 export function rateLimit(limiter: InMemoryRateLimiter) {
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {

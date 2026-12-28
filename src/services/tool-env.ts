@@ -7,7 +7,7 @@
  *
  * NEXUS: GoPMO 1.18.7.7.13.
  */
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { devNull, homedir } from "node:os";
 import * as path from "node:path";
 
@@ -132,6 +132,18 @@ export function findProgram(root: string, name: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * How to start npm without a shell: the program and what comes before npm's own arguments, or null when
+ * it is not installed. On Windows npm is npm.cmd, which only a shell can start; it does nothing but start
+ * the JS file that lies beside it, so node starts that file here.
+ */
+export function npmStart(root: string, windows = WINDOWS): { file: string; first: string[] } | null {
+  const npm = findProgram(root, "npm");
+  if (!npm || !windows || /\.(exe|com)$/i.test(npm)) return npm ? { file: npm, first: [] } : null;
+  const script = path.join(path.dirname(npm), "node_modules", "npm", "bin", "npm-cli.js");
+  return existsSync(script) ? { file: process.execPath, first: [script] } : null;
 }
 
 /**
