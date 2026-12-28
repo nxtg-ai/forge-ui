@@ -288,6 +288,26 @@ describe("useRealtimeConnection", () => {
     expect(result.current.messages).toEqual([]);
   });
 
+  it("keeps a message that arrives while the page clears the ones it has seen", async () => {
+    let messageHandler: ((data: unknown) => void) | undefined;
+    mockSubscribe.mockImplementation((_type: string, handler: (data: unknown) => void) => {
+      messageHandler = handler;
+      return vi.fn();
+    });
+    const { result } = renderHook(() => useRealtimeConnection({}));
+    act(() => messageHandler?.({ type: "first" }));
+    // One switch of the project sends several messages at once.
+    act(() => {
+      messageHandler?.({ type: "second" });
+      result.current.clearMessages();
+      messageHandler?.({ type: "third" });
+      result.current.clearMessages();
+    });
+    expect(result.current.messages).toEqual([{ type: "second" }, { type: "third" }]);
+    act(() => result.current.clearMessages());
+    expect(result.current.messages).toEqual([]);
+  });
+
   it("should call onReconnect callback on reconnecting state", async () => {
     const onReconnect = vi.fn();
 

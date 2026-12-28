@@ -28,6 +28,7 @@ import express from "express";
 import request from "supertest";
 import { createFeatureRoutes, validateWSAuthToken } from "../features";
 import type { RouteContext } from "../../route-context";
+import { DecisionError } from "../../../services/decision-store";
 
 describe("Feature Routes", () => {
   let app: express.Application;
@@ -62,6 +63,7 @@ describe("Feature Routes", () => {
         getArchitectureDecisions: vi.fn(),
         proposeArchitectureDecision: vi.fn(),
         approveArchitectureDecision: vi.fn(),
+        rejectArchitectureDecision: vi.fn(),
       } as any,
       mcpSuggestionEngine: {
         suggestMCPs: vi.fn(),
@@ -683,7 +685,7 @@ describe("Feature Routes", () => {
         { id: "dec-1", title: "Use TypeScript", status: "approved" },
         { id: "dec-2", title: "Use Vitest", status: "proposed" },
       ];
-      vi.mocked(mockCtx.coordinationService.getArchitectureDecisions).mockResolvedValue(mockDecisions);
+      vi.mocked(mockCtx.coordinationService.getArchitectureDecisions).mockResolvedValue({ decisions: mockDecisions, unreadable: ["odd.json"] });
 
       const res = await request(app)
         .get("/api/architecture/decisions")
@@ -691,6 +693,8 @@ describe("Feature Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(mockDecisions);
+      expect(res.body.unreadable).toEqual(["odd.json"]);
+      expect(mockCtx.coordinationService.getArchitectureDecisions).toHaveBeenCalledWith(mockCtx.projectRoot);
     });
   });
 
@@ -711,8 +715,32 @@ describe("Feature Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(mockResult);
-      expect(mockCtx.coordinationService.proposeArchitectureDecision).toHaveBeenCalledWith(decision);
+      expect(mockCtx.coordinationService.proposeArchitectureDecision).toHaveBeenCalledWith(mockCtx.projectRoot, { ...decision, approach: "", rationale: "", tradeoffs: [] });
       expect(mockCtx.broadcast).toHaveBeenCalledWith("decision.made", mockResult);
+    });
+
+    it("saves nothing for a project that is not the open one, and nothing without a title", async () => {
+      vi.mocked(mockCtx.coordinationService.proposeArchitectureDecision).mockClear();
+      const other = await request(app).post("/api/architecture/propose").send({ title: "Mend", forFolder: "/somewhere/else" }).expect(409);
+      expect(other.body.error).toBe("Another project is open now, so nothing was saved.");
+      await request(app).post("/api/architecture/propose").send({ title: "  " }).expect(400);
+      await request(app).post("/api/architecture/propose").send({ title: "Mend", impact: "huge" }).expect(400);
+      expect(mockCtx.coordinationService.proposeArchitectureDecision).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("POST /api/architecture/decisions/:decisionId/reject", () => {
+    it("rejects, and passes on that a decision was made before", async () => {
+      const rejected = { id: "dec-1", title: "Use TypeScript", status: "rejected" };
+      vi.mocked(mockCtx.coordinationService.rejectArchitectureDecision).mockResolvedValue(rejected as never);
+      const res = await request(app).post("/api/architecture/decisions/dec-1/reject").expect(200);
+      expect(res.body.data).toEqual(rejected);
+      expect(mockCtx.coordinationService.rejectArchitectureDecision).toHaveBeenCalledWith(mockCtx.projectRoot, "dec-1");
+      expect(mockCtx.broadcast).toHaveBeenCalledWith("decision.made", rejected);
+
+      vi.mocked(mockCtx.coordinationService.rejectArchitectureDecision).mockRejectedValue(new DecisionError("This decision is approved already, so nothing was changed.", 409));
+      const second = await request(app).post("/api/architecture/decisions/dec-1/reject").expect(409);
+      expect(second.body.error).toContain("approved already");
     });
   });
 
@@ -731,7 +759,7 @@ describe("Feature Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(mockResult);
-      expect(mockCtx.coordinationService.approveArchitectureDecision).toHaveBeenCalledWith("dec-1");
+      expect(mockCtx.coordinationService.approveArchitectureDecision).toHaveBeenCalledWith(mockCtx.projectRoot, "dec-1");
       expect(mockCtx.broadcast).toHaveBeenCalledWith("decision.made", mockResult);
     });
   });

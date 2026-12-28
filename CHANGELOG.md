@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The Architect page saves your decisions.** A proposal, an approval and a rejection are still there after a restart. Each decision is one small file in your project, in `.claude/decisions`, so two people who add decisions have no merge conflict. forge-ui does not hide these files from git: they are yours, commit them or not. Looking at the page writes nothing. Before, the page was a preview and saved nothing, and Reject changed only the screen.
+- The list of decisions stands on the page itself while the side panel is closed, and on a phone. A file that cannot be read, for example after a merge conflict, is named above the list.
+
+### Fixed
+
+- The Architect, Vision and Command pages could miss a message of the server when several came at once, for example when you switch the project in another window. Then the page went on showing the old state.
+
 ## [3.5.27] - 2026-12-28
 
 forge-ui is a **Public preview**. **An open dashboard wrote to your disk all the time.** With one window that nobody touched, it saved its small state file 120 to 280 times a second. In a new project that is about 1 to 2 GB an hour. **Upgrade, start forge-ui again and load every open page again.** Now it saves when something changes, and an open window that nobody touches saves nothing.

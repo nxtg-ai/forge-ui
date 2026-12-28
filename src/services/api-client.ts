@@ -236,13 +236,13 @@ export class ApiClient {
   // ============= Architecture Decisions =============
 
   async getArchitectureDecisions(): Promise<
-    ApiResponse<ArchitectureDecision[]>
+    ApiResponse<ArchitectureDecision[]> & { unreadable?: string[] }
   > {
     return this.request<ArchitectureDecision[]>("/architecture/decisions");
   }
 
   async proposeArchitecture(
-    decision: Partial<ArchitectureDecision>,
+    decision: Partial<ArchitectureDecision> & { forFolder?: string },
   ): Promise<ApiResponse<ArchitectureDecision>> {
     return this.request<ArchitectureDecision>("/architecture/propose", {
       method: "POST",
@@ -255,6 +255,17 @@ export class ApiClient {
   ): Promise<ApiResponse<ArchitectureDecision>> {
     return this.request<ArchitectureDecision>(
       `/architecture/decisions/${decisionId}/approve`,
+      {
+        method: "POST",
+      },
+    );
+  }
+
+  async rejectArchitectureDecision(
+    decisionId: string,
+  ): Promise<ApiResponse<ArchitectureDecision>> {
+    return this.request<ArchitectureDecision>(
+      `/architecture/decisions/${decisionId}/reject`,
       {
         method: "POST",
       },

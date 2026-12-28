@@ -11,6 +11,9 @@ import { Task, TaskStatus } from "../../types/state";
 import { approvalQueue } from "../../services/approval-queue";
 import { ApprovalStatus, ApproverRole, ApprovalRequest } from "../../types/approval";
 import * as crypto from "crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Structural shape of the private QueueEntry used internally by the protocol.
 // Not exported by the source module, so we mirror its shape here for
@@ -705,10 +708,14 @@ describe("AgentCoordinationProtocol", () => {
   });
 
   describe("Architecture Decisions", () => {
-    it("should get architecture decisions", async () => {
-      const decisions = await protocol.getArchitectureDecisions();
+    let project: string;
+    beforeEach(async () => {
+      project = await mkdtemp(join(tmpdir(), "decisions-"));
+    });
+    afterEach(() => rm(project, { recursive: true, force: true }));
 
-      expect(Array.isArray(decisions)).toBe(true);
+    it("should get architecture decisions", async () => {
+      expect(await protocol.getArchitectureDecisions(project)).toEqual({ decisions: [], unreadable: [] });
     });
 
     it("should propose architecture decision", async () => {
@@ -717,23 +724,23 @@ describe("AgentCoordinationProtocol", () => {
         description: "Split monolith into services",
         rationale: "Better scalability",
         impact: "high" as const,
-        proposedBy: "architect",
+        approach: "One service first",
+        tradeoffs: [],
       };
 
-      const decision = await protocol.proposeArchitectureDecision(proposal);
+      const decision = await protocol.proposeArchitectureDecision(project, proposal);
 
-      expect(decision.id).toBeDefined();
-      expect(decision.title).toBe(proposal.title);
-      expect(decision.status).toBe("proposed");
-      expect(decision.timestamp).toBeInstanceOf(Date);
+      expect(decision).toMatchObject({ ...proposal, status: "proposed" });
+      expect((await protocol.getArchitectureDecisions(project)).decisions).toEqual([decision]);
     });
 
     it("should approve architecture decision", async () => {
-      const result = await protocol.approveArchitectureDecision("decision-1");
+      const open = { description: "", approach: "", rationale: "", tradeoffs: [], impact: "low" as const };
+      const first = await protocol.proposeArchitectureDecision(project, { ...open, title: "First" });
+      const second = await protocol.proposeArchitectureDecision(project, { ...open, title: "Second" });
 
-      expect(result.id).toBe("decision-1");
-      expect(result.status).toBe("approved");
-      expect(result.timestamp).toBeInstanceOf(Date);
+      expect(await protocol.approveArchitectureDecision(project, first.id)).toMatchObject({ id: first.id, status: "approved" });
+      expect(await protocol.rejectArchitectureDecision(project, second.id)).toMatchObject({ id: second.id, status: "rejected" });
     });
   });
 
