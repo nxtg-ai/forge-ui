@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### Fixed
+
+- **forge-ui does not make a project folder again that you moved or deleted.** Before, it made the old path anew within a minute, with its own `.claude/state` files in it. Now a line above every page says that the folder is not there any more, and nothing is saved until it is back.
+- The Agents tab, with the worker pool on, shows how many of the tasks of a worker worked. Before, it said 75 % for every worker, whatever had happened, and called it confidence. It says "not measured" until a task has ended. The lines between the workers are gone: they only joined neighbours in the list, and no handoff is measured yet.
+- The search (Ctrl+K) shows the same project name as the header. For a folder that is not in the list it shows the name of the folder. Before, it said "unknown" for a project without a `package.json`.
+- A click on Reconnect in the Terminal opens one connection, also when the server answers slowly. It could open two.
+
 ## [3.5.26] - 2026-12-28
 
 forge-ui is a **Public preview**. **A command in the Terminal could run in the wrong project.** If you had the Terminal open and switched to another project, there or in another window, the header showed the new project while the shell was still the one of the old project. Now each project has its own shell. **Upgrade from v3.5.25.** Seen by clicks on v3.5.25; by reading, the code is the same since v3.0.0. If you use an older version, leave the Terminal and open it again after you switch the project.

@@ -850,6 +850,32 @@ describe("useSessionPersistence", () => {
       expect(result.current.state.connected).toBe(false);
       expect(result.current.state.connecting).toBe(false);
     });
+
+    // NEXUS: GoPMO 1.18.7.7.37. Reconnect ends the old connection and connects again after 500 ms.
+    it("opens one connection when Reconnect is clicked while the token is slow", async () => {
+      const opened: string[] = [];
+      global.WebSocket = class extends MockWebSocket {
+        constructor(url: string) {
+          super(url);
+          opened.push(url);
+        }
+      } as any;
+      let asked = 0;
+      globalThis.fetch = vi.fn(() => {
+        const token = `token-${++asked}`;
+        return new Promise((ok) => setTimeout(() => ok({ ok: true, json: () => Promise.resolve({ data: { token } }) }), 2000));
+      }) as any;
+      const { result } = renderHook(() => useSessionPersistence());
+      act(() => void result.current.connect());
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      act(() => result.current.disconnect());
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      act(() => void result.current.connect());
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(asked).toBe(2);
+      expect(opened).toEqual([expect.stringContaining("token=token-2")]);
+      expect(result.current.state.connected).toBe(true);
+    });
   });
 
   describe("Branch Coverage — WebSocket URL protocol", () => {

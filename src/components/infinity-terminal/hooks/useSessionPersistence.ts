@@ -114,6 +114,8 @@ export function useSessionPersistence(
   // The bridge's last {type:"error"} reason, shown if the connection then fails.
   const serverErrorRef = useRef<string | null>(null);
   const isManualDisconnectRef = useRef(false);
+  /** Counts the calls of connect. Only the newest may open a connection when its token comes. */
+  const newestConnectRef = useRef(0);
   // The page of this terminal is gone. A late timer must not connect for a project that was left.
   const goneRef = useRef(false);
 
@@ -240,6 +242,7 @@ export function useSessionPersistence(
     }
 
     isManualDisconnectRef.current = false;
+    const mine = ++newestConnectRef.current;
     setState((prev) => ({ ...prev, connecting: true, error: null }));
 
     const sessionName = generateSessionName();
@@ -258,8 +261,8 @@ export function useSessionPersistence(
       : fetchBootstrapToken();
 
     tokenPromise.then((authToken) => {
-      // Abort if disconnect was called during token fetch
-      if (isManualDisconnectRef.current) return;
+      // Abort if disconnect or a newer connect was called during token fetch
+      if (isManualDisconnectRef.current || mine !== newestConnectRef.current) return;
 
       // Pass sessionId and token to backend so it can reattach to existing PTY
       const url = getWsUrl(sessionId, authToken ?? undefined);

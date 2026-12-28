@@ -303,6 +303,8 @@ function IntegratedApp() {
         loadRunspaces={projects.reload}
         openFolder={projects.openFolder}
         openFolderListed={projects.openFolderListed}
+        openFolderGone={projects.openFolderGone}
+        openName={projects.openName}
         showNewProject={showNewProject}
         setShowNewProject={setShowNewProject}
         handleProjectCreate={projects.create}

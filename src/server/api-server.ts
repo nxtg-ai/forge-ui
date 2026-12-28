@@ -33,6 +33,7 @@ import { ComplianceService } from "../services/compliance-service";
 import { inTurn, lastTurn } from "./open-project";
 import { createPTYBridge } from "./pty-bridge";
 import { openWindows } from "./open-windows";
+import { watchOpenFolder } from "./open-folder-watch";
 import {
   initSentryServer,
   captureException,
@@ -548,6 +549,7 @@ server.listen(PORT, HOST, async () => {
     await runspaceManager.openStartFolder(projectRoot);
   });
   logger.info("RunspaceManager initialized");
+  watchOpenFolder(() => ctx.projectRoot, () => broadcast("runspace.updated", runspaceManager.getActiveRunspace() ?? null));
 
   createPTYBridge(server, runspaceManager, windows.last);
   logger.info(`PTY Bridge initialized at ws://localhost:${PORT}/terminal`);

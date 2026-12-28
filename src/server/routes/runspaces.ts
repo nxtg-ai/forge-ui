@@ -14,6 +14,7 @@ import { getLogger } from "../../utils/logger";
 import { rateLimit, writeLimiter } from "../middleware";
 import { ProjectInputError } from "../../core/runspace-manager";
 import { followingAfter, takingTurns } from "../open-project";
+import { folderIsThere } from "../open-folder-watch";
 
 const logger = getLogger("RunspaceRoutes");
 
@@ -52,6 +53,7 @@ export function createRunspaceRoutes(ctx: RouteContext): express.Router {
           activeRunspaceId: activeRunspace?.id || null,
           // The folder that is open now, also when it is not in the list.
           openFolder: ctx.projectRoot,
+          openFolderGone: !(await folderIsThere(ctx.projectRoot)),
         },
         timestamp: new Date().toISOString(),
       });

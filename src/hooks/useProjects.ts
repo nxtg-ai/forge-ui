@@ -12,6 +12,7 @@ interface ProjectList {
   runspaces: Runspace[];
   activeRunspaceId: string | null;
   openFolder?: string;
+  openFolderGone?: boolean;
 }
 
 export interface NewProject {
@@ -105,5 +106,8 @@ export function useProjects() {
   const activeProject = list.runspaces.find((project) => project.id === list.activeRunspaceId) ?? null;
   /** The folder that is open now is in the list, so there is a way back to it. */
   const openFolderListed = list.runspaces.some((project) => project.path === openFolder);
-  return { projects: list.runspaces, activeProject, openFolder, openFolderListed, loading, reload, switchTo, start, stop, remove, create };
+  /** What the open project is called on every page. A folder that is not in the list goes by its own name. */
+  const openName = activeProject?.displayName ?? folderName(openFolder);
+  const openFolderGone = list.openFolderGone === true;
+  return { projects: list.runspaces, activeProject, openName, openFolder, openFolderListed, openFolderGone, loading, reload, switchTo, start, stop, remove, create };
 }

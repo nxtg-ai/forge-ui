@@ -28,13 +28,13 @@ interface Agent {
   role: "architect" | "developer" | "qa" | "devops" | "orchestrator";
   status: "idle" | "thinking" | "working" | "blocked" | "discussing";
   currentTask?: string;
-  confidence: number;
   collaboratingWith: string[];
   messagesInQueue: number;
   lastActivity: Date;
   performance: {
     tasksCompleted: number;
-    successRate: number;
+    /** In percent; null when no task has ended yet. */
+    successRate: number | null;
     avgResponseTime: number;
   };
 }
@@ -53,6 +53,24 @@ interface AgentCollaborationViewProps {
   onAgentClick?: (agent: Agent) => void;
   viewMode?: "network" | "list" | "metrics";
 }
+
+const inPercent = (rate: number | null) => (rate === null ? "not measured" : `${rate}%`);
+
+/** A bar and its number. Without a measured rate there is only the word: an empty bar would read as 0 %. */
+const SuccessMeter: React.FC<{ rate: number | null; className: string; bgColor?: string }> = ({ rate, ...bar }) => (
+  <>
+    {rate !== null && (
+      <ProgressBar
+        value={rate}
+        max={100}
+        {...bar}
+        fillColor={rate >= 80 ? "bg-green-500" : rate >= 60 ? "bg-yellow-500" : "bg-red-500"}
+        animated={false}
+      />
+    )}
+    <span className="text-xs text-gray-400">{inPercent(rate)}</span>
+  </>
+);
 
 /** Visualises the active agent pool as an interactive network graph, list, or metrics view.
  * @param props - {@link AgentCollaborationViewProps}
@@ -382,24 +400,8 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
                       </div>
                     )}
                     <div className="flex items-center gap-2 mt-2">
-                      <div className="text-xs text-gray-500">Confidence:</div>
-                      <ProgressBar
-                        value={agent.confidence}
-                        max={100}
-                        className="flex-1 h-1"
-                        bgColor="bg-gray-700"
-                        fillColor={
-                          agent.confidence >= 80
-                            ? "bg-green-500"
-                            : agent.confidence >= 60
-                              ? "bg-yellow-500"
-                              : "bg-red-500"
-                        }
-                        animated={false}
-                      />
-                      <span className="text-xs text-gray-400">
-                        {agent.confidence}%
-                      </span>
+                      <div className="text-xs text-gray-500">Success:</div>
+                      <SuccessMeter rate={agent.performance.successRate} className="flex-1 h-1" bgColor="bg-gray-700" />
                     </div>
                   </div>
                 </motion.div>
@@ -524,24 +526,9 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
                 </div>
               )}
 
-              {/* Confidence meter */}
-              <div className="flex items-center gap-2">
-                <ProgressBar
-                  value={agent.confidence}
-                  max={100}
-                  className="w-24 h-1.5"
-                  fillColor={
-                    agent.confidence >= 80
-                      ? "bg-green-500"
-                      : agent.confidence >= 60
-                        ? "bg-yellow-500"
-                        : "bg-red-500"
-                  }
-                  animated={false}
-                />
-                <span className="text-xs text-gray-500">
-                  {agent.confidence}%
-                </span>
+              {/* How many of its tasks worked */}
+              <div className="flex items-center gap-2" title="Tasks that worked">
+                <SuccessMeter rate={agent.performance.successRate} className="w-24 h-1.5" />
               </div>
 
               {/* Performance indicators */}
@@ -555,7 +542,7 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
                 <div className="text-center">
                   <div className="text-gray-400">Success</div>
                   <div className="font-medium">
-                    {agent.performance.successRate}%
+                    {inPercent(agent.performance.successRate)}
                   </div>
                 </div>
               </div>

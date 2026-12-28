@@ -58,9 +58,12 @@ interface WorkerApiData {
   assignedWorkstream?: string;
   status?: string;
   currentTask?: { command?: string };
-  metrics?: { successRate?: number; tasksCompleted?: number; avgTaskDuration?: number };
+  metrics?: { tasksCompleted?: number; tasksFailed?: number; avgTaskDuration?: number };
   lastActivity?: string | Date;
 }
+
+/** The pool reports no work that one worker hands to another, so no line is drawn between them. */
+const NO_EDGES: React.ComponentProps<typeof AgentCollaborationView>["edges"] = [];
 
 /** Transformed worker for AgentCollaborationView */
 interface WorkerAgent {
@@ -69,11 +72,16 @@ interface WorkerAgent {
   role: "architect" | "developer" | "qa" | "devops" | "orchestrator";
   status: "idle" | "thinking" | "working" | "blocked" | "discussing";
   currentTask?: string;
-  confidence: number;
   collaboratingWith: string[];
   messagesInQueue: number;
   lastActivity: Date;
-  performance: { tasksCompleted: number; successRate: number; avgResponseTime: number };
+  performance: { tasksCompleted: number; successRate: number | null; avgResponseTime: number };
+}
+
+/** How many of a worker's tasks worked, in percent. Null before its first one has ended. */
+function successRate({ tasksCompleted = 0, tasksFailed = 0 }: NonNullable<WorkerApiData["metrics"]> = {}): number | null {
+  const ended = tasksCompleted + tasksFailed;
+  return ended === 0 ? null : Math.round((tasksCompleted / ended) * 100);
 }
 
 // Dashboard keyboard shortcuts
@@ -89,7 +97,7 @@ const DASHBOARD_SHORTCUTS: KeyboardShortcut[] = [
 ];
 
 // Dashboard with real-time integration
-const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }) => {
+const LiveDashboard: React.FC<{ projectName?: string; onOpenVision?: () => void }> = ({ projectName, onOpenVision }) => {
   const { toast } = useToast();
   const { mode: engagementMode, setMode } = useEngagement();
 
@@ -280,7 +288,6 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
   // Commands are now fetched via useForgeCommands hook
   // Agents data fetched from worker pool API
   const [workerAgents, setWorkerAgents] = useState<WorkerAgent[]>([]);
-  const [workerEdges, setWorkerEdges] = useState<any[]>([]);
   /** One sentence from the server that says why there is no worker pool, or null when there is one. */
   const [poolOff, setPoolOff] = useState<string | null>(null);
 
@@ -307,27 +314,16 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
               : w.status === "error" || w.status === "crashed" ? "blocked" as const
               : "thinking" as const,
             currentTask: w.currentTask?.command,
-            confidence: w.metrics?.successRate || 75,
             collaboratingWith: [],
             messagesInQueue: 0,
             lastActivity: w.lastActivity ? new Date(w.lastActivity) : new Date(),
             performance: {
               tasksCompleted: w.metrics?.tasksCompleted || 0,
-              successRate: w.metrics?.successRate || 0,
+              successRate: successRate(w.metrics),
               avgResponseTime: w.metrics?.avgTaskDuration || 0,
             },
           }));
           setWorkerAgents(agents);
-
-          // Build edges from consecutive workers
-          const edges = agents.slice(0, -1).map((a: (typeof agents)[number], i: number) => ({
-            from: a.id,
-            to: agents[i + 1].id,
-            type: "handoff" as const,
-            isActive: a.status === "working",
-            strength: 0.5,
-          }));
-          setWorkerEdges(edges);
         }
       } catch {
         // Worker pool may not be initialized - that's fine
@@ -526,14 +522,14 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
               )}
               <AgentCollaborationView
                 agents={workerAgents}
-                edges={workerEdges}
+                edges={NO_EDGES}
                 viewMode="network"
               />
               <div className="mt-8">
                 <h2 className="text-lg font-semibold mb-4">Agent Details</h2>
                 <AgentCollaborationView
                   agents={workerAgents}
-                  edges={workerEdges}
+                  edges={NO_EDGES}
                   viewMode="list"
                 />
               </div>
@@ -560,8 +556,7 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
         onCommandExecute={handleCommandExecute}
         availableCommands={availableCommands}
         projectContext={{
-          // Real project name from /api/forge/status, not a baked-in literal.
-          name: forgeStatus?.project.name ?? "unavailable",
+          name: projectName || "unavailable", // the same name as in the header
           phase: projectState.phase,
           activeAgents: workerAgents.filter((a) => a.status !== "idle").length,
           pendingTasks: projectState.blockers.length,
@@ -583,10 +578,10 @@ const LiveDashboard: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }
 };
 
 // The engagement mode is the one of the header: a provider of its own here kept the mode from before.
-const DashboardPage: React.FC<{ onOpenVision?: () => void }> = ({ onOpenVision }) => {
+const DashboardPage: React.FC<{ projectName?: string; onOpenVision?: () => void }> = ({ projectName, onOpenVision }) => {
   return (
     <ToastProvider>
-      <LiveDashboard onOpenVision={onOpenVision} />
+      <LiveDashboard projectName={projectName} onOpenVision={onOpenVision} />
     </ToastProvider>
   );
 };

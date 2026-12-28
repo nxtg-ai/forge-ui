@@ -62,6 +62,15 @@ describe("useProjects", () => {
     expect(asked.map((one) => one.call)).toEqual([call, "GET /api/runspaces"]);
   });
 
+  // NEXUS: GoPMO 1.18.7.7.35 and .38.
+  it("calls the open project by its name in the list, else by its folder, and knows when the folder is gone", async () => {
+    const { result } = await start();
+    expect(result.current).toMatchObject({ openName: "my-shop", openFolderGone: false });
+    answers["GET /api/runspaces"] = ok({ runspaces: [{ ...B, displayName: "Shop B" }], activeRunspaceId: "b", openFolder: B.path, openFolderGone: true });
+    act(() => heard.get("runspace.updated")!());
+    await waitFor(() => expect(result.current).toMatchObject({ openName: "Shop B", openFolderGone: true }));
+  });
+
   // NEXUS: GoPMO 1.18.7.7.33. The Terminal shows the shell of the project that this hook says is open.
   it("does not go back to an older answer that comes late", async () => {
     const { result } = await start();

@@ -95,6 +95,8 @@ export interface AppContentProps {
   /** The folder that is open now, also when it is not in the list. */
   openFolder: string;
   openFolderListed: boolean;
+  openFolderGone: boolean;
+  openName: string;
   showNewProject: boolean;
   setShowNewProject: (show: boolean) => void;
   handleProjectCreate: (project: NewProject) => Promise<CreatedProject>;
@@ -181,6 +183,13 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
         />
       )}
 
+      {props.openFolderGone && (
+        <div role="alert" data-testid="open-folder-gone" className="px-4 py-2 bg-red-500/10 border-b border-red-500/30 text-sm text-red-300 break-words">
+          The folder of <strong>{props.openName}</strong> is not there any more: {props.openFolder}. Nothing is saved until it is back.
+          {" "}If you moved it, add it as a project from its new place.
+        </div>
+      )}
+
       {/* Main Content - constrained width for non-panel views */}
       <main className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 ${
         ["infinity-terminal", "marketing", "dashboard", "vision-display", "command", "architect"].includes(currentView) ? "hidden" : ""
@@ -252,9 +261,9 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
 
       {/* Full-width AppShell views - rendered outside constrained main */}
       <Suspense fallback={<LazyLoadFallback />}>
-        {currentView === "dashboard" && <DashboardLive onOpenVision={() => setCurrentView("vision-display")} />}
+        {currentView === "dashboard" && <DashboardLive projectName={props.openName} onOpenVision={() => setCurrentView("vision-display")} />}
         {currentView === "vision-display" && <VisionPage />}
-        {currentView === "command" && <CommandPage />}
+        {currentView === "command" && <CommandPage projectName={props.openName} />}
         {currentView === "architect" && <ArchitectPage />}
       </Suspense>
 
