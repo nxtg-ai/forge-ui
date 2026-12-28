@@ -20,7 +20,6 @@ import { ProposalForm } from "../pages/architect/ProposalForm";
 import type { ArchitectDecision } from "../pages/architect/types";
 import { AlignmentPanel, VisionContent } from "../pages/vision";
 import { apiClient } from "../services/api-client";
-import { setOpenFolder } from "../services/open-folder";
 import { wsManager } from "../services/ws-manager";
 import type { GovernanceState } from "../types/governance.types";
 
@@ -142,22 +141,21 @@ it("the workstreams say when nobody wrote a progress", () => {
 describe("Architect", () => {
   it("says where a proposal is saved, and keeps the text with the reason when it is not", async () => {
     const save = vi.fn().mockResolvedValue("Another project is open now, so nothing was saved.");
-    setOpenFolder("/shop-a");
-    render(<ProposalForm onCancel={nothing} onSubmit={save} />);
+    const form = (folder: string) => <ProposalForm onCancel={nothing} folder={folder} onSubmit={save} />;
+    const { rerender } = render(form("/shop-a"));
     expect(screen.getByTestId("proposal-where")).toHaveTextContent(".claude/decisions");
     for (const [field, text] of [["title", "Mend the door"], ["description", "It is broken"], ["approach", "New hinges"], ["rationale", "Cheaper"]]) {
       fireEvent.change(screen.getByTestId(`proposal-${field}-input`), { target: { value: text } });
     }
     fireEvent.change(screen.getByTestId("proposal-tradeoffs-input"), { target: { value: "Squeaks\n\n Costs 5 " } });
     // Another window opens another project while this text is being written.
-    setOpenFolder("/shop-b");
+    rerender(form("/shop-b"));
     fireEvent.submit(screen.getByTestId("proposal-form"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Another project is open now");
     expect(save).toHaveBeenCalledWith(
       { title: "Mend the door", description: "It is broken", approach: "New hinges", rationale: "Cheaper", impact: "medium", tradeoffs: ["Squeaks", "Costs 5"] },
       "/shop-a",
     );
-    setOpenFolder(undefined);
     expect(screen.getByTestId("proposal-title-input")).toHaveValue("Mend the door");
     expect(screen.getByTestId("proposal-rationale-input")).toHaveValue("Cheaper");
   });

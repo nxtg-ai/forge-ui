@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { useLayoutEffect } from "react";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useRealtimeConnection, useOptimisticUpdate, useAdaptivePolling } from "../useRealtimeConnection";
 import type { WSConnectionState, ConnectionStatus } from "../../services/ws-manager";
@@ -306,6 +307,25 @@ describe("useRealtimeConnection", () => {
     expect(result.current.messages).toEqual([{ type: "second" }, { type: "third" }]);
     act(() => result.current.clearMessages());
     expect(result.current.messages).toEqual([]);
+  });
+
+  it("gives a page that reads in a layout effect each message once", () => {
+    let messageHandler: ((data: unknown) => void) | undefined;
+    mockSubscribe.mockImplementation((_type: string, handler: (data: unknown) => void) => {
+      messageHandler = handler;
+      return vi.fn();
+    });
+    const read: unknown[] = [];
+    renderHook(() => {
+      const { messages, clearMessages } = useRealtimeConnection({});
+      useLayoutEffect(() => {
+        if (messages.length === 0) return;
+        read.push(...messages);
+        clearMessages();
+      }, [messages, clearMessages]);
+    });
+    act(() => messageHandler?.({ type: "only" }));
+    expect(read).toEqual([{ type: "only" }]);
   });
 
   it("should call onReconnect callback on reconnecting state", async () => {

@@ -715,7 +715,7 @@ describe("AgentCoordinationProtocol", () => {
     afterEach(() => rm(project, { recursive: true, force: true }));
 
     it("should get architecture decisions", async () => {
-      expect(await protocol.getArchitectureDecisions(project)).toEqual({ decisions: [], unreadable: [] });
+      expect(await protocol.getArchitectureDecisions(project)).toEqual({ decisions: [], unreadable: [], notShown: 0 });
     });
 
     it("should propose architecture decision", async () => {
@@ -739,8 +739,8 @@ describe("AgentCoordinationProtocol", () => {
       const first = await protocol.proposeArchitectureDecision(project, { ...open, title: "First" });
       const second = await protocol.proposeArchitectureDecision(project, { ...open, title: "Second" });
 
-      expect(await protocol.approveArchitectureDecision(project, first.id)).toMatchObject({ id: first.id, status: "approved" });
-      expect(await protocol.rejectArchitectureDecision(project, second.id)).toMatchObject({ id: second.id, status: "rejected" });
+      expect(await protocol.approveArchitectureDecision(project, first.id)).toMatchObject({ id: first.id, status: "approved", decidedAt: expect.stringMatching(/^\d{4}-.*Z$/) });
+      expect(await protocol.rejectArchitectureDecision(project, second.id)).toMatchObject({ id: second.id, status: "rejected", decidedAt: expect.stringMatching(/^\d{4}-.*Z$/) });
     });
   });
 

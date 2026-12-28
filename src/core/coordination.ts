@@ -17,7 +17,7 @@ import {
   AgentResponse,
 } from "../types/agents";
 import { approvalQueue } from "../services/approval-queue";
-import { listDecisions, saveProposal, settleDecision, type Proposal, type SavedDecision } from "../services/decision-store";
+import { listDecisions, saveProposal, settleDecision, type DecisionList, type Proposal, type SavedDecision } from "../services/decision-store";
 import {
   DecisionImpact,
   DecisionRisk,
@@ -577,7 +577,7 @@ export class AgentCoordinationProtocol extends EventEmitter {
   }
 
   // The decisions of the project in `root`; its files are the only place where they are kept.
-  getArchitectureDecisions(root: string): ReturnType<typeof listDecisions> {
+  getArchitectureDecisions(root: string): Promise<DecisionList> {
     return listDecisions(root);
   }
 

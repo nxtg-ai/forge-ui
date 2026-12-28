@@ -16,12 +16,12 @@ import * as path from "node:path";
 
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
-  return { ...actual, open: vi.fn(actual.open), lstat: vi.fn(actual.lstat) };
+  return { ...actual, open: vi.fn(actual.open), lstat: vi.fn(actual.lstat), opendir: vi.fn(actual.opendir) };
 });
 const fsp = await import("fs/promises");
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
-import { ContainedPathError, ensureDirInside, readCapped, readInside, relInside, removeInside, replaceInside, writeInside } from "../contained-fs";
+import { ContainedPathError, ensureDirInside, listInside, readCapped, readInside, relInside, removeInside, replaceInside, writeInside } from "../contained-fs";
 
 let root: string;
 let outside: string;
@@ -405,5 +405,32 @@ describe("reads", () => {
     expect(text).toBe(fs.readFileSync("/proc/self/environ", "utf-8"));
     expect(text.length).toBeGreaterThan(100);
     expect(reads).toBeLessThan(text.length / 10);
+  });
+});
+
+describe("listInside", () => {
+  it("gives the names up to the cap, and null for a folder that is not there", async () => {
+    expect(await listInside(root, "notes", { max: 9 })).toBeNull();
+    fs.mkdirSync(path.join(root, "notes"));
+    for (const name of ["a", "b", "c"]) fs.writeFileSync(path.join(root, "notes", name), "");
+    expect((await listInside(root, "notes", { max: 9 }))?.sort()).toEqual(["a", "b", "c"]);
+    expect(await listInside(root, "notes", { max: 2 })).toHaveLength(2);
+  });
+
+  it("refuses a folder that is a link, and one swapped for a link after its check", async () => {
+    fs.writeFileSync(path.join(outside, "private.txt"), "");
+    fs.symlinkSync(outside, path.join(root, "link"));
+    expect(await reasonOf(listInside(root, "link", { max: 9 }))).toBe("symlink-folder");
+
+    fs.mkdirSync(path.join(root, "notes"));
+    const realOpendir = vi.mocked(fsp.opendir).getMockImplementation()!;
+    vi.mocked(fsp.opendir).mockImplementationOnce(async (...args) => {
+      fs.renameSync(path.join(root, "notes"), path.join(root, "moved"));
+      fs.symlinkSync(outside, path.join(root, "notes"));
+      return realOpendir(...args);
+    });
+    expect(await reasonOf(listInside(root, "notes", { max: 9 }))).toBe("outside-project");
+    // On Linux the names came through the open folder, never through the path that is a link now.
+    if (process.platform === "linux") expect(vi.mocked(fsp.opendir).mock.lastCall?.[0]).toMatch(/^\/proc\/self\/fd\/\d+$/);
   });
 });

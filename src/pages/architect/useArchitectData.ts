@@ -9,6 +9,7 @@ import { logger } from "../../utils/browser-logger";
 import type { ArchitectDecision, NewProposal } from "./types";
 
 interface UseArchitectDataProps {
+  isConnected: boolean;
   messages: unknown[];
   clearMessages: () => void;
   toast: {
@@ -22,6 +23,10 @@ interface UseArchitectDataReturn {
   decisions: ArchitectDecision[];
   /** Files of the project that could not be read as a decision. */
   unreadable: string[];
+  /** Decisions that are left out of the list, because there are so many. */
+  notShown: number;
+  /** The project of the list. What is written or decided here is for it; undefined while there is no list. */
+  folder: string | undefined;
   /** Why there is no list, when there is none. */
   loadError: string | null;
   loading: boolean;
@@ -31,12 +36,13 @@ interface UseArchitectDataReturn {
   handleApprove: () => Promise<void>;
   handleReject: () => Promise<void>;
   /** Save a proposal. The answer is null when it is saved, else why it is not. */
-  handlePropose: (proposal: NewProposal, forFolder?: string) => Promise<string | null>;
+  handlePropose: (proposal: NewProposal, forFolder: string) => Promise<string | null>;
   setSelectedDecision: (decision: ArchitectDecision | null) => void;
   isApproving: boolean;
 }
 
 export function useArchitectData({
+  isConnected,
   messages,
   clearMessages,
   toast,
@@ -45,12 +51,16 @@ export function useArchitectData({
   const [loading, setLoading] = useState(true);
   const [selectedDecision, setSelectedDecision] = useState<ArchitectDecision | null>(null);
   const [unreadable, setUnreadable] = useState<string[]>([]);
+  const [notShown, setNotShown] = useState(0);
+  const [folder, setFolder] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isApproving, setIsApproving] = useState(false);
-  /** While this window saves, the server's message to all windows is about its own change. */
+  /** While this window saves, a message about a change is most likely about its own, so it shows no notice. */
   const saving = useRef(false);
   /** Only the answer to the newest question counts: an older one can be about another project. */
   const newest = useRef(0);
+  /** The project of the last list. */
+  const listOf = useRef<string | undefined>(undefined);
 
   // Fetch decisions
   const fetchDecisions = useCallback(async () => {
@@ -99,15 +109,22 @@ export function useArchitectData({
       }));
       setDecisions(mappedDecisions);
       setUnreadable(response.unreadable ?? []);
+      setNotShown(response.notShown ?? 0);
+      setFolder(response.folder);
       setLoadError(null);
-      // What is open on the page follows its file; one that is gone closes.
-      setSelectedDecision((open) => (open ? mappedDecisions.find((d) => d.id === open.id) ?? null : null));
+      // What is open on the page follows its file. It closes when it is gone, and when another project is
+      // open now, which can have a decision with the same id.
+      const sameProject = listOf.current === response.folder;
+      listOf.current = response.folder;
+      setSelectedDecision((open) => (open && sameProject ? mappedDecisions.find((d) => d.id === open.id) ?? null : null));
     } catch (error) {
       logger.error("Failed to fetch decisions:", error);
       if (mine !== newest.current) return;
       const message = error instanceof Error ? error.message : "Unknown error";
       setDecisions([]);
       setUnreadable([]);
+      setNotShown(0);
+      setFolder(undefined);
       setSelectedDecision(null);
       setLoadError(message);
       toast.error("Failed to load decisions", { message });
@@ -124,15 +141,15 @@ export function useArchitectData({
   /** Approve or reject what is open. It is said only after the server has saved it. */
   const settle = useCallback(
     async (to: "approved" | "rejected") => {
-      if (!selectedDecision || saving.current) return;
+      if (!selectedDecision || folder === undefined || saving.current) return;
       if (selectedDecision.status !== "proposed" && selectedDecision.status !== "discussing") return;
 
       saving.current = true;
       setIsApproving(true);
       try {
         const response = await (to === "approved"
-          ? apiClient.approveArchitectureDecision(selectedDecision.id)
-          : apiClient.rejectArchitectureDecision(selectedDecision.id));
+          ? apiClient.approveArchitectureDecision(selectedDecision.id, folder)
+          : apiClient.rejectArchitectureDecision(selectedDecision.id, folder));
         if (!response.success) throw new Error(response.error);
         toast.success(`Decision ${to}`, { message: `"${selectedDecision.title}" is saved as ${to}` });
       } catch (error: unknown) {
@@ -144,19 +161,19 @@ export function useArchitectData({
       // Also after a refusal: another window can have decided it.
       await fetchDecisions();
     },
-    [selectedDecision, fetchDecisions, toast],
+    [selectedDecision, folder, fetchDecisions, toast],
   );
 
   const handleApprove = useCallback(() => settle("approved"), [settle]);
   const handleReject = useCallback(() => settle("rejected"), [settle]);
 
   const handlePropose = useCallback(
-    async (proposal: NewProposal, forFolder?: string): Promise<string | null> => {
+    async (proposal: NewProposal, forFolder: string): Promise<string | null> => {
       saving.current = true;
       try {
-        const response = await apiClient.proposeArchitecture({ ...proposal, ...(forFolder === undefined ? {} : { forFolder }) });
+        const response = await apiClient.proposeArchitecture({ ...proposal, forFolder });
         if (!response.success || !response.data) return response.error || "The server did not say why";
-        toast.success("Proposal saved", { message: `"${proposal.title.trim()}" is in the list` });
+        toast.success("Proposal saved", { message: `"${proposal.title.trim()}" is in .claude/decisions` });
       } catch (error: unknown) {
         return error instanceof Error ? error.message : "Unknown error";
       } finally {
@@ -173,9 +190,9 @@ export function useArchitectData({
     if (messages.length > 0) {
       messages.forEach((message: unknown) => {
         const typedMessage = message as { type?: string };
-        if (typedMessage.type === "decision.made" && !saving.current) {
+        if (typedMessage.type === "decision.made") {
           fetchDecisions();
-          toast.info("Decision updated", { message: "Architecture decisions have been updated" });
+          if (!saving.current) toast.info("Decision updated", { message: "Architecture decisions have been updated" });
         }
         // Another project is open now, and it has its own decisions.
         if (typedMessage.type === "runspace.activated") fetchDecisions();
@@ -183,6 +200,16 @@ export function useArchitectData({
       clearMessages();
     }
   }, [messages, clearMessages, fetchDecisions, toast]);
+
+  // While there was no connection, another window can have changed something or opened another project
+  const wasLost = useRef(false);
+  useEffect(() => {
+    if (!isConnected) wasLost.current = true;
+    else if (wasLost.current) {
+      wasLost.current = false;
+      fetchDecisions();
+    }
+  }, [isConnected, fetchDecisions]);
 
   // Initial data load
   useEffect(() => {
@@ -192,6 +219,8 @@ export function useArchitectData({
   return {
     decisions,
     unreadable,
+    notShown,
+    folder,
     loadError,
     loading,
     selectedDecision,

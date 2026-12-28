@@ -4,7 +4,7 @@
  * Provides React-friendly API with connection state and message handling.
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import {
   wsManager,
   type WSConnectionState,
@@ -39,9 +39,9 @@ export const useRealtimeConnection = <T = any>(config: WebSocketConfig) => {
   });
 
   const [messages, setMessages] = useState<T[]>([]);
-  /** How many messages the page has in hand. */
+  /** How many messages the page has in hand. In a layout effect, so it is right before any effect of the page. */
   const inHand = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     inHand.current = messages.length;
   }, [messages]);
 

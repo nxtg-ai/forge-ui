@@ -236,7 +236,7 @@ export class ApiClient {
   // ============= Architecture Decisions =============
 
   async getArchitectureDecisions(): Promise<
-    ApiResponse<ArchitectureDecision[]> & { unreadable?: string[] }
+    ApiResponse<ArchitectureDecision[]> & { folder?: string; unreadable?: string[]; notShown?: number }
   > {
     return this.request<ArchitectureDecision[]>("/architecture/decisions");
   }
@@ -252,22 +252,26 @@ export class ApiClient {
 
   async approveArchitectureDecision(
     decisionId: string,
+    forFolder: string,
   ): Promise<ApiResponse<ArchitectureDecision>> {
     return this.request<ArchitectureDecision>(
-      `/architecture/decisions/${decisionId}/approve`,
+      `/architecture/decisions/${encodeURIComponent(decisionId)}/approve`,
       {
         method: "POST",
+        body: JSON.stringify({ forFolder }),
       },
     );
   }
 
   async rejectArchitectureDecision(
     decisionId: string,
+    forFolder: string,
   ): Promise<ApiResponse<ArchitectureDecision>> {
     return this.request<ArchitectureDecision>(
-      `/architecture/decisions/${decisionId}/reject`,
+      `/architecture/decisions/${encodeURIComponent(decisionId)}/reject`,
       {
         method: "POST",
+        body: JSON.stringify({ forFolder }),
       },
     );
   }

@@ -12,6 +12,7 @@ import type { ArchitectDecision } from "./types";
 interface DecisionHistoryPanelProps {
   decisions: ArchitectDecision[];
   unreadable: string[];
+  notShown: number;
   loadError: string | null;
   loading: boolean;
   selectedId: string | null;
@@ -36,6 +37,7 @@ function formatTimeAgo(date: Date): string {
 export const DecisionHistoryPanel: React.FC<DecisionHistoryPanelProps> = ({
   decisions,
   unreadable,
+  notShown,
   loadError,
   loading,
   selectedId,
@@ -106,6 +108,11 @@ export const DecisionHistoryPanel: React.FC<DecisionHistoryPanelProps> = ({
           <p className="text-xs text-amber-400 break-words" data-testid="decisions-unreadable">
             Not readable in .claude/decisions: {unreadable.slice(0, 5).join(", ")}
             {unreadable.length > 5 ? ` and ${unreadable.length - 5} more` : ""}
+          </p>
+        )}
+        {notShown > 0 && (
+          <p className="text-xs text-amber-400" data-testid="decisions-not-shown">
+            {decisions.length} decisions are shown, {notShown} more files are left out.
           </p>
         )}
         {loadError ? (

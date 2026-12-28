@@ -7,9 +7,8 @@
  * NEXUS: GoPMO 1.18.7.7.24.
  */
 import { randomBytes } from "node:crypto";
-import { readdir } from "node:fs/promises";
 import { z } from "zod";
-import { ensureDirInside, readInside, replaceInside, writeInside } from "./contained-fs";
+import { listInside, readInside, replaceInside, writeInside } from "./contained-fs";
 import { getLogger } from "../utils/logger";
 
 const logger = getLogger("DecisionStore");
@@ -17,8 +16,12 @@ const logger = getLogger("DecisionStore");
 export const DECISIONS_DIR = ".claude/decisions";
 /** Above the largest proposal the server takes, each letter counted with 4 bytes. */
 const MAX_DECISION_BYTES = 256 * 1024;
-/** So many files are read, the newest names first. */
+/** So many files are read. What forge-ui named itself comes first, the newest date before the others. */
 export const MAX_DECISIONS = 500;
+/** So many names are taken from the folder at all. */
+const MAX_NAMES = 5000;
+/** The names that saveProposal gives. */
+const OWN_NAME = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.json$/;
 /** The id is the name of the file, so it is never more than a plain name. */
 const ID = /^[a-z0-9][a-z0-9-]{0,99}$/i;
 
@@ -64,12 +67,20 @@ async function read(root: string, id: string): Promise<{ raw: Record<string, unk
   return { raw: raw as Record<string, unknown>, decision };
 }
 
-/** All decisions, the newest first, and the names of the files that could not be read. Writes nothing. */
-export async function listDecisions(root: string): Promise<{ decisions: SavedDecision[]; unreadable: string[] }> {
-  const dir = await ensureDirInside(root, DECISIONS_DIR, { create: false });
-  if (dir === null) return { decisions: [], unreadable: [] };
-  const names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort().reverse();
-  if (names.length > MAX_DECISIONS) logger.warn(`${DECISIONS_DIR} holds ${names.length} files, only ${MAX_DECISIONS} are shown`);
+export interface DecisionList {
+  /** The newest first. */
+  decisions: SavedDecision[];
+  /** Files that are no decision, or that could not be read. */
+  unreadable: string[];
+  /** Files that were left out because there are so many. */
+  notShown: number;
+}
+
+/** Writes nothing. */
+export async function listDecisions(root: string): Promise<DecisionList> {
+  const all = (await listInside(root, DECISIONS_DIR, { max: MAX_NAMES })) ?? [];
+  const own = (name: string) => Number(OWN_NAME.test(name));
+  const names = all.filter((name) => name.endsWith(".json")).sort((a, b) => own(b) - own(a) || (a < b ? 1 : -1));
   const decisions: SavedDecision[] = [];
   const unreadable: string[] = [];
   for (const name of names.slice(0, MAX_DECISIONS)) {
@@ -79,12 +90,13 @@ export async function listDecisions(root: string): Promise<{ decisions: SavedDec
       if (found) decisions.push(found.decision);
       else if (found === undefined) unreadable.push(name);
     } catch (error) {
-      logger.warn(`${DECISIONS_DIR}/${name} was not read`, { error: error instanceof Error ? error.message : String(error) });
+      // Only the kind of the error: its message can quote the file, and the log lies outside the project.
+      logger.warn(`${DECISIONS_DIR}/${name} was not read`, { kind: error instanceof Error ? error.name : "unknown" });
       unreadable.push(name);
     }
   }
   decisions.sort((a, b) => Date.parse(b.proposedAt) - Date.parse(a.proposedAt));
-  return { decisions, unreadable };
+  return { decisions, unreadable, notShown: Math.max(0, names.length - MAX_DECISIONS) };
 }
 
 export async function saveProposal(root: string, proposal: Proposal): Promise<SavedDecision> {
@@ -103,6 +115,10 @@ export async function settleDecision(root: string, id: string, status: "approved
     throw new DecisionError(`This decision is ${found.decision.status} already, so nothing was changed.`, 409);
   }
   const decidedAt = new Date().toISOString();
-  await replaceInside(root, fileOf(id), `${JSON.stringify({ ...found.raw, status, decidedAt }, null, 2)}\n`, { maxBytes: MAX_DECISION_BYTES });
+  const settled = { ...found.raw, status, decidedAt };
+  // A long file that was written without line breaks can only stay readable without them.
+  const text = [`${JSON.stringify(settled, null, 2)}\n`, JSON.stringify(settled)].find((form) => Buffer.byteLength(form) <= MAX_DECISION_BYTES);
+  if (text === undefined) throw new DecisionError("The file of this decision is too large, so nothing was changed.", 409);
+  await replaceInside(root, fileOf(id), text, { maxBytes: MAX_DECISION_BYTES });
   return { ...found.decision, status, decidedAt };
 }

@@ -6,17 +6,18 @@
 import React, { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Plus, Send } from "lucide-react";
-import { getOpenFolder } from "../../services/open-folder";
 import type { ArchitectDecision, NewProposal } from "./types";
 
 interface ProposalFormProps {
   onCancel: () => void;
-  /** Saves the proposal for the project that was open when the person began to write. Null when it is saved, else why not. */
-  onSubmit: (proposal: NewProposal, forFolder?: string) => Promise<string | null>;
+  /** The project that is on the screen. The form keeps the one that was there when the person began to write. */
+  folder: string;
+  /** Null when it is saved, else why not. */
+  onSubmit: (proposal: NewProposal, forFolder: string) => Promise<string | null>;
 }
 
 /** When a proposal is not saved, the form says why and keeps the text. */
-export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, onSubmit }) => {
+export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, folder, onSubmit }) => {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [approach, setApproach] = useState("");
@@ -26,7 +27,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, onSubmit }
 
   const [saving, setSaving] = useState(false);
   const [notSaved, setNotSaved] = useState<string | null>(null);
-  const written = useRef<{ forFolder: string | undefined } | null>(null);
+  const written = useRef<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,7 +36,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, onSubmit }
     setNotSaved(null);
     const problem = await onSubmit(
       { title, description, approach, rationale, impact, tradeoffs: tradeoffs.split("\n").map((line) => line.trim()).filter(Boolean) },
-      written.current?.forFolder,
+      written.current ?? folder,
     );
     setSaving(false);
     setNotSaved(problem);
@@ -48,7 +49,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, onSubmit }
       exit={{ opacity: 0, y: -20 }}
       onSubmit={handleSubmit}
       onChange={() => {
-        written.current ??= { forFolder: getOpenFolder() };
+        written.current ??= folder;
       }}
       className="p-6 rounded-2xl bg-gray-900/50 border border-gray-800 space-y-4"
       data-testid="proposal-form"

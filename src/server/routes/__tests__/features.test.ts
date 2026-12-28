@@ -28,7 +28,10 @@ import express from "express";
 import request from "supertest";
 import { createFeatureRoutes, validateWSAuthToken } from "../features";
 import type { RouteContext } from "../../route-context";
-import { DecisionError } from "../../../services/decision-store";
+import { DecisionError, listDecisions, proposalSchema, saveProposal, settleDecision } from "../../../services/decision-store";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("Feature Routes", () => {
   let app: express.Application;
@@ -685,7 +688,7 @@ describe("Feature Routes", () => {
         { id: "dec-1", title: "Use TypeScript", status: "approved" },
         { id: "dec-2", title: "Use Vitest", status: "proposed" },
       ];
-      vi.mocked(mockCtx.coordinationService.getArchitectureDecisions).mockResolvedValue({ decisions: mockDecisions, unreadable: ["odd.json"] });
+      vi.mocked(mockCtx.coordinationService.getArchitectureDecisions).mockResolvedValue({ decisions: mockDecisions, unreadable: ["odd.json"], notShown: 3 });
 
       const res = await request(app)
         .get("/api/architecture/decisions")
@@ -693,7 +696,7 @@ describe("Feature Routes", () => {
 
       expect(res.body.success).toBe(true);
       expect(res.body.data).toEqual(mockDecisions);
-      expect(res.body.unreadable).toEqual(["odd.json"]);
+      expect(res.body).toMatchObject({ unreadable: ["odd.json"], notShown: 3, folder: mockCtx.projectRoot });
       expect(mockCtx.coordinationService.getArchitectureDecisions).toHaveBeenCalledWith(mockCtx.projectRoot);
     });
   });
@@ -710,7 +713,7 @@ describe("Feature Routes", () => {
 
       const res = await request(app)
         .post("/api/architecture/propose")
-        .send(decision)
+        .send({ ...decision, forFolder: mockCtx.projectRoot })
         .expect(200);
 
       expect(res.body.success).toBe(true);
@@ -723,9 +726,37 @@ describe("Feature Routes", () => {
       vi.mocked(mockCtx.coordinationService.proposeArchitectureDecision).mockClear();
       const other = await request(app).post("/api/architecture/propose").send({ title: "Mend", forFolder: "/somewhere/else" }).expect(409);
       expect(other.body.error).toBe("Another project is open now, so nothing was saved.");
-      await request(app).post("/api/architecture/propose").send({ title: "  " }).expect(400);
-      await request(app).post("/api/architecture/propose").send({ title: "Mend", impact: "huge" }).expect(400);
+      await request(app).post("/api/architecture/propose").send({ title: "  ", forFolder: mockCtx.projectRoot }).expect(400);
+      await request(app).post("/api/architecture/propose").send({ title: "Mend", impact: "huge", forFolder: mockCtx.projectRoot }).expect(400);
+      // Without the name of the project it could be meant for another one.
+      await request(app).post("/api/architecture/propose").send({ title: "Mend" }).expect(400);
       expect(mockCtx.coordinationService.proposeArchitectureDecision).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("two windows", () => {
+    const decide = (what: string, forFolder?: string) => request(app).post(`/api/architecture/decisions/dec-1/${what}`).send(forFolder === undefined ? {} : { forFolder });
+
+    it("decides nothing for a project that is not the open one, though it has the same id", async () => {
+      vi.mocked(mockCtx.coordinationService.approveArchitectureDecision).mockClear();
+      expect((await decide("approve", "/somewhere/else").expect(409)).body.error).toContain("Another project is open now");
+      await decide("approve").expect(400);
+      expect(mockCtx.coordinationService.approveArchitectureDecision).not.toHaveBeenCalled();
+    });
+
+    it("decide at the same time: one wins and the other is told", async () => {
+      const root = await mkdtemp(join(tmpdir(), "two-windows-"));
+      try {
+        const { id } = await saveProposal(root, proposalSchema.parse({ title: "Mend" }));
+        vi.mocked(mockCtx.coordinationService.approveArchitectureDecision).mockImplementation(() => settleDecision(root, id, "approved"));
+        vi.mocked(mockCtx.coordinationService.rejectArchitectureDecision).mockImplementation(() => settleDecision(root, id, "rejected"));
+        const answers = await Promise.all(["approve", "reject", "approve", "reject"].map((what) => decide(what, mockCtx.projectRoot)));
+        expect(answers.map((a) => a.status).sort()).toEqual([200, 409, 409, 409]);
+        const won = answers.find((a) => a.status === 200)?.body.data.status;
+        expect((await listDecisions(root)).decisions[0].status).toBe(won);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
     });
   });
 
@@ -733,13 +764,13 @@ describe("Feature Routes", () => {
     it("rejects, and passes on that a decision was made before", async () => {
       const rejected = { id: "dec-1", title: "Use TypeScript", status: "rejected" };
       vi.mocked(mockCtx.coordinationService.rejectArchitectureDecision).mockResolvedValue(rejected as never);
-      const res = await request(app).post("/api/architecture/decisions/dec-1/reject").expect(200);
+      const res = await request(app).post("/api/architecture/decisions/dec-1/reject").send({ forFolder: mockCtx.projectRoot }).expect(200);
       expect(res.body.data).toEqual(rejected);
       expect(mockCtx.coordinationService.rejectArchitectureDecision).toHaveBeenCalledWith(mockCtx.projectRoot, "dec-1");
       expect(mockCtx.broadcast).toHaveBeenCalledWith("decision.made", rejected);
 
       vi.mocked(mockCtx.coordinationService.rejectArchitectureDecision).mockRejectedValue(new DecisionError("This decision is approved already, so nothing was changed.", 409));
-      const second = await request(app).post("/api/architecture/decisions/dec-1/reject").expect(409);
+      const second = await request(app).post("/api/architecture/decisions/dec-1/reject").send({ forFolder: mockCtx.projectRoot }).expect(409);
       expect(second.body.error).toContain("approved already");
     });
   });
@@ -755,6 +786,7 @@ describe("Feature Routes", () => {
 
       const res = await request(app)
         .post("/api/architecture/decisions/dec-1/approve")
+        .send({ forFolder: mockCtx.projectRoot })
         .expect(200);
 
       expect(res.body.success).toBe(true);
@@ -1306,7 +1338,7 @@ describe("Feature Routes", () => {
     it("POST /api/architecture/propose returns 500 with Error message", async () => {
       vi.mocked(mockCtx.coordinationService.proposeArchitectureDecision)
         .mockRejectedValue(new Error("Validation failed"));
-      const res = await request(app).post("/api/architecture/propose").send({ title: "test" }).expect(500);
+      const res = await request(app).post("/api/architecture/propose").send({ title: "test", forFolder: mockCtx.projectRoot }).expect(500);
       expect(res.body.success).toBe(false);
       expect(res.body.error).toBe("Validation failed");
     });
@@ -1314,7 +1346,7 @@ describe("Feature Routes", () => {
     it("POST /api/architecture/propose returns 500 with fallback for non-Error throw", async () => {
       vi.mocked(mockCtx.coordinationService.proposeArchitectureDecision)
         .mockRejectedValue({ code: 500 });
-      const res = await request(app).post("/api/architecture/propose").send({ title: "test" }).expect(500);
+      const res = await request(app).post("/api/architecture/propose").send({ title: "test", forFolder: mockCtx.projectRoot }).expect(500);
       expect(res.body.success).toBe(false);
       expect(res.body.error).toBe("Unknown error");
     });
@@ -1322,7 +1354,7 @@ describe("Feature Routes", () => {
     it("POST /api/architecture/decisions/:id/approve returns 500 with Error message", async () => {
       vi.mocked(mockCtx.coordinationService.approveArchitectureDecision)
         .mockRejectedValue(new Error("Decision not found"));
-      const res = await request(app).post("/api/architecture/decisions/missing-id/approve").expect(500);
+      const res = await request(app).post("/api/architecture/decisions/missing-id/approve").send({ forFolder: mockCtx.projectRoot }).expect(500);
       expect(res.body.success).toBe(false);
       expect(res.body.error).toBe("Decision not found");
     });
@@ -1330,7 +1362,7 @@ describe("Feature Routes", () => {
     it("POST /api/architecture/decisions/:id/approve returns 500 with fallback for non-Error throw", async () => {
       vi.mocked(mockCtx.coordinationService.approveArchitectureDecision)
         .mockRejectedValue(null);
-      const res = await request(app).post("/api/architecture/decisions/bad-id/approve").expect(500);
+      const res = await request(app).post("/api/architecture/decisions/bad-id/approve").send({ forFolder: mockCtx.projectRoot }).expect(500);
       expect(res.body.success).toBe(false);
       expect(res.body.error).toBe("Unknown error");
     });

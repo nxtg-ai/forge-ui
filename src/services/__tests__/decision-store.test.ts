@@ -3,10 +3,13 @@
  * The decisions of a project: saved, listed, settled once, and never outside the project.
  * NEXUS: GoPMO 1.18.7.7.24.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+
+const logged = vi.hoisted(() => vi.fn());
+vi.mock("../../utils/logger", () => ({ getLogger: () => ({ info: logged, warn: logged, error: logged, debug: logged }) }));
 import { DECISIONS_DIR, listDecisions, MAX_DECISIONS, proposalSchema, saveProposal, settleDecision } from "../decision-store";
 
 let base: string;
@@ -27,7 +30,7 @@ afterEach(() => fs.rm(base, { recursive: true, force: true }));
 
 describe("saving", () => {
   it("looking writes nothing", async () => {
-    expect(await listDecisions(root)).toEqual({ decisions: [], unreadable: [] });
+    expect(await listDecisions(root)).toEqual({ decisions: [], unreadable: [], notShown: 0 });
     expect(await fs.readdir(root)).toEqual([]);
   });
 
@@ -60,6 +63,22 @@ describe("saving", () => {
 });
 
 describe("files from somebody else", () => {
+  it("writes nothing of a file into the log", async () => {
+    await put("draft.json", "Quarterly draft");
+    await put("wrong.json", { title: "Quarterly draft", status: "Quarterly draft", proposedAt: "x" });
+    expect((await listDecisions(root)).unreadable).toHaveLength(2);
+    expect(logged).toHaveBeenCalled();
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("Quarterly");
+  });
+
+  it("can settle a long file without line breaks", async () => {
+    const many = Array.from({ length: 70_000 }, () => 1);
+    await put("long.json", { title: "Long", status: "proposed", proposedAt: "2026-12-01T10:00:00Z", many });
+    await settleDecision(root, "long", "rejected");
+    expect((await listDecisions(root)).decisions[0]).toMatchObject({ id: "long", status: "rejected" });
+    expect(JSON.parse(await fs.readFile(at("long.json"), "utf-8")).many).toHaveLength(70_000);
+  });
+
   it("names what it cannot read and shows the rest", async () => {
     await put("conflict.json", "<<<<<<< HEAD\n{}");
     await put("no-title.json", { status: "proposed", proposedAt: "2026-12-01T10:00:00Z" });
@@ -106,10 +125,12 @@ describe("files from somebody else", () => {
     expect(await fs.readdir(base)).toEqual([]);
   });
 
-  it("reads the newest names when there are very many", async () => {
+  it("shows a new proposal also when there are very many, and says how many it leaves out", async () => {
     await Promise.all(Array.from({ length: MAX_DECISIONS + 3 }, (_, i) => put(`d-${String(i).padStart(4, "0")}.json`, { title: `${i}`, status: "proposed", proposedAt: "2026-12-01T10:00:00Z" })));
-    const { decisions } = await listDecisions(root);
+    const { id } = await saveProposal(root, proposal("New"));
+    const { decisions, notShown } = await listDecisions(root);
     expect(decisions).toHaveLength(MAX_DECISIONS);
-    expect(decisions.some((d) => d.id === "d-0002")).toBe(false);
+    expect(decisions[0].id).toBe(id);
+    expect(notShown).toBe(4);
   });
 });

@@ -5,6 +5,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiClient, WSMessageType } from "../services/api-client";
+import { getOpenFolder } from "../services/open-folder";
 import type {
   Goal,
   VisionData,
@@ -370,7 +371,7 @@ export function useArchitectureDecisions() {
   );
 
   const approveDecision = useCallback(async (decisionId: string) => {
-    const response = await apiClient.approveArchitectureDecision(decisionId);
+    const response = await apiClient.approveArchitectureDecision(decisionId, getOpenFolder() ?? "");
 
     if (response.success && response.data) {
       setDecisions((prev) =>

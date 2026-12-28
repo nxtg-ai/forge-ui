@@ -12,7 +12,7 @@
  * - Decisions are files of the project; every window hears of a change (WebSocket)
  */
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { motion } from "framer-motion";
 import { SafeAnimatePresence as AnimatePresence } from "../components/ui/SafeAnimatePresence";
 import { ArrowLeft, Building2, Plus } from "lucide-react";
@@ -63,7 +63,8 @@ const ArchitectView: React.FC = () => {
   } = useLayout();
 
   // Local UI state
-  const [showProposalForm, setShowProposalForm] = useState(false);
+  const [showProposalForm, setFormShown] = useState(false);
+  const [openedFor, setOpenedFor] = useState("");
   const [searchFilter, setSearchFilter] = useState("");
   const [announcement, setAnnouncement] = useState("");
 
@@ -80,6 +81,8 @@ const ArchitectView: React.FC = () => {
   const {
     decisions,
     unreadable,
+    notShown,
+    folder,
     loadError,
     loading,
     selectedDecision,
@@ -91,10 +94,22 @@ const ArchitectView: React.FC = () => {
     setSelectedDecision,
     isApproving,
   } = useArchitectData({
+    isConnected,
     messages,
     clearMessages,
     toast,
   });
+
+  // Without a list it is not known which project the text would be for, so there is no form then. One that
+  // is open stays, also when the list is lost: there can be text in it.
+  const setShowProposalForm = useCallback(
+    (show: boolean) => {
+      if (show && folder === undefined) return;
+      if (folder !== undefined) setOpenedFor(folder);
+      setFormShown(show);
+    },
+    [folder],
+  );
 
   // Keyboard shortcuts with custom hook
   useKeyboardShortcuts({
@@ -129,6 +144,7 @@ const ArchitectView: React.FC = () => {
     <DecisionHistoryPanel
       decisions={decisions}
       unreadable={unreadable}
+      notShown={notShown}
       loadError={loadError}
       loading={loading}
       selectedId={selectedDecision?.id || null}
@@ -215,6 +231,7 @@ const ArchitectView: React.FC = () => {
               <ProposalForm
                 key="proposal-form"
                 onCancel={() => setShowProposalForm(false)}
+                folder={folder ?? openedFor}
                 onSubmit={handleSubmitProposal}
               />
             ) : selectedDecision ? (
@@ -230,7 +247,8 @@ const ArchitectView: React.FC = () => {
                 <div className="flex justify-end mb-4">
                   <button
                     onClick={() => setShowProposalForm(true)}
-                    className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg font-medium transition-all inline-flex items-center gap-2"
+                    disabled={folder === undefined}
+                    className="px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-700 text-white rounded-lg font-medium transition-all inline-flex items-center gap-2"
                   >
                     <Plus className="w-5 h-5" />
                     Create New Proposal
@@ -255,7 +273,8 @@ const ArchitectView: React.FC = () => {
                 </p>
                 <button
                   onClick={() => setShowProposalForm(true)}
-                  className="px-6 py-3 bg-purple-500 hover:bg-purple-600
+                  disabled={folder === undefined}
+                  className="px-6 py-3 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-700
                              text-white rounded-lg font-medium transition-all inline-flex items-center gap-2"
                 >
                   <Plus className="w-5 h-5" />
