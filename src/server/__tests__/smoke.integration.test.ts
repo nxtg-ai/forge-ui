@@ -15,13 +15,13 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { execSync, spawn, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess } from "child_process";
+import { createServer } from "net";
 import * as path from "path";
 import { randomBytes } from "crypto";
 
 const PROJECT_ROOT = path.resolve(__dirname, "../../..");
-const PORT = 15051; // Use non-standard port to avoid conflicts
-const BASE_URL = `http://localhost:${PORT}`;
+let BASE_URL = ""; // set in beforeAll, on a port that is free
 
 // Every /api route needs the per-install secret (DIRECTIVE-NXTG-20261007-10).
 const SECRET = randomBytes(32).toString("hex");
@@ -48,23 +48,30 @@ async function waitForServer(url: string, timeoutMs = 15000): Promise<boolean> {
   return false;
 }
 
-function killPort(port: number): void {
-  try {
-    execSync(`lsof -ti:${port} | xargs kill -9 2>/dev/null`, { encoding: "utf-8" });
-  } catch {
-    // Nothing on that port
-  }
+/**
+ * A free port of our own. Never free a fixed port by killing what is on it: `lsof -ti:PORT` also
+ * lists the clients of that port, so the test could end vitest itself.
+ */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = address !== null && typeof address === "object" ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
 }
 
 beforeAll(async () => {
-  // Ensure port is free
-  killPort(PORT);
-  await new Promise((r) => setTimeout(r, 500));
+  const port = await freePort();
+  BASE_URL = `http://localhost:${port}`;
 
   // Start the REAL server (detached so we can kill the whole process group)
   serverProcess = spawn("npx", ["tsx", path.join(PROJECT_ROOT, "src/server/api-server.ts")], {
     cwd: PROJECT_ROOT,
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: "test", FORGE_UI_SECRET: SECRET },
+    env: { ...process.env, PORT: String(port), NODE_ENV: "test", FORGE_UI_SECRET: SECRET },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -75,7 +82,7 @@ beforeAll(async () => {
 
   const ready = await waitForServer(BASE_URL);
   if (!ready) {
-    throw new Error(`Server failed to start on port ${PORT} within 15s.\nStderr: ${stderr}`);
+    throw new Error(`Server failed to start on port ${port} within 15s.\nStderr: ${stderr}`);
   }
 }, 20000);
 
@@ -86,7 +93,6 @@ afterAll(async () => {
     await new Promise((r) => setTimeout(r, 1000));
     try { process.kill(-serverProcess.pid, "SIGKILL"); } catch { /* already dead */ }
   }
-  killPort(PORT);
 }, 10000);
 
 describe("Smoke Tests: Real Server, Real Requests", () => {

@@ -17,8 +17,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PORT=${SMOKE_TEST_PORT:-15099}
+# A free port of our own, unless one is given. This script never frees a port by killing what is on
+# it: "lsof -ti:PORT" also lists the clients of that port.
+PORT=${SMOKE_TEST_PORT:-$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')}
 BASE_URL="http://localhost:${PORT}"
+# Every /api route asks for the secret of the install; this one is only for this run.
+FORGE_UI_SECRET="$(node -p 'require("crypto").randomBytes(32).toString("hex")')"
+export FORGE_UI_SECRET
+WORK="$(mktemp -d)"
 QUICK_MODE="${1:-}"
 PASS=0
 FAIL=0
@@ -36,8 +42,7 @@ cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
-  # Force kill anything on our port
-  lsof -ti:"$PORT" 2>/dev/null | xargs kill -9 2>/dev/null || true
+  rm -rf "$WORK"
 }
 trap cleanup EXIT
 
@@ -46,19 +51,21 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "Port: $PORT"
 echo ""
 
-# Kill anything already on the port
-lsof -ti:"$PORT" 2>/dev/null | xargs kill -9 2>/dev/null || true
-sleep 0.5
-
 # Start the real server
 echo -n "Starting server... "
-PORT=$PORT npx tsx "$PROJECT_ROOT/src/server/api-server.ts" > /tmp/nxtg-smoke-server.log 2>&1 &
+(cd "$PROJECT_ROOT" && PORT=$PORT exec node --import tsx src/server/api-server.ts) > "$WORK/server.log" 2>&1 &
 SERVER_PID=$!
+
+# The secret goes in through stdin, so that it does not show in the list of processes
+api() {
+  printf 'header = "Authorization: Bearer %s"\n' "$FORGE_UI_SECRET" | curl -K - "$@"
+}
 
 # Wait for server to be ready
 READY=false
 for i in $(seq 1 30); do
-  if curl -s "$BASE_URL/api/health" > /dev/null 2>&1; then
+  kill -0 "$SERVER_PID" 2>/dev/null || break
+  if api -s -f "$BASE_URL/api/health" > /dev/null 2>&1; then
     READY=true
     break
   fi
@@ -68,7 +75,7 @@ done
 if [ "$READY" = false ]; then
   echo -e "${RED}FAILED${NC} — server did not start"
   echo "Server log:"
-  cat /tmp/nxtg-smoke-server.log 2>/dev/null || echo "(no log)"
+  cat "$WORK/server.log" 2>/dev/null || echo "(no log)"
   exit 1
 fi
 echo -e "${GREEN}OK${NC} (PID: $SERVER_PID)"
@@ -85,13 +92,13 @@ test_endpoint() {
 
   echo -n "  $name... "
 
-  local args=(-s -o /tmp/nxtg-smoke-response.json -w "%{http_code}" -X "$method")
+  local args=(-s -o "$WORK/response.json" -w "%{http_code}" -X "$method")
   if [ -n "$body" ]; then
     args+=(-H "Content-Type: application/json" -d "$body")
   fi
 
   local status
-  status=$(curl "${args[@]}" "$url" 2>/dev/null || echo "000")
+  status=$(api "${args[@]}" "$url" 2>/dev/null || echo "000")
 
   if [ "$status" != "$expect_status" ]; then
     echo -e "${RED}FAIL${NC} (expected $expect_status, got $status)"
@@ -101,7 +108,7 @@ test_endpoint() {
   fi
 
   if [ -n "$expect_contains" ]; then
-    if ! grep -q "$expect_contains" /tmp/nxtg-smoke-response.json 2>/dev/null; then
+    if ! grep -q "$expect_contains" "$WORK/response.json" 2>/dev/null; then
       echo -e "${RED}FAIL${NC} (response missing: $expect_contains)"
       FAIL=$((FAIL + 1))
       ERRORS="$ERRORS\n  $name: response missing '$expect_contains'"
@@ -110,7 +117,7 @@ test_endpoint() {
   fi
 
   # Check it's not the placeholder response
-  if grep -q "Command executed:" /tmp/nxtg-smoke-response.json 2>/dev/null; then
+  if grep -q "Command executed:" "$WORK/response.json" 2>/dev/null; then
     echo -e "${RED}FAIL${NC} (PLACEHOLDER response detected!)"
     FAIL=$((FAIL + 1))
     ERRORS="$ERRORS\n  $name: GOT PLACEHOLDER RESPONSE — a fake handler is intercepting real commands"
