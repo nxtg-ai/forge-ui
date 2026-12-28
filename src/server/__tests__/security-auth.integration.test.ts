@@ -90,7 +90,8 @@ describe.sequential("API and terminal require authentication (GHSA-rc7c-r55p-923
     port = await freePort();
     base = `http://127.0.0.1:${port}`;
 
-    const env = { ...process.env, PORT: String(port), FORGE_UI_SECRET_FILE: secretFile, NODE_ENV: "test", FORGE_TERMINAL_KEEPALIVE_MS: "1500" };
+    // A home of its own: no start file of the person decides how long a shell takes to answer.
+    const env = { ...process.env, HOME: workDir, PORT: String(port), FORGE_UI_SECRET_FILE: secretFile, NODE_ENV: "test", FORGE_TERMINAL_KEEPALIVE_MS: "1500" };
     delete env.FORGE_UI_SECRET;
     delete env.FORGE_UI_HOST;
     delete env.ALLOWED_ORIGINS;

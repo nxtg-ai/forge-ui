@@ -39,6 +39,7 @@ let active: string | null;
 let windowOpen: boolean;
 let windowGone: number;
 const clients: WebSocket[] = [];
+let asked = 0;
 const until = async (what: string, check: () => boolean) => {
   for (let i = 0; i < 300; i += 1) {
     if (check()) return;
@@ -96,12 +97,11 @@ async function terminal(query: Record<string, string>) {
   });
   await until("a session", () => session !== undefined || error !== "");
   const run = (line: string) => ws.send(JSON.stringify({ type: "input", data: `${line}\r` }));
-  let asked = 0;
   return {
     ws, run, error: () => error, session: () => session!, text: () => text,
     /** What the shell itself says, by a file, so that no echo counts as an answer. */
     ask: async (value: string) => {
-      const file = path.join(base, `answer-${session!.sessionId.slice(0, 12)}-${(asked += 1)}`);
+      const file = path.join(base, `answer-${(asked += 1)}`);
       run(`echo "${value}" > '${file}.new' && mv '${file}.new' '${file}'`);
       await until(`an answer to ${value}`, () => fs.existsSync(file));
       return fs.readFileSync(file, "utf-8").trim();
@@ -169,7 +169,7 @@ describe("the Terminal's shell belongs to one project", () => {
       const next = await terminal({ sessionId, ...A });
       expect(await next.ask("$(pwd -P) $MARK")).toBe(`${shop} `.trim());
     }
-    expect(await still.ask("$(pwd -P) $MARK")).toBe(`${shop}-moved old`); // not ended, it may hold work
+    expect(await still.ask("$(/bin/pwd -P) $MARK")).toBe(`${shop}-moved old`); // not ended, it may hold work
   });
 
   it("starts none where a link leads that was changed after the project was added", async () => {
