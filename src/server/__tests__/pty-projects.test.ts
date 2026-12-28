@@ -22,6 +22,20 @@ const tokens = vi.hoisted(() => new Set<string>());
 vi.mock("../routes/features", () => ({ consumeWSAuthToken: (token?: string) => tokens.delete(token ?? "") }));
 vi.unmock("fs");
 vi.unmock("node:fs");
+// The real one. node-pty reports the end of a shell from a thread of its own, and aborts the whole test
+// run when the worker has closed by then. So each test waits for the end of its shells.
+const ends = vi.hoisted(() => [] as Promise<void>[]);
+vi.mock("node-pty", async (real) => {
+  const pty = await real<typeof import("node-pty")>();
+  return {
+    ...pty,
+    spawn: (...how: Parameters<typeof pty.spawn>) => {
+      const shell = pty.spawn(...how);
+      ends.push(new Promise((ended) => void shell.onExit(() => ended())));
+      return shell;
+    },
+  };
+});
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 import { cleanupPTYBridge, createPTYBridge } from "../pty-bridge";
@@ -69,6 +83,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const client of clients.splice(0)) client.terminate();
   cleanupPTYBridge();
+  await Promise.all(ends.splice(0));
   await new Promise<void>((resolve) => wss.close(() => resolve()));
   await new Promise<void>((resolve) => server.close(() => resolve()));
   fs.rmSync(base, { recursive: true, force: true });
