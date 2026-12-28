@@ -20,8 +20,12 @@ export function createVisionRoutes(ctx: RouteContext): express.Router {
 
   router.get("/", async (req, res) => {
     try {
-      await ctx.visionSystem.getVision();
+      const known = ctx.visionSystem.isHealthy();
+      const before = ctx.visionSystem.getCurrentVision();
+      const now = await ctx.visionSystem.getVision();
       const vision = ctx.visionSystem.getVisionForClient();
+      // The file was changed outside: the other windows ask again too. An unchanged file gives the same object, so this ends.
+      if (known && now !== before) ctx.broadcast("vision.change", vision);
       res.json({
         success: true,
         data: vision,

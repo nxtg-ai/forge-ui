@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the folder you started forge-ui in is deleted and made again, and is not in your list of projects, the Terminal starts a new shell in the new folder. Before, it gave you the old shell in the deleted one.
 - A date in `.claude/VISION.md` that forge-ui cannot read is named with its line, in plain words. Before, the page said "Connection Issues" and "Disconnected" and showed the raw text of a check. After you have repaired the file, press Retry.
 - forge-ui ends when it is told to (`kill`, a service manager), also while a Terminal is open. Before, it went on running until the page was closed. Ctrl+C always ended it at once.
+- The Vision page shows what is in `.claude/VISION.md` now, each time you open or reload it. Before, a change from a `git pull` or your editor showed only after you opened the project again or restarted forge-ui.
 - "Disconnected" in the header now means the connection to the server and nothing else.
 - The Architect, Vision and Command pages could miss a message of the server when several came at once, for example when you switch the project in another window. Then the page went on showing the old state.
 

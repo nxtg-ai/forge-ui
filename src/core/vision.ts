@@ -140,14 +140,16 @@ export class VisionManager {
       this.checkRoot(root);
       return this.take(content);
     } catch (error) {
-      // What was read before is not what the project has now.
-      if (this.projectRoot === root) {
-        this.loaded = false;
-        this.currentVision = null;
-        this.sample = false;
-      }
+      if (this.projectRoot === root) this.forget();
       throw error;
     }
+  }
+
+  /** What was read before is not what the project has now. */
+  private forget(): void {
+    this.loaded = false;
+    this.currentVision = null;
+    this.sample = false;
   }
 
   /** The dashboard can open another project while a file is read. What was read is not that project's. */
@@ -585,12 +587,29 @@ export class VisionManager {
     return this.currentVision;
   }
 
-  // API compatibility methods
-  async getVision(): Promise<CanonicalVision | null> {
-    if (!this.loaded) {
-      await this.loadVision();
+  /**
+   * The vision as VISION.md has it now: a git pull or an editor may have changed the file. In one line
+   * with the saves, so that a read which began before a save does not bring the old text back.
+   */
+  getVision(): Promise<CanonicalVision | null> {
+    const read = this.saving.then(() => this.readAgain());
+    this.saving = read.catch(() => undefined);
+    return read;
+  }
+
+  private async readAgain(): Promise<CanonicalVision | null> {
+    const root = this.projectRoot;
+    try {
+      const content = await readInside(root, VISION_FILE, { maxBytes: MAX_VISION_FILE_BYTES });
+      if (this.projectRoot === root) return this.loaded && content === this.fileText ? this.currentVision : this.take(content);
+    } catch (error) {
+      if (this.projectRoot === root) {
+        this.forget();
+        throw error;
+      }
     }
-    return this.currentVision;
+    // Another project was opened meanwhile: its vision is the one to show.
+    return this.readAgain();
   }
 
   /**
