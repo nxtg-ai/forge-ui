@@ -550,7 +550,7 @@ export function createPTYBridge(
         runspaceId: open?.runspaceId ?? runspace?.id ?? "default",
         folder,
         place,
-        disk,
+        disk: open ? open.disk : disk, // a shell stays in its folder, whatever stands at the path now
         sessionId,
         ws,
         pty: ptySession,

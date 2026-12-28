@@ -162,10 +162,12 @@ describe("the Terminal's shell belongs to one project", () => {
     await old.ask("$(true)");
     old.run("MARK=old");
     fs.renameSync(shop, `${shop}-moved`);
-    const still = await terminal({ sessionId: "one", ...A }); // nothing stands there: still the project's
+    await (await terminal({ sessionId: "one", ...A })).leave();
+    // Nothing stands there: still the project's, also for a page that was opened again and has a new id.
+    const still = await terminal({ sessionId: "opened-again", ...A });
     expect(await still.ask("$MARK")).toBe("old");
     fs.mkdirSync(shop);
-    for (const sessionId of ["one", "two"]) {
+    for (const sessionId of ["one", "opened-again", "two"]) {
       const next = await terminal({ sessionId, ...A });
       expect(await next.ask("$(pwd -P) $MARK")).toBe(`${shop} `.trim());
     }
