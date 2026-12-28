@@ -31,7 +31,7 @@ import { InitService } from "../services/init-service";
 import { StatusService } from "../services/status-service";
 import { ComplianceService } from "../services/compliance-service";
 import { inTurn, lastTurn } from "./open-project";
-import { createPTYBridge } from "./pty-bridge";
+import { cleanupPTYBridge, createPTYBridge } from "./pty-bridge";
 import { openWindows } from "./open-windows";
 import { watchOpenFolder } from "./open-folder-watch";
 import {
@@ -638,6 +638,9 @@ server.listen(PORT, HOST, async () => {
 
 // ============= Graceful Shutdown =============
 
+/** How long a page may take to answer that its connection closes, for example on a sleeping laptop. */
+const LAST_CALL_MS = 3000;
+
 process.on("SIGTERM", async () => {
   logger.info("SIGTERM received, closing server...");
 
@@ -671,11 +674,18 @@ process.on("SIGTERM", async () => {
 
   windows.stop();
   clients.forEach((client) => client.close());
+  // server.close() waits for every open connection, so an open Terminal kept the server running.
+  cleanupPTYBridge();
 
   server.close(() => {
     logger.info("Server closed");
     process.exit(0);
   });
+  // Everything is saved by now. A page that does not answer must not hold the server.
+  setTimeout(() => {
+    logger.warn("A page did not close its connection in time. The server ends without it.");
+    process.exit(0);
+  }, LAST_CALL_MS).unref();
 });
 
 export default server;
