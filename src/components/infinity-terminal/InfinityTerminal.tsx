@@ -32,6 +32,9 @@ import {
   SessionState,
 } from "./hooks/useSessionPersistence";
 
+/** More than a person types while a connection is made. */
+const MAX_TYPED_EARLY = 4096;
+
 interface InfinityTerminalProps {
   projectName?: string;
   /** The project that the shell is for. For another project, mount another terminal (`key`). */
@@ -72,6 +75,16 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const initializedRef = useRef(false);
   const wsListenerAttached = useRef(false);
+  /** Keys typed while this terminal connects for the first time, until its shell is there to take them. */
+  const typedEarlyRef = useRef("");
+  /**
+   * A shell of this terminal has been there. From then on keys typed without a connection are dropped: they
+   * were meant for what was on the screen, and a new shell would run them.
+   */
+  const hadShellRef = useRef(false);
+  const connectingRef = useRef(false);
+  /** Takes the keys while a connection is open. */
+  const sendKeysRef = useRef<((data: string) => void) | null>(null);
 
   const [internalExpanded, setInternalExpanded] = useState(false);
   const isExpanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
@@ -96,6 +109,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     restoreSession,
     getAvailableSessions,
     getWebSocket,
+    isShellReady,
     getTtydUrl,
   } = useSessionPersistence({
     projectName,
@@ -105,6 +119,16 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     onSessionRestore,
     onConnectionChange,
   });
+
+  // A connection that failed takes its keys with it: nothing is typed into a shell long after the person did.
+  useEffect(() => {
+    connectingRef.current = sessionState.connecting;
+    if (!sessionState.connecting && !sessionState.connected) typedEarlyRef.current = "";
+  }, [sessionState.connecting, sessionState.connected]);
+
+  const keepForLater = useCallback((data: string) => {
+    if (!hadShellRef.current) typedEarlyRef.current = (typedEarlyRef.current + data).slice(0, MAX_TYPED_EARLY);
+  }, []);
 
   // Initialize terminal
   useEffect(() => {
@@ -159,6 +183,11 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     // Minimal status - UI chrome shows identity + connection badges
     term.writeln("\x1b[90m● Connecting...\x1b[0m");
 
+    term.onData((data) => {
+      if (sendKeysRef.current) sendKeysRef.current(data);
+      else if (connectingRef.current) keepForLater(data);
+    });
+
     // Handle resize with both window events and ResizeObserver for panel toggles
     const handleResize = () => {
       fitAddon.fit();
@@ -180,7 +209,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
       window.removeEventListener("resize", handleResize);
       resizeObserver.disconnect();
     };
-  }, []);
+  }, [keepForLater]);
 
   // Connect to ttyd when terminal is ready.
   // Deferred via setTimeout so React StrictMode's unmount/remount cycle
@@ -206,6 +235,11 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     // While old text is written, xterm answers the questions in it (where is the cursor?). The program
     // that asked is gone, so the answers would be typed into the shell.
     let replaying = false;
+    const sendEarlyKeys = () => {
+      if (typedEarlyRef.current) ws.send(JSON.stringify({ type: "input", data: typedEarlyRef.current }));
+      typedEarlyRef.current = "";
+      hadShellRef.current = true;
+    };
 
     // Handle incoming messages from PTY bridge
     const handleMessage = (event: MessageEvent) => {
@@ -226,6 +260,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
             }
             break;
           case "session":
+            sendEarlyKeys();
             // Session info from backend — clear "Connecting..." line
             term.write("\x1b[1A\x1b[2K");
             if (message.restored || message.hasText) {
@@ -249,11 +284,12 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     };
 
     // Send terminal input as JSON
-    const handleData = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN && !replaying) {
-        ws.send(JSON.stringify({ type: "input", data }));
-      }
-    });
+    sendKeysRef.current = (data) => {
+      if (ws.readyState !== WebSocket.OPEN || replaying) return;
+      // The shell takes keys after the server's session message; before it they would be lost.
+      if (isShellReady()) ws.send(JSON.stringify({ type: "input", data }));
+      else keepForLater(data);
+    };
 
     // Send resize events as JSON
     const handleResize = term.onResize(({ cols, rows }) => {
@@ -271,6 +307,8 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
       );
       // Signal backend that message handler is attached — safe to send scrollback
       ws.send(JSON.stringify({ type: "ready" }));
+      // The session message can be faster than this effect
+      if (isShellReady()) sendEarlyKeys();
     }
 
     // Fit after connection
@@ -278,11 +316,11 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
 
     return () => {
       ws.removeEventListener("message", handleMessage);
-      handleData.dispose();
+      sendKeysRef.current = null;
       handleResize.dispose();
       wsListenerAttached.current = false;
     };
-  }, [sessionState.connected, getWebSocket, sessionState.sessionName]);
+  }, [sessionState.connected, getWebSocket, isShellReady, keepForLater, sessionState.sessionName]);
 
   // Handle reconnect
   const reconnectTimer = useRef<ReturnType<typeof setTimeout>>(undefined);

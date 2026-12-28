@@ -58,6 +58,7 @@ vi.mock("../hooks/useSessionPersistence", () => ({
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     })),
+    isShellReady: vi.fn(() => true),
     getTtydUrl: vi.fn(() => "ws://localhost:5050/terminal"),
   })),
 }));
@@ -141,6 +142,86 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
     expect(typed()).toEqual(["ls"]);
     // The old text is the whole text: it takes the place of what was there.
     expect(mocks.terminal.reset.mock.invocationCallOrder[0]).toBeLessThan(mocks.terminal.write.mock.invocationCallOrder[0]);
+  });
+
+  // NEXUS: GoPMO 1.18.7.7.46.
+  describe("keys typed while it connects", () => {
+    const socket = { readyState: WebSocket.OPEN as number, send: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const typed = () => socket.send.mock.calls.map(([sent]) => JSON.parse(sent)).filter((sent) => sent.type === "input").map((sent) => sent.data);
+    let ready = false;
+    let view: ReturnType<typeof render>;
+    /** The page as the connection hook sees it now. */
+    const now = (connecting: boolean, connected: boolean) => {
+      vi.mocked(useSessionPersistence).mockReturnValue({
+        ...session,
+        state: { ...session.state, connecting, connected },
+        getWebSocket: () => (connected ? (socket as unknown as WebSocket) : null),
+        isShellReady: () => ready,
+      });
+      if (view) view.rerender(<InfinityTerminal />);
+      else view = render(<InfinityTerminal />);
+    };
+    let session: ReturnType<typeof useSessionPersistence>;
+    const type = (text: string) => mocks.terminal.onData.mock.calls[0][0](text);
+    const sessionMessage = () => {
+      ready = true;
+      socket.addEventListener.mock.lastCall![1]({ data: JSON.stringify({ type: "session" }) });
+    };
+    beforeEach(() => {
+      session = vi.mocked(useSessionPersistence)();
+      ready = false;
+      view = undefined as unknown as ReturnType<typeof render>;
+    });
+
+    it("go into the shell in their order, once it takes keys, and only once", () => {
+      now(true, false);
+      type("l");
+      type("s");
+      now(false, true);
+      type(" -a");
+      expect(typed()).toEqual([]);
+      sessionMessage();
+      type("\r");
+      expect(typed()).toEqual(["ls -a", "\r"]);
+    });
+
+    it("go in also when the shell is ready before the page listens", () => {
+      now(true, false);
+      type("pwd");
+      ready = true;
+      now(false, true);
+      expect(typed()).toEqual(["pwd"]);
+    });
+
+    it("are dropped once a shell has been there: they were meant for what ran in it", () => {
+      now(true, false);
+      now(false, true);
+      sessionMessage();
+      type("vim notes\r");
+      now(false, false);
+      type("lost");
+      ready = false;
+      now(true, false);
+      type("rm -rf build\r");
+      now(false, true);
+      type("\u001b[<0;1;1M"); // the mouse, as the old program asked for it
+      sessionMessage(); // a new shell
+      expect(typed()).toEqual(["vim notes\r"]);
+      type("ls");
+      expect(typed()).toEqual(["vim notes\r", "ls"]);
+    });
+
+    it("are gone with a connection that failed, and without one nothing is kept", () => {
+      now(true, false);
+      type("rm notes");
+      now(false, false);
+      type("old");
+      now(true, false);
+      type("ls");
+      now(false, true);
+      sessionMessage();
+      expect(typed()).toEqual(["ls"]);
+    });
   });
 
   // NEXUS: GoPMO 1.18.7.7.37. Each connect asks for a token, and there is a limit for a minute.

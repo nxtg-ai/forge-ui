@@ -33,6 +33,30 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+// NEXUS: GoPMO 1.18.7.7.47.
+describe("a file that cannot be read", () => {
+  const why = (text: string) => {
+    put("VISION.md", text);
+    return manager.loadVision().then(() => "it was read", (error: Error) => error.message);
+  };
+
+  it("is named with each line that is wrong, and without its text", async () => {
+    const goals = "## Mission\nMine\n\n## Strategic Goals\n1. [Open the bar] - Priority: High, Deadline: next summer\n2. [Sell shoes] - Deadline: 2026-12-31\n";
+    const text = `${FRONT.replace(/updated: .*/, "updated: yesterday evening")}${goals}`;
+    const message = await why(text);
+    expect(message).toMatch(/^forge-ui cannot read \.claude\/VISION\.md\. Line 4 \("updated"\) .*2026-12-31\. Line 11 has a deadline .* Nothing in the file was changed\.$/);
+    expect(message).not.toMatch(/yesterday|summer|Invalid|expected|\{/);
+    expect(vision()).toBe(text);
+    expect(await why(text.replaceAll("\n", "\r\n"))).toBe(message);
+  });
+
+  it("is read when the word stands somewhere else, or the date is right", async () => {
+    expect(await why(`${FRONT}## Mission\n1. [Not a goal] - Deadline: next summer\n`)).toBe("it was read");
+    expect(await why("## Mission\ncreated: yesterday\n")).toBe("it was read");
+    expect(await why(`${FRONT}## Strategic Goals\n1. [A] - Deadline: 2026-12-31\n`)).toBe("it was read");
+  });
+});
+
 describe("a save after the files changed on disk", () => {
   it("keeps a pulled mission and the pulled history", async () => {
     put("VISION.md", `${FRONT}## Mission\nOriginal mission\n`);

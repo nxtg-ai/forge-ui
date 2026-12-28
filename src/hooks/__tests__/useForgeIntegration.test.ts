@@ -191,6 +191,20 @@ describe("useVision", () => {
     });
   });
 
+  // NEXUS: GoPMO 1.18.7.7.47. After a switch of the project.
+  it("asks why there is no vision, and forgets the reason when there is one", async () => {
+    mockApiClient.getVision.mockResolvedValue({ success: true, data: mockVisionData });
+    const { result } = renderHook(() => useVision());
+    await waitFor(() => expect(result.current.vision?.mission).toBe("Build great software"));
+    const changed = mockApiClient.subscribe.mock.calls.find(([type]) => type === "vision.change")![1];
+    mockApiClient.getVision.mockResolvedValue({ success: false, error: "Line 4 has no date" });
+    act(() => changed(null));
+    await waitFor(() => expect(result.current.error).toBe("Line 4 has no date"));
+    act(() => changed({ ...mockVisionData, mission: "Mended" }));
+    expect(result.current.error).toBeNull();
+    expect(result.current.vision?.mission).toBe("Mended");
+  });
+
   it("should map backend vision to frontend format", async () => {
     const backendVision = {
       mission: "Test",

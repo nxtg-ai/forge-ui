@@ -114,6 +114,8 @@ export function useSessionPersistence(
   // The bridge's last {type:"error"} reason, shown if the connection then fails.
   const serverErrorRef = useRef<string | null>(null);
   const isManualDisconnectRef = useRef(false);
+  /** The server said that the shell of this connection takes keys. */
+  const shellReadyRef = useRef(false);
   /** Counts the calls of connect. Only the newest may open a connection when its token comes. */
   const newestConnectRef = useRef(0);
   // The page of this terminal is gone. A late timer must not connect for a project that was left.
@@ -278,6 +280,7 @@ export function useSessionPersistence(
 
         ws.binaryType = "arraybuffer";
         serverErrorRef.current = null;
+        shellReadyRef.current = false;
 
         // The bridge explains a refusal in a {type:"error"} message before it
         // closes; keep the reason so the user sees it (DIRECTIVE-NXTG-20261014-15).
@@ -285,6 +288,7 @@ export function useSessionPersistence(
           if (typeof event.data !== "string") return;
           try {
             const message = JSON.parse(event.data);
+            if (message?.type === "session") shellReadyRef.current = true;
             if (message?.type === "error" && typeof message.data === "string") {
               serverErrorRef.current = message.data;
             } else if (message?.type === "session" && typeof message.folder === "string") {
@@ -482,6 +486,7 @@ export function useSessionPersistence(
 
   // Expose WebSocket for terminal component
   const getWebSocket = useCallback(() => wsRef.current, []);
+  const isShellReady = useCallback(() => shellReadyRef.current, []);
 
   return {
     state,
@@ -494,6 +499,7 @@ export function useSessionPersistence(
     getAvailableSessions,
     updateActivity,
     getWebSocket,
+    isShellReady,
     getWsUrl,
     getTtydUrl, // Alias for backward compatibility
   };

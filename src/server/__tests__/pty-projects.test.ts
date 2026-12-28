@@ -279,6 +279,21 @@ describe("the Terminal's shell belongs to one project", () => {
     expect(Date.now() - from).toBeGreaterThan(2_900);
   });
 
+  // NEXUS: GoPMO 1.18.7.7.46.
+  it("is a new one in a start folder that was deleted and made again, without a place in the list", async () => {
+    const start = projects["shop-a"].path;
+    vi.spyOn(process, "cwd").mockReturnValue(start);
+    const before = await terminal({ sessionId: "one" });
+    const old = await before.ask("$$");
+    await before.leave();
+    fs.renameSync(start, `${start}-old`);
+    fs.mkdirSync(start);
+    const after = await terminal({ sessionId: "two" });
+    expect(await after.ask("$$")).not.toBe(old);
+    after.run("touch made-here");
+    await until("the file in the new folder", () => fs.existsSync(path.join(start, "made-here")));
+  });
+
   it("is the same one before and after the start folder is put into the list", async () => {
     vi.spyOn(process, "cwd").mockReturnValue(projects["shop-a"].path);
     const before = await terminal({ sessionId: "one" });
