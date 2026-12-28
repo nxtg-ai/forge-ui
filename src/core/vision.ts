@@ -588,7 +588,7 @@ export class VisionManager {
   }
 
   /**
-   * The vision as VISION.md has it now: a git pull or an editor may have changed the file. In one line
+   * What VISION.md holds now: a git pull or an editor may have changed the file. In one line
    * with the saves, so that a read which began before a save does not bring the old text back.
    */
   getVision(): Promise<CanonicalVision | null> {
