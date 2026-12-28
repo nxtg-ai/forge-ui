@@ -11,6 +11,9 @@ import type { ArchitectDecision } from "./types";
 
 interface DecisionHistoryPanelProps {
   decisions: ArchitectDecision[];
+  unreadable: string[];
+  notShown: number;
+  loadError: string | null;
   loading: boolean;
   selectedId: string | null;
   onSelect: (decision: ArchitectDecision) => void;
@@ -33,6 +36,9 @@ function formatTimeAgo(date: Date): string {
 
 export const DecisionHistoryPanel: React.FC<DecisionHistoryPanelProps> = ({
   decisions,
+  unreadable,
+  notShown,
+  loadError,
   loading,
   selectedId,
   onSelect,
@@ -98,10 +104,25 @@ export const DecisionHistoryPanel: React.FC<DecisionHistoryPanelProps> = ({
 
       {/* Decision List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2">
-        {filteredDecisions.length === 0 ? (
+        {unreadable.length > 0 && (
+          <p className="text-xs text-amber-400 break-words" data-testid="decisions-unreadable">
+            Not readable in .claude/decisions: {unreadable.slice(0, 5).join(", ")}
+            {unreadable.length > 5 ? ` and ${unreadable.length - 5} more` : ""}
+          </p>
+        )}
+        {notShown > 0 && (
+          <p className="text-xs text-amber-400" data-testid="decisions-not-shown">
+            {decisions.length} decisions are shown, {notShown} more files are left out.
+          </p>
+        )}
+        {loadError ? (
+          <p role="alert" className="text-sm text-amber-400 break-words">
+            The decisions could not be read: {loadError}
+          </p>
+        ) : filteredDecisions.length === 0 ? (
           <div className="text-center py-8 text-gray-500">
             <Building2 className="w-8 h-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No decisions found</p>
+            <p className="text-sm">{decisions.length === 0 ? "No decisions in this project yet" : "No decisions found"}</p>
           </div>
         ) : (
           filteredDecisions.map((decision, index) => (
@@ -136,8 +157,7 @@ export const DecisionHistoryPanel: React.FC<DecisionHistoryPanelProps> = ({
                 {decision.title}
               </h4>
               <div className="flex items-center gap-2 text-xs text-gray-500">
-                <span>{decision.proposedBy}</span>
-                <span>-</span>
+                {decision.proposedBy && <span>{decision.proposedBy} -</span>}
                 <span>{formatTimeAgo(decision.proposedAt)}</span>
               </div>
               {decision.consensus !== undefined && (

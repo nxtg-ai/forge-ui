@@ -17,6 +17,7 @@ import {
   AgentResponse,
 } from "../types/agents";
 import { approvalQueue } from "../services/approval-queue";
+import { listDecisions, saveProposal, settleDecision, type DecisionList, type Proposal, type SavedDecision } from "../services/decision-store";
 import {
   DecisionImpact,
   DecisionRisk,
@@ -38,32 +39,6 @@ export interface AgentActivityParams {
   status?: AgentActivity["status"];
   sortBy?: string;
   sortOrder?: "asc" | "desc";
-}
-
-/**
- * Architecture decision for review/approval
- */
-export interface ArchitectureDecision {
-  id: string;
-  title: string;
-  description: string;
-  rationale: string;
-  impact: "low" | "medium" | "high";
-  status: "proposed" | "approved" | "rejected" | "implemented";
-  timestamp: Date;
-  proposedBy?: string;
-  approvedBy?: string;
-}
-
-/**
- * Input for proposing a new architecture decision
- */
-export interface ArchitectureDecisionProposal {
-  title: string;
-  description: string;
-  rationale: string;
-  impact: "low" | "medium" | "high";
-  proposedBy?: string;
 }
 
 /**
@@ -601,25 +576,21 @@ export class AgentCoordinationProtocol extends EventEmitter {
     return await this.assignTaskToAgent(agent, task);
   }
 
-  async getArchitectureDecisions(): Promise<ArchitectureDecision[]> {
-    return [];
+  // The decisions of the project in `root`; its files are the only place where they are kept.
+  getArchitectureDecisions(root: string): Promise<DecisionList> {
+    return listDecisions(root);
   }
 
-  async proposeArchitectureDecision(decision: ArchitectureDecisionProposal): Promise<ArchitectureDecision> {
-    return {
-      id: crypto.randomBytes(8).toString("hex"),
-      ...decision,
-      status: "proposed",
-      timestamp: new Date(),
-    };
+  proposeArchitectureDecision(root: string, proposal: Proposal): Promise<SavedDecision> {
+    return saveProposal(root, proposal);
   }
 
-  async approveArchitectureDecision(decisionId: string): Promise<Partial<ArchitectureDecision>> {
-    return {
-      id: decisionId,
-      status: "approved",
-      timestamp: new Date(),
-    };
+  approveArchitectureDecision(root: string, decisionId: string): Promise<SavedDecision> {
+    return settleDecision(root, decisionId, "approved");
+  }
+
+  rejectArchitectureDecision(root: string, decisionId: string): Promise<SavedDecision> {
+    return settleDecision(root, decisionId, "rejected");
   }
 
   isHealthy(): boolean {

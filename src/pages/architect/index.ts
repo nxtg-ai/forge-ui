@@ -9,4 +9,4 @@ export { ProposalForm } from "./ProposalForm";
 export { DecisionDetailView } from "./DecisionDetailView";
 export { useArchitectData } from "./useArchitectData";
 export { useKeyboardShortcuts } from "./useKeyboardShortcuts";
-export type { ArchitectDecision, ImpactAnalysis } from "./types";
+export type { ArchitectDecision, ImpactAnalysis, NewProposal } from "./types";

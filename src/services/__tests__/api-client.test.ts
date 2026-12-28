@@ -852,11 +852,11 @@ describe("ApiClient", () => {
           json: vi.fn().mockResolvedValue(responseData),
         });
 
-        const result = await client.approveArchitectureDecision(decisionId);
+        const result = await client.approveArchitectureDecision(decisionId, "/shop-a");
 
         expect(mockFetch).toHaveBeenCalledWith(
           `/api/architecture/decisions/${decisionId}/approve`,
-          expect.objectContaining({ method: "POST" })
+          expect.objectContaining({ method: "POST", body: JSON.stringify({ forFolder: "/shop-a" }) })
         );
         expect(result.data?.consensus).toBe(100);
       });

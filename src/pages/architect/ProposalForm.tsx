@@ -3,17 +3,21 @@
  * Form for submitting new architecture decision proposals
  */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Plus, Send } from "lucide-react";
-import type { ArchitectDecision } from "./types";
+import type { ArchitectDecision, NewProposal } from "./types";
 
 interface ProposalFormProps {
   onCancel: () => void;
+  /** The project that is on the screen. The form keeps the one that was there when the person began to write. */
+  folder: string;
+  /** Null when it is saved, else why not. */
+  onSubmit: (proposal: NewProposal, forFolder: string) => Promise<string | null>;
 }
 
-/** forge-ui has no place for proposals yet. The form says so before somebody writes, and keeps the text. */
-export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
+/** When a proposal is not saved, the form says why and keeps the text. */
+export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel, folder, onSubmit }) => {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [approach, setApproach] = useState("");
@@ -21,11 +25,21 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
   const [impact, setImpact] = useState<ArchitectDecision["impact"]>("medium");
   const [tradeoffs, setTradeoffs] = useState("");
 
-  const [asked, setAsked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notSaved, setNotSaved] = useState<string | null>(null);
+  const written = useRef<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAsked(true);
+    if (saving) return;
+    setSaving(true);
+    setNotSaved(null);
+    const problem = await onSubmit(
+      { title, description, approach, rationale, impact, tradeoffs: tradeoffs.split("\n").map((line) => line.trim()).filter(Boolean) },
+      written.current ?? folder,
+    );
+    setSaving(false);
+    setNotSaved(problem);
   };
 
   return (
@@ -34,6 +48,9 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -20 }}
       onSubmit={handleSubmit}
+      onChange={() => {
+        written.current ??= folder;
+      }}
       className="p-6 rounded-2xl bg-gray-900/50 border border-gray-800 space-y-4"
       data-testid="proposal-form"
     >
@@ -41,8 +58,8 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
         <Plus className="w-5 h-5 text-purple-400" />
         New Architecture Proposal
       </h3>
-      <p className="text-sm text-amber-400" data-testid="proposal-preview-notice">
-        Preview: proposals are not saved yet. Copy what you want to keep.
+      <p className="text-sm text-gray-400" data-testid="proposal-where">
+        It is saved in your project, as a file in <code>.claude/decisions</code>.
       </p>
 
       <div>
@@ -52,6 +69,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           required
+          maxLength={200}
           placeholder="e.g., Adopt Event Sourcing for Order Management"
           className="w-full px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg
                      text-gray-200 placeholder-gray-500
@@ -66,6 +84,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           required
+          maxLength={5000}
           rows={2}
           placeholder="Brief description of what this decision addresses..."
           className="w-full px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg
@@ -81,6 +100,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           value={approach}
           onChange={(e) => setApproach(e.target.value)}
           required
+          maxLength={10000}
           rows={3}
           placeholder="Describe the proposed solution or approach..."
           className="w-full px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg
@@ -96,6 +116,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           value={rationale}
           onChange={(e) => setRationale(e.target.value)}
           required
+          maxLength={10000}
           rows={2}
           placeholder="Why is this the right approach?"
           className="w-full px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg
@@ -127,7 +148,7 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           <textarea
             value={tradeoffs}
             onChange={(e) => setTradeoffs(e.target.value)}
-            rows={1}
+            rows={2}
             placeholder="One tradeoff per line..."
             className="w-full px-4 py-2 bg-gray-900 border border-gray-700 rounded-lg
                        text-gray-200 placeholder-gray-500 resize-none
@@ -140,14 +161,14 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
       <div className="flex gap-3 pt-2">
         <button
           type="submit"
-          disabled={!title.trim() || !approach.trim()}
+          disabled={saving || !title.trim() || !approach.trim()}
           className="flex-1 px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-700
                      disabled:cursor-not-allowed text-white rounded-lg font-medium
                      transition-all flex items-center justify-center gap-2"
           data-testid="proposal-submit-btn"
         >
           <Send className="w-4 h-4" />
-          Submit Proposal
+          {saving ? "Saving…" : "Save Proposal"}
         </button>
         <button
           type="button"
@@ -159,9 +180,9 @@ export const ProposalForm: React.FC<ProposalFormProps> = ({ onCancel }) => {
           Cancel
         </button>
       </div>
-      {asked && (
-        <p role="alert" className="text-sm text-amber-400">
-          Not saved: forge-ui has no place for proposals yet. Your text is still here, so you can copy it.
+      {notSaved && (
+        <p role="alert" className="text-sm text-amber-400 break-words">
+          Not saved: {notSaved} Your text is still here.
         </p>
       )}
     </motion.form>

@@ -4,7 +4,7 @@
  * Provides React-friendly API with connection state and message handling.
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import {
   wsManager,
   type WSConnectionState,
@@ -39,6 +39,11 @@ export const useRealtimeConnection = <T = any>(config: WebSocketConfig) => {
   });
 
   const [messages, setMessages] = useState<T[]>([]);
+  /** How many messages the page has in hand. In a layout effect, so it is right before any effect of the page. */
+  const inHand = useRef(0);
+  useLayoutEffect(() => {
+    inHand.current = messages.length;
+  }, [messages]);
 
   // Store callbacks in refs to avoid dependency issues
   const onOpenRef = useRef(onOpen);
@@ -100,8 +105,11 @@ export const useRealtimeConnection = <T = any>(config: WebSocketConfig) => {
     return wsManager.send(message);
   }, []);
 
+  /** Clears what the page has seen. A message that came in since then stays, or nobody would ever read it. */
   const clearMessages = useCallback(() => {
-    setMessages([]);
+    const seen = inHand.current;
+    inHand.current = 0;
+    setMessages((prev) => prev.slice(seen));
   }, []);
 
   const connect = useCallback(() => {

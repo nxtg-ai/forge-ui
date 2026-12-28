@@ -234,6 +234,25 @@ export async function ensureDirInside(root: string, relDir: string, { create = t
   return withDirInside(root, relDir, create, async (dir) => dir.real);
 }
 
+/**
+ * The names in a folder of the project, at most `max` of them in no order, or null when the folder is
+ * missing. They are read through the folder that was checked: one swapped for a link is not followed.
+ */
+export async function listInside(root: string, relDir: string, { max }: { max: number }): Promise<string[] | null> {
+  return withDirInside(root, relDir, false, async (dir) => {
+    const names: string[] = [];
+    for await (const entry of await fs.opendir(dir.base)) {
+      if (names.length === max) break;
+      names.push(entry.name);
+    }
+    // Without /proc the folder is reached by its path, so look again whether it is still the same one.
+    if ((await fs.realpath(dir.base)) !== dir.real) {
+      throw new ContainedPathError(relDir, "outside-project", `${relDir} changed while it was being read.`);
+    }
+    return names;
+  });
+}
+
 function notRegular(relPath: string): ContainedPathError {
   return new ContainedPathError(
     relPath,

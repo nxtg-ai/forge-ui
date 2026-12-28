@@ -70,9 +70,8 @@ export const DecisionDetailView: React.FC<DecisionDetailViewProps> = ({
             <div>
               <h2 className="text-xl font-bold text-gray-100">{decision.title}</h2>
               <div className="flex items-center gap-2 text-sm text-gray-500 mt-1">
-                <span>Proposed by {decision.proposedBy}</span>
-                <span>-</span>
-                <span>{formatTimeAgo(decision.proposedAt)}</span>
+                <span>Proposed {decision.proposedBy && `by ${decision.proposedBy} `}{formatTimeAgo(decision.proposedAt)}</span>
+                {decision.decidedAt && <span data-testid="decision-decided-at">- {decision.status} {formatTimeAgo(decision.decidedAt)}</span>}
               </div>
             </div>
           </div>
@@ -130,7 +129,7 @@ export const DecisionDetailView: React.FC<DecisionDetailViewProps> = ({
         <div className="p-4 rounded-xl bg-gray-900/50 border border-gray-800">
           <h3 className="text-sm font-semibold text-gray-400 mb-4 flex items-center gap-2">
             <Users className="w-4 h-4" />
-            Cast Your Vote
+            Your Decision
           </h3>
 
           {decision.consensus !== undefined && (
