@@ -57,7 +57,8 @@ jobs:
 
             echo "Coverage: Lines=$LINES% Stmts=$STATEMENTS% Funcs=$FUNCTIONS% Branches=$BRANCHES%"
 
-            # Thresholds match vitest.config.ts (60%)
+            # The limits are in vitest.config.ts, and the step before this one fails below them.
+            # This is only the last net, for the case that they are not read.
             if (( $(echo "$LINES < 60" | bc -l) )); then
               echo "::error::Line coverage $LINES% below 60% threshold"
               exit 1
