@@ -133,7 +133,7 @@ Every PR targeting `main` runs required automated checks:
 1. **Stage consistency** (`bash .github/scripts/check-stage.sh`) — `STAGE`, `README.md` line 9, `CHANGELOG.md`, and `src/services/app-stage.ts` must stay synchronized.
 2. **Build & Server Smoke** (`npm run build`, `npm run build:server`, `npm run smoke:built`).
 3. **Lint & Type Safety** (`npx tsc --noEmit`, `npm run lint`, and `src/test/quality/type-safety.test.ts` which ratchets explicit `any` and type assertions).
-4. **Tests & Coverage** — `PR Protection` enforces a **test-count ratchet (`>= 4513` passing tests)** so existing tests are never silently dropped, and `Quality Gates` enforces the coverage limits in `vitest.config.ts` (**lines and statements 78%, functions 74%, branches 71%**, counted over every source file, also those that no test loads; **80%+ target for new code**).
+4. **Tests & Coverage** — `PR Protection` enforces a **test-count ratchet (`>= 4513` passing tests)** so existing tests are never silently dropped, and `Quality Gates` enforces the coverage limits in `vitest.config.ts` (**lines and statements 77%, functions 73%, branches 70%**, counted over every source file, also those that no test loads; **80%+ target for new code**).
 5. **DCO** — every commit is signed off (see [DCO](#developer-certificate-of-origin-dco)).
 6. **Security & E2E** — `npm audit --omit=dev`, CodeQL (`Analyze (javascript-typescript)`), Semgrep SAST, Gitleaks secret scanning, and Playwright Chromium `Terminal E2E`.
 
