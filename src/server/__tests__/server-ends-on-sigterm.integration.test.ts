@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import net from "node:net";
 import * as os from "node:os";
@@ -22,7 +23,7 @@ const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 const SERVER_ENTRY = path.resolve(__dirname, "../api-server.ts");
 const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-const SECRET = "test-secret-0123456789abcdef0123456789abcdef";
+const SECRET = randomBytes(32).toString("hex");
 const AUTH = { authorization: `Bearer ${SECRET}` };
 
 let root: string | undefined;
@@ -130,7 +131,8 @@ describe("the server ends on SIGTERM", () => {
     silent.on("error", () => {});
     silent.write(
       `GET /ws?token=${token} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${SECRET}\r\nUpgrade: websocket\r\n` +
-        "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " +
+        `${randomBytes(16).toString("base64")}\r\n\r\n`,
     );
     await waitFor("the connection", () => answer.includes("101 Switching Protocols") && answer.includes("state.update"), 15_000);
 
