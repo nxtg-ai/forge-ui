@@ -14,25 +14,26 @@ export default defineConfig({
       exclude: [
         'node_modules/',
         'src/test/',        // test utilities, mocks, reporters — not production code
+        '**/__tests__/**',  // the same, beside the code it tests
         '**/*.d.ts',        // type declarations only — no executable code
         '**/*.config.*',    // build/config files — not runtime logic
         '**/mockData',      // test fixture data — not production code
         'dist/'             // build artifacts — coverage of source, not output
       ],
       // Every file counts, also one that no test loads. vitest 4 has no setting `all`: only the files named here count.
-      include: ['src/**/*.{ts,tsx}'],
+      include: ['src/**/*.{ts,tsx}', 'scripts/**/*.mjs', '.github/scripts/**/*.mjs'],
       reportOnFailure: true,
       thresholds: {
-        // CRUCIBLE Gate 8 — raised from 60% per DIRECTIVE-FPL-20260307-01 (2026-03-08)
-        //
-        // Branches raised 75 -> 80 by DIRECTIVE-NXTG-20260718-08 item 3. The
-        // gap was CLOSED, not tuned: 75.11% -> 81.38% (4168/5549 -> 4493/5521)
-        // by adding real branch tests across 12 modules, so the threshold sits
-        // ~1.4pp below measured rather than at the number.
-        lines: 80,
-        functions: 80,
-        branches: 80,
-        statements: 80
+        // Set just under what GitHub measured on 2026-12-28, when the 82 files that no test loads
+        // came into the figure: statements 78.6, branches 71.5, functions 74.5, lines 78.9.
+        // The limit was 80 for each before, met only because those files were left out (88.5, 81.0,
+        // 86.6 and 89.1 without them). No test was lost. Part of the gap is api-server.ts: tests start
+        // it as its own process, which this figure does not see. Raise these when the figure rises,
+        // and never lower them to let a change in. GoPMO 1.18.7.7.25.
+        lines: 78,
+        functions: 74,
+        branches: 71,
+        statements: 78
       }
     },
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
