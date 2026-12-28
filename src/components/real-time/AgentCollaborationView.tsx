@@ -32,7 +32,7 @@ interface Agent {
   messagesInQueue: number;
   lastActivity: Date;
   performance: {
-    tasksCompleted: number;
+    tasksEnded: number;
     /** In percent; null when no task has ended yet. */
     successRate: number | null;
     avgResponseTime: number;
@@ -536,7 +536,7 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
                 <div className="text-center">
                   <div className="text-gray-400">Tasks</div>
                   <div className="font-medium">
-                    {agent.performance.tasksCompleted}
+                    {agent.performance.tasksEnded}
                   </div>
                 </div>
                 <div className="text-center">

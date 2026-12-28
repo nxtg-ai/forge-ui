@@ -75,7 +75,7 @@ interface WorkerAgent {
   collaboratingWith: string[];
   messagesInQueue: number;
   lastActivity: Date;
-  performance: { tasksCompleted: number; successRate: number | null; avgResponseTime: number };
+  performance: { tasksEnded: number; successRate: number | null; avgResponseTime: number };
 }
 
 /** How many of a worker's tasks worked, in percent. Null before its first one has ended. */
@@ -304,7 +304,7 @@ const LiveDashboard: React.FC<{ projectName?: string; onOpenVision?: () => void 
           // Transform workers to agent format for AgentCollaborationView
           const agents = workers.map((w: WorkerApiData) => ({
             id: w.id,
-            name: w.assignedWorkstream || `Worker ${w.id.slice(0, 6)}`,
+            name: w.assignedWorkstream || `Worker ${w.id.replace(/^worker-/, "").slice(0, 6)}`,
             role: w.assignedWorkstream === "architect" ? "architect" as const
               : w.assignedWorkstream === "qa" ? "qa" as const
               : w.assignedWorkstream === "devops" ? "devops" as const
@@ -318,7 +318,7 @@ const LiveDashboard: React.FC<{ projectName?: string; onOpenVision?: () => void 
             messagesInQueue: 0,
             lastActivity: w.lastActivity ? new Date(w.lastActivity) : new Date(),
             performance: {
-              tasksCompleted: w.metrics?.tasksCompleted || 0,
+              tasksEnded: (w.metrics?.tasksCompleted ?? 0) + (w.metrics?.tasksFailed ?? 0),
               successRate: successRate(w.metrics),
               avgResponseTime: w.metrics?.avgTaskDuration || 0,
             },

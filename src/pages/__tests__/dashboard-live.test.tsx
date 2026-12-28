@@ -42,22 +42,24 @@ const page = (answers: Record<string, unknown>) => {
 
 describe("the Agents tab with the worker pool on", () => {
   const worker = (id: string, tasksCompleted: number, tasksFailed: number) => ({
-    id, assignedWorkstream: id, status: "idle", metrics: { tasksCompleted, tasksFailed, avgTaskDuration: 0 },
+    id, status: "idle", metrics: { tasksCompleted, tasksFailed, avgTaskDuration: 0 },
   });
 
   it.each([
-    ["no task ended", worker("w", 0, 0), "not measured"],
-    ["all failed", worker("w", 0, 3), "0%"],
-    ["one of three failed", worker("w", 2, 1), "67%"],
-  ])("%s", async (_what, one, words) => {
+    ["no task ended", worker("worker-1a2b3c4d", 0, 0), "not measured", 0],
+    ["all failed", worker("worker-1a2b3c4d", 0, 3), "0%", 3],
+    ["one of three failed", worker("worker-1a2b3c4d", 2, 1), "67%", 3],
+  ])("%s", async (_what, one, words, ended) => {
     page({ "/api/workers": { workers: [one] } });
     fireEvent.click(await screen.findByTestId("live-dashboard-view-agents"));
     // It stands twice: beside the bar and under "Success". The 75 % stood here for every worker.
-    const row = await screen.findByTestId("agent-collab-list-item-w");
+    const row = await screen.findByTestId("agent-collab-list-item-worker-1a2b3c4d");
     expect(within(row).getAllByText(words)).toHaveLength(2);
     expect(row).not.toHaveTextContent("75%");
-    fireEvent.mouseEnter(screen.getByTestId("agent-collab-node-w"));
-    expect(screen.getByTestId("agent-collab-node-w")).toHaveTextContent(`Success:${words}`);
+    expect(row).toHaveTextContent(`Tasks${ended}`);
+    expect(row).toHaveTextContent("Worker 1a2b3c");
+    fireEvent.mouseEnter(screen.getByTestId("agent-collab-node-worker-1a2b3c4d"));
+    expect(screen.getByTestId("agent-collab-node-worker-1a2b3c4d")).toHaveTextContent(`Success:${words}`);
   });
 
   it("draws no line between two workers, because none is measured", async () => {

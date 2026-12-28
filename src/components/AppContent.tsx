@@ -186,7 +186,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
       {props.openFolderGone && (
         <div role="alert" data-testid="open-folder-gone" className="px-4 py-2 bg-red-500/10 border-b border-red-500/30 text-sm text-red-300 break-words">
           The folder of <strong>{props.openName}</strong> is not there any more: {props.openFolder}. Nothing is saved until it is back.
-          {" "}If you moved it, add it as a project from its new place.
+          {" "}If you moved it, {props.openFolderListed && "delete the project from the list and "}add it from its new place.
         </div>
       )}
 
