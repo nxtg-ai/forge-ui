@@ -193,6 +193,24 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
       expect(typed()).toEqual(["pwd"]);
     });
 
+    it("are dropped once a shell has been there: they were meant for what ran in it", () => {
+      now(true, false);
+      now(false, true);
+      sessionMessage();
+      type("vim notes\r");
+      now(false, false);
+      type("lost");
+      ready = false;
+      now(true, false);
+      type("rm -rf build\r");
+      now(false, true);
+      type("\u001b[<0;1;1M"); // the mouse, as the old program asked for it
+      sessionMessage(); // a new shell
+      expect(typed()).toEqual(["vim notes\r"]);
+      type("ls");
+      expect(typed()).toEqual(["vim notes\r", "ls"]);
+    });
+
     it("are gone with a connection that failed, and without one nothing is kept", () => {
       now(true, false);
       type("rm notes");

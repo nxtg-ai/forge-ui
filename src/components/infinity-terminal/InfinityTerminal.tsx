@@ -75,8 +75,13 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const initializedRef = useRef(false);
   const wsListenerAttached = useRef(false);
-  /** Keys typed while the page says "Connecting", until the shell is there to take them. */
+  /** Keys typed while this terminal connects for the first time, until its shell is there to take them. */
   const typedEarlyRef = useRef("");
+  /**
+   * A shell of this terminal has been there. From then on keys typed without a connection are dropped: they
+   * were meant for what was on the screen, and a new shell would run them.
+   */
+  const hadShellRef = useRef(false);
   const connectingRef = useRef(false);
   /** Takes the keys while a connection is open. */
   const sendKeysRef = useRef<((data: string) => void) | null>(null);
@@ -122,7 +127,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
   }, [sessionState.connecting, sessionState.connected]);
 
   const keepForLater = useCallback((data: string) => {
-    typedEarlyRef.current = (typedEarlyRef.current + data).slice(0, MAX_TYPED_EARLY);
+    if (!hadShellRef.current) typedEarlyRef.current = (typedEarlyRef.current + data).slice(0, MAX_TYPED_EARLY);
   }, []);
 
   // Initialize terminal
@@ -233,6 +238,7 @@ export const InfinityTerminal: React.FC<InfinityTerminalProps> = ({
     const sendEarlyKeys = () => {
       if (typedEarlyRef.current) ws.send(JSON.stringify({ type: "input", data: typedEarlyRef.current }));
       typedEarlyRef.current = "";
+      hadShellRef.current = true;
     };
 
     // Handle incoming messages from PTY bridge
