@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keys that you type in the Terminal while it says "Connecting" are no longer lost. They go into the shell of the open project, in their order. When the connection fails, or you open another project before it is there, they are dropped and never typed somewhere else.
+- When the folder you started forge-ui in is deleted and made again, and is not in your list of projects, the Terminal starts a new shell in the new folder. Before, it gave you the old shell in the deleted one.
+- A date in `.claude/VISION.md` that forge-ui cannot read is named with its line, in plain words. Before, the page said "Connection Issues" and "Disconnected" and showed the raw text of a check. After you have repaired the file, press Retry.
+- "Disconnected" in the header now means the connection to the server and nothing else.
 - The Architect, Vision and Command pages could miss a message of the server when several came at once, for example when you switch the project in another window. Then the page went on showing the old state.
 
 ## [3.5.27] - 2026-12-28

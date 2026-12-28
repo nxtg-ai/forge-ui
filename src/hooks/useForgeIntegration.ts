@@ -131,9 +131,11 @@ export function useVision() {
     fetchVision();
 
     // Subscribe to vision changes
-    const unsubscribe = apiClient.subscribe("vision.change", (data: BackendVision) => {
-      const mappedVision = mapBackendVisionToFrontend(data);
-      setVision(mappedVision);
+    const unsubscribe = apiClient.subscribe("vision.change", (data: BackendVision | null) => {
+      // Nothing can mean that there is no vision, or that its file cannot be read: the server says which.
+      if (!data) return void fetchVision();
+      setVision(mapBackendVisionToFrontend(data));
+      setError(null);
     });
 
     return unsubscribe;

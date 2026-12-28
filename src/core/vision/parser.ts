@@ -21,6 +21,14 @@ export interface VisionFile {
   content: string;
 }
 
+/** VISION.md is there and cannot be read. The message is for the person: which line, and what to write. */
+export class VisionFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VisionFileError";
+  }
+}
+
 const isFence = (line: string) => line.trim() === "---";
 
 /**
@@ -66,6 +74,37 @@ export function parseVisionFile(content: string): VisionFile {
     metadata,
     content: contentLines.join("\n"),
   };
+}
+
+const GOAL_LINE = /^\d+\.\s+\[((?:\\.|[^\]\\])+)\](.*)$/;
+const DEADLINE = /Deadline:\s*([^,]+)/i;
+const isNoDate = (text: string) => Number.isNaN(new Date(text).getTime());
+
+/**
+ * The dates of a VISION.md that cannot be read, a sentence for each. It names the line and never quotes
+ * it: the sentence also goes into the log, which lies outside the project.
+ */
+export function unreadableDates(content: string): string[] {
+  const lines = content.split("\n");
+  const front = findFrontmatter(lines);
+  const found: string[] = [];
+  let section = "";
+  lines.forEach((line, i) => {
+    if (front && i <= front.close) {
+      const [key, ...value] = line.split(":");
+      const name = key.trimEnd();
+      if ((name === "created" || name === "updated") && value.length > 0 && isNoDate(value.join(":").trim())) {
+        found.push(`Line ${i + 1} ("${name}") has no date that forge-ui can read. Write it like 2026-12-31.`);
+      }
+      return;
+    }
+    if (endsSection(line)) section = line.startsWith("## ") ? line.substring(3).trim().toLowerCase() : "";
+    const deadline = section === "strategic goals" ? line.trim().match(GOAL_LINE)?.[2].match(DEADLINE) : null;
+    if (deadline && isNoDate(deadline[1])) {
+      found.push(`Line ${i + 1} has a deadline that is no date forge-ui can read. Write it like 2026-12-31, or take it out.`);
+    }
+  });
+  return found;
 }
 
 /**
@@ -165,7 +204,7 @@ export function parseStrategicGoals(content: string, escaped = false): Strategic
 
     // Parse goal line (e.g., "1. [Goal Title] - Priority: High, Deadline: Q1 2026")
     // The title may carry "\\]" and "\\\\" (escapeGoalTitle in serializer.ts).
-    const goalMatch = trimmed.match(/^\d+\.\s+\[((?:\\.|[^\]\\])+)\](.*)$/);
+    const goalMatch = trimmed.match(GOAL_LINE);
     if (goalMatch) {
       if (currentGoal && isCompleteGoal(currentGoal)) {
         goals.push(currentGoal as StrategicGoal);
@@ -184,7 +223,7 @@ export function parseStrategicGoals(content: string, escaped = false): Strategic
       // Parse metadata from the rest of the line
       const metadata = goalMatch[2];
       const priorityMatch = metadata.match(/Priority:\s*(\w+)/i);
-      const deadlineMatch = metadata.match(/Deadline:\s*([^,]+)/i);
+      const deadlineMatch = metadata.match(DEADLINE);
 
       if (priorityMatch) {
         const priority = Object.values(Priority).find((p) => p === priorityMatch[1].toLowerCase());

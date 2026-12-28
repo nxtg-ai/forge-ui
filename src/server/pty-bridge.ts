@@ -533,6 +533,8 @@ export function createPTYBridge(
         ptySession = await wslBackend.attachPTY(runspace);
       } else {
         logger.info("[PTY Bridge] No active runspace, creating default PTY session");
+        // The same as above: one that is still kept stands in the folder that was here before.
+        wslBackend.forget("default");
         ptySession = await wslBackend.createDefaultPTY();
       }
 

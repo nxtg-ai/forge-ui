@@ -461,7 +461,9 @@ describe("useSessionPersistence", () => {
       });
       const ws = result.current.getWebSocket() as WebSocket;
       expect(new URL(ws.url).searchParams.get("runspace")).toBe("id-shop-b");
+      expect(result.current.isShellReady()).toBe(false);
       act(() => ws.onmessage?.(new MessageEvent("message", { data: '{"type":"session","folder":"/work/shop-b"}' })));
+      expect(result.current.isShellReady()).toBe(true);
       expect(result.current.state.projectRoot).toBe("/work/shop-b");
     });
 

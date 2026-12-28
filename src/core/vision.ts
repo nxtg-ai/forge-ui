@@ -38,6 +38,8 @@ import {
   extractVisionFromMarkdown,
   VisionFile,
   VisionFileMetadata,
+  VisionFileError,
+  unreadableDates,
 } from "./vision/parser";
 import {
   visionToMarkdown,
@@ -57,6 +59,15 @@ type ClientVision = Omit<CanonicalVision, "version" | "updated"> & {
   statedMetrics: string[];
   isSample: boolean;
 };
+
+/** What VISION.md holds, or an error that says in plain words what is wrong in it. */
+function readVision(content: string): CanonicalVision {
+  const read = CanonicalVisionSchema.safeParse(extractVisionFromMarkdown(parseVisionFile(content)));
+  if (read.success) return read.data;
+  const wrong = unreadableDates(content);
+  const where = wrong.length > 0 ? wrong.slice(0, 5).join(" ") : `Look at: ${read.error.issues.map((issue) => issue.path.join(".")).join(", ")}.`;
+  throw new VisionFileError(`forge-ui cannot read ${VISION_FILE}. ${where} Nothing in the file was changed.`);
+}
 
 /** There is a vision that this save must not write over. */
 export class VisionExistsError extends Error {}
@@ -146,7 +157,7 @@ export class VisionManager {
 
   /** Make the content of VISION.md the current vision. Throws when it does not hold one. */
   private take(content: string | null): CanonicalVision | null {
-    const vision = content === null ? null : CanonicalVisionSchema.parse(extractVisionFromMarkdown(parseVisionFile(content)));
+    const vision = content === null ? null : readVision(content);
     this.currentVision = vision;
     this.sample = content !== null && isSampleVision(content);
     this.fileText = content;

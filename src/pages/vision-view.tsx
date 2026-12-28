@@ -343,10 +343,10 @@ const VisionView: React.FC = () => {
           <div className="max-w-4xl mx-auto px-6 py-8">
             <div className="p-6 rounded-xl bg-red-900/20 border border-red-500/30">
               <div className="flex items-center gap-3">
-                <AlertTriangle className="w-6 h-6 text-red-400" />
-                <div>
-                  <div className="font-medium text-red-400">Failed to load vision</div>
-                  <div className="text-sm text-gray-400">{visionError}</div>
+                <AlertTriangle className="w-6 h-6 flex-shrink-0 text-red-400" />
+                <div className="min-w-0">
+                  <div className="font-medium text-red-400">The vision of this project could not be read</div>
+                  <div className="text-sm text-gray-400 break-words" data-testid="vision-error">{visionError}</div>
                 </div>
                 <button
                   onClick={refreshVision}

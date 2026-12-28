@@ -16,6 +16,7 @@ import type {
 import type { Runspace } from "../core/runspace";
 import type { CreatedProject, NewProject } from "../hooks/useProjects";
 import type { useForgeIntegration } from "../hooks/useForgeIntegration";
+import { useServerConnected } from "../hooks/useServerConnected";
 
 // Lazy load view-specific components for better initial load performance
 const DashboardLive = lazy(() => import("../pages/dashboard-live"));
@@ -42,21 +43,22 @@ const LazyLoadFallback: React.FC = () => (
   </div>
 );
 
-/** Floating overlay that renders connection error messages from the forge integration.
- * @param props - `{ errors: string[] }`
- */
-export const ErrorDisplay: React.FC<{ errors: string[] }> = ({ errors }) => {
+/** Floating overlay with what the forge integration could not load, and whether the connection is the reason. */
+export const ErrorDisplay: React.FC<{ errors: string[]; connected: boolean; onRetry: () => void }> = ({ errors, connected, onRetry }) => {
   if (errors.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 max-w-md z-50">
-      <div className="bg-red-900/20 border border-red-500/50 rounded-lg p-4">
-        <h4 className="text-red-400 font-semibold mb-2">Connection Issues</h4>
+    <div className="fixed bottom-4 right-4 left-4 sm:left-auto max-w-md z-50" data-testid="error-display">
+      <div className="bg-gray-950 border border-red-500/50 rounded-lg p-4">
+        <h4 className="text-red-400 font-semibold mb-2">{connected ? "Something could not be read" : "No connection to the server"}</h4>
         {errors.map((error, idx) => (
-          <p key={idx} className="text-sm text-red-300/80">
+          <p key={idx} className="text-sm text-red-300/80 break-words">
             {error}
           </p>
         ))}
+        <button type="button" onClick={onRetry} className="mt-3 text-sm text-red-300 underline hover:text-red-200">
+          Try again
+        </button>
       </div>
     </div>
   );
@@ -152,6 +154,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
 
   // Get data from hooks with safe defaults
   const { agentActivities } = forge;
+  const serverConnected = useServerConnected();
   const activities = agentActivities.activities || [];
 
   return (
@@ -178,7 +181,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
           showProjectSwitcher={true}
           showConnectionStatus={true}
           showEngagementSelector={true}
-          isConnected={forge.isConnected}
+          isConnected={serverConnected}
           onFeedbackClick={() => setFeedbackModalOpen(true)}
         />
       )}
@@ -315,7 +318,17 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
       )}
 
       {/* Error Display */}
-      <ErrorDisplay errors={forge.errors.filter((e): e is string => typeof e === 'string')} />
+      <ErrorDisplay
+        // The Vision page has the reason in its own place
+        errors={forge.errors.filter((e): e is string => typeof e === "string" && !(currentView === "vision-display" && e === forge.vision.error))}
+        connected={serverConnected}
+        onRetry={() => {
+          if (forge.vision.error) void forge.vision.refresh();
+          if (forge.projectState.error) void forge.projectState.refresh();
+          if (forge.agentActivities.error) void forge.agentActivities.refresh();
+          if (forge.architectureDecisions.error) void forge.architectureDecisions.refresh();
+        }}
+      />
 
       {/* Feedback form: opened from the header or the banner (DIRECTIVE-NXTG-20261014-15) */}
       <BetaFeedback open={feedbackModalOpen} showTrigger={false} onClose={() => setFeedbackModalOpen(false)} />
