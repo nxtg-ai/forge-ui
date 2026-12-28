@@ -217,6 +217,8 @@ async function handleWSMessage(ws: WebSocket, message: Record<string, unknown>) 
       break;
 
     case "state.update":
+      // A page of an older version sends the same again after every answer: no save and no answer then.
+      if (!stateManager.differs(message.payload as Record<string, unknown>)) break;
       await stateManager.updateState(message.payload as Record<string, unknown>);
       broadcast("state.update", stateManager.getState());
       break;

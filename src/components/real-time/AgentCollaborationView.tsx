@@ -32,8 +32,8 @@ interface Agent {
   messagesInQueue: number;
   lastActivity: Date;
   performance: {
-    tasksEnded: number;
-    /** In percent; null when no task has ended yet. */
+    runsEnded: number;
+    /** In percent; null when no run has ended yet. */
     successRate: number | null;
     avgResponseTime: number;
   };
@@ -526,17 +526,17 @@ export const AgentCollaborationView: React.FC<AgentCollaborationViewProps> = ({
                 </div>
               )}
 
-              {/* How many of its tasks worked */}
-              <div className="flex items-center gap-2" title="Tasks that worked">
+              {/* How many of its runs worked */}
+              <div className="flex items-center gap-2" title="Runs that worked. A task that is tried again counts for each try.">
                 <SuccessMeter rate={agent.performance.successRate} className="w-24 h-1.5" />
               </div>
 
               {/* Performance indicators */}
               <div className="flex items-center gap-3 text-xs">
                 <div className="text-center">
-                  <div className="text-gray-400">Tasks</div>
+                  <div className="text-gray-400">Runs</div>
                   <div className="font-medium">
-                    {agent.performance.tasksEnded}
+                    {agent.performance.runsEnded}
                   </div>
                 </div>
                 <div className="text-center">

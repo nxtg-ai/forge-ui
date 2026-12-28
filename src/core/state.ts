@@ -557,6 +557,12 @@ export class StateManager extends EventEmitter {
     return this.currentState;
   }
 
+  /** Whether these updates would change anything. */
+  differs(updates: Partial<SystemState>): boolean {
+    const now = (this.currentState ?? {}) as Record<string, unknown>;
+    return Object.entries(updates ?? {}).some(([key, value]) => JSON.stringify(now[key]) !== JSON.stringify(value));
+  }
+
   async updateState(updates: Partial<SystemState>): Promise<SystemState> {
     if (!this.currentState) {
       throw new Error("No state to update");

@@ -101,7 +101,7 @@ const CommandView: React.FC<{ projectName?: string }> = ({ projectName }) => {
     }
 
     return {
-      name: projectName || null, // the same name as in the header
+      name: projectName || null, // the open project, as the app calls it
       phase: projectState.phase,
       activeAgents: projectState.activeAgents.length,
       pendingTasks: forgeStatus.governance.tasksPending,

@@ -66,6 +66,15 @@ export function useProjects() {
     return () => stops.forEach((stop) => stop());
   }, [reload]);
 
+  // The server tells when the folder went or came back, but it looks only every few seconds. A window that
+  // asked in between would keep the line for ever.
+  const gone = list.openFolderGone === true;
+  useEffect(() => {
+    if (!gone) return;
+    const again = setInterval(() => void reload(), 5_000);
+    return () => clearInterval(again);
+  }, [gone, reload]);
+
   /** Every action throws the server's own sentence when it did not work. */
   const act = useCallback(
     async (response: Promise<{ success: boolean; error?: string }>) => {
@@ -108,6 +117,5 @@ export function useProjects() {
   const openFolderListed = list.runspaces.some((project) => project.path === openFolder);
   /** What the open project is called on every page. A folder that is not in the list goes by its own name. */
   const openName = activeProject?.displayName ?? folderName(openFolder);
-  const openFolderGone = list.openFolderGone === true;
-  return { projects: list.runspaces, activeProject, openName, openFolder, openFolderListed, openFolderGone, loading, reload, switchTo, start, stop, remove, create };
+  return { projects: list.runspaces, activeProject, openName, openFolder, openFolderListed, openFolderGone: gone, loading, reload, switchTo, start, stop, remove, create };
 }

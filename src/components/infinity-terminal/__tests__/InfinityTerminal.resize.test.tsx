@@ -143,6 +143,28 @@ describe("InfinityTerminal - Resize on Panel Toggle", () => {
     expect(mocks.terminal.reset.mock.invocationCallOrder[0]).toBeLessThan(mocks.terminal.write.mock.invocationCallOrder[0]);
   });
 
+  // NEXUS: GoPMO 1.18.7.7.37. Each connect asks for a token, and there is a limit for a minute.
+  it("connects once after two quick clicks on Reconnect, and not at all when the page has gone", () => {
+    vi.useFakeTimers();
+    const connect = vi.fn();
+    const state = vi.mocked(useSessionPersistence)();
+    vi.mocked(useSessionPersistence).mockReturnValue({ ...state, connect });
+    let reconnect = () => {};
+    const { unmount } = render(<InfinityTerminal onReconnectRef={(run) => (reconnect = run)} />);
+    vi.advanceTimersByTime(1000);
+    connect.mockClear();
+    reconnect();
+    vi.advanceTimersByTime(200);
+    reconnect();
+    vi.advanceTimersByTime(2000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    reconnect();
+    unmount();
+    vi.advanceTimersByTime(2000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it("should create ResizeObserver on mount", () => {
     render(<InfinityTerminal />);
 

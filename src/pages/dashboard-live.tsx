@@ -75,10 +75,10 @@ interface WorkerAgent {
   collaboratingWith: string[];
   messagesInQueue: number;
   lastActivity: Date;
-  performance: { tasksEnded: number; successRate: number | null; avgResponseTime: number };
+  performance: { runsEnded: number; successRate: number | null; avgResponseTime: number };
 }
 
-/** How many of a worker's tasks worked, in percent. Null before its first one has ended. */
+/** How many of a worker's runs worked, in percent: the pool counts each try of a task. Null before the first one has ended. */
 function successRate({ tasksCompleted = 0, tasksFailed = 0 }: NonNullable<WorkerApiData["metrics"]> = {}): number | null {
   const ended = tasksCompleted + tasksFailed;
   return ended === 0 ? null : Math.round((tasksCompleted / ended) * 100);
@@ -318,7 +318,7 @@ const LiveDashboard: React.FC<{ projectName?: string; onOpenVision?: () => void 
             messagesInQueue: 0,
             lastActivity: w.lastActivity ? new Date(w.lastActivity) : new Date(),
             performance: {
-              tasksEnded: (w.metrics?.tasksCompleted ?? 0) + (w.metrics?.tasksFailed ?? 0),
+              runsEnded: (w.metrics?.tasksCompleted ?? 0) + (w.metrics?.tasksFailed ?? 0),
               successRate: successRate(w.metrics),
               avgResponseTime: w.metrics?.avgTaskDuration || 0,
             },
@@ -556,7 +556,7 @@ const LiveDashboard: React.FC<{ projectName?: string; onOpenVision?: () => void 
         onCommandExecute={handleCommandExecute}
         availableCommands={availableCommands}
         projectContext={{
-          name: projectName || "unavailable", // the same name as in the header
+          name: projectName || "unavailable", // the open project, as the app calls it
           phase: projectState.phase,
           activeAgents: workerAgents.filter((a) => a.status !== "idle").length,
           pendingTasks: projectState.blockers.length,
