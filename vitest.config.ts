@@ -19,7 +19,8 @@ export default defineConfig({
         '**/mockData',      // test fixture data — not production code
         'dist/'             // build artifacts — coverage of source, not output
       ],
-      all: true,
+      // Every file counts, also one that no test loads. vitest 4 has no setting `all`: only the files named here count.
+      include: ['src/**/*.{ts,tsx}'],
       reportOnFailure: true,
       thresholds: {
         // CRUCIBLE Gate 8 — raised from 60% per DIRECTIVE-FPL-20260307-01 (2026-03-08)
