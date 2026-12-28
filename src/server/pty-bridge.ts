@@ -108,9 +108,9 @@ function commandRuns({ pty }: PtyHandle): boolean {
 /** A folder without links. A link can lead to another folder tomorrow, and two names can mean one folder. */
 function placeOf(folder: string): string {
   try {
-    return realpathSync(folder) ?? path.resolve(folder);
+    return realpathSync(folder);
   } catch {
-    return path.resolve(folder); // it is gone; the shell will not start
+    return folder; // it is gone; the shell will not start
   }
 }
 

@@ -118,15 +118,19 @@ describe.sequential("API and terminal require authentication (GHSA-rc7c-r55p-923
     }
   }, 60_000);
 
-  afterAll(() => {
+  afterAll(async () => {
     if (child?.pid) {
+      const server = child;
+      const ended = new Promise((resolve) => server.once("exit", resolve));
       try {
         process.kill(-child.pid, "SIGTERM");
       } catch {
         child.kill("SIGTERM");
       }
+      await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 10_000))]);
     }
-    fs.rmSync(workDir, { recursive: true, force: true });
+    // The server writes into its home until it ends, and what npx started can end a moment after npx.
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("creates the secret 0600 and never writes it to the server's output", () => {
