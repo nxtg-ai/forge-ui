@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import * as http from "http";
 import * as crypto from "crypto";
 import * as path from "path";
-import { readFileSync, realpathSync } from "fs";
+import { readFileSync, realpathSync, statSync } from "fs";
 import type { RunspaceManager } from "../core/runspace-manager";
 import type { Runspace } from "../core/runspace";
 import { WSLBackend } from "../core/backends/wsl-backend";
@@ -42,6 +42,8 @@ interface TerminalSession {
   folder: string;
   /** The same without links, as it was at the start. A session never leaves it. */
   place: string;
+  /** Which folder that was on the disk. Null when nobody could tell. */
+  disk: string | null;
   sessionId: string;
   ws: WebSocket | null;
   pty: PtyHandle;
@@ -109,6 +111,16 @@ function placeOf(folder: string): string {
     return realpathSync(folder) ?? path.resolve(folder);
   } catch {
     return path.resolve(folder); // it is gone; the shell will not start
+  }
+}
+
+/** Which folder this is on the disk: another one can stand at the same path after a move or a new clone. */
+function diskOf(place: string): string | null {
+  try {
+    const { dev, ino } = statSync(place, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return null; // nothing stands there
   }
 }
 
@@ -385,13 +397,18 @@ export function createPTYBridge(
       // A folder that is in no list has no id, so the page names it. It is only compared: no request
       // starts a shell in a folder that is not a project here.
       const shown = runspaceId ? null : url.searchParams.get("folder");
-      if (shown && folder && placeOf(folder) !== placeOf(shown)) {
+      if (shown && folder && folder !== shown && placeOf(folder) !== placeOf(shown)) {
         runspace = null;
         folder = placeOf(process.cwd()) === placeOf(shown) ? process.cwd() : null;
       }
-      const place = folder === null ? null : placeOf(folder);
+      // A project is the folder that was added. Its running shell stays its own when a link moves.
+      const place = folder === null ? null : runspace?.realPath ?? placeOf(folder);
+      const disk = place === null ? null : diskOf(place);
+      // While nothing stands at the path, a running shell is still the project's.
+      const isOfProject = (s: TerminalSession) =>
+        s.place === place && (s.disk === disk || s.disk === null || disk === null);
       const known = requestedSessionId ? sessions.get(requestedSessionId) : undefined;
-      const existingSession = known?.place === place ? known : undefined;
+      const existingSession = known && isOfProject(known) ? known : undefined;
 
       // Security: which token a connection needs depends on whether its
       // session exists (DIRECTIVE-NXTG-20261014-15). The upgrade itself already
@@ -493,7 +510,15 @@ export function createPTYBridge(
 
       // The project's shell, when it still runs, with its text. By folder: the folder that forge-ui was
       // started in has a shell before it is in the list of projects.
-      const same = [...sessions.values()].filter((s) => s.place === place);
+      const same = [...sessions.values()].filter(isOfProject);
+      if (same.length === 0 && placeOf(folder) !== place) {
+        // The same words as when it is opened (RunspaceManager.checkFolder).
+        const reason = `The path of "${runspace?.displayName}" leads to another folder now: ${placeOf(folder)}. Delete it from the list and add it again.`;
+        logger.error(`[PTY Bridge] ${reason}`);
+        ws.send(JSON.stringify({ type: "error", data: reason }));
+        ws.close();
+        return;
+      }
       const open = same.sort((p, q) => q.scrollbackSize - p.scrollbackSize)[0];
       const wentOn = whatWentOn(same);
 
@@ -525,6 +550,7 @@ export function createPTYBridge(
         runspaceId: open?.runspaceId ?? runspace?.id ?? "default",
         folder,
         place,
+        disk,
         sessionId,
         ws,
         pty: ptySession,

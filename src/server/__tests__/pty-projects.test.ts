@@ -30,7 +30,7 @@ import type { RunspaceManager } from "../../core/runspace-manager";
 // Real shells on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 
-interface Project { id: string; path: string; displayName: string; name: string }
+interface Project { id: string; path: string; realPath: string; displayName: string; name: string }
 let base: string;
 let server: http.Server;
 let wss: WebSocketServer;
@@ -54,7 +54,7 @@ beforeEach(async () => {
   windowOpen = true;
   for (const name of ["shop-a", "shop-b"]) {
     fs.mkdirSync(path.join(base, name));
-    projects[name] = { id: `id-${name}`, name, displayName: name, path: path.join(base, name) };
+    projects[name] = { id: `id-${name}`, name, displayName: name, path: path.join(base, name), realPath: path.join(base, name) };
   }
   const manager = {
     getRunspace: (id: string) => Object.values(projects).find((p) => p.id === id),
@@ -145,11 +145,40 @@ describe("the Terminal's shell belongs to one project", () => {
     expect(await same.ask("$MARK")).toBe("a");
     fs.unlinkSync(link);
     fs.symlinkSync(projects["shop-b"].path, link);
+    // Not added again: the project is still the folder that was added, so its running shell is the one.
+    expect(await (await terminal({ sessionId: "two", runspace: "id-link" })).ask("$(pwd -P)")).toBe(projects["shop-a"].path);
+    // Added again: it is the other folder now.
+    projects.link = { ...projects.link, realPath: projects["shop-b"].path };
     for (const query of [{ sessionId: "two" }, { sessionId: "three" }]) {
       const other = await terminal({ ...query, runspace: "id-link" });
       expect(await other.ask("$(pwd -P)")).toBe(projects["shop-b"].path);
     }
     expect(await a.ask("$(pwd -P) $MARK")).toBe(`${projects["shop-a"].path} a`);
+  });
+
+  it("is a new one when another folder stands at the same path", async () => {
+    const shop = projects["shop-a"].path;
+    const old = await terminal({ sessionId: "one", ...A });
+    await old.ask("$(true)");
+    old.run("MARK=old");
+    fs.renameSync(shop, `${shop}-moved`);
+    const still = await terminal({ sessionId: "one", ...A }); // nothing stands there: still the project's
+    expect(await still.ask("$MARK")).toBe("old");
+    fs.mkdirSync(shop);
+    for (const sessionId of ["one", "two"]) {
+      const next = await terminal({ sessionId, ...A });
+      expect(await next.ask("$(pwd -P) $MARK")).toBe(`${shop} `.trim());
+    }
+    expect(await still.ask("$(pwd -P) $MARK")).toBe(`${shop}-moved old`); // not ended, it may hold work
+  });
+
+  it("starts none where a link leads that was changed after the project was added", async () => {
+    const link = path.join(base, "link");
+    fs.symlinkSync(projects["shop-b"].path, link);
+    projects.link = { ...projects["shop-a"], id: "id-link", displayName: "Shop A", path: link };
+    expect((await terminal({ sessionId: "one", runspace: "id-link" })).error()).toBe(
+      `The path of "Shop A" leads to another folder now: ${projects["shop-b"].path}. Delete it from the list and add it again.`,
+    );
   });
 
   it("is the one of the page's folder when another window has opened a project meanwhile", async () => {
