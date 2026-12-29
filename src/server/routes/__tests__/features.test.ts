@@ -47,6 +47,8 @@ describe("Feature Routes", () => {
         getYoloHistory: vi.fn(),
       } as any,
       visionSystem: {
+        isHealthy: vi.fn(() => true),
+        getCurrentVision: vi.fn(() => null),
         getVision: vi.fn(),
         getVisionForClient: vi.fn(),
         updateVision: vi.fn(),

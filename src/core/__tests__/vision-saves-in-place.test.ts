@@ -6,8 +6,11 @@
  * @vitest-environment node
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import express from "express";
 
 vi.unmock("fs");
 vi.unmock("node:fs");
@@ -15,6 +18,8 @@ const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 import { visionToMarkdown, emptyVision } from "../vision/serializer";
 import { VisionManager } from "../vision";
+import type { RouteContext } from "../../server/route-context";
+import { createVisionRoutes } from "../../server/routes/features/vision";
 
 const FRONT = "---\nversion: 1.0\ncreated: 2026-12-01T00:00:00.000Z\nupdated: 2026-12-01T00:00:00.000Z\n---\n\n";
 const event = (id: string) => ({ id, timestamp: "2026-12-01T00:00:00.000Z", type: "updated", actor: "user", data: {}, newVersion: "1.1" });
@@ -54,6 +59,65 @@ describe("a file that cannot be read", () => {
     expect(await why(`${FRONT}## Mission\n1. [Not a goal] - Deadline: next summer\n`)).toBe("it was read");
     expect(await why("## Mission\ncreated: yesterday\n")).toBe("it was read");
     expect(await why(`${FRONT}## Strategic Goals\n1. [A] - Deadline: 2026-12-31\n`)).toBe("it was read");
+  });
+});
+
+// NEXUS: GoPMO 1.18.7.7.48.
+describe("the vision page after VISION.md changed on disk", () => {
+  const broadcast = vi.fn();
+  let server: Server;
+  const ask = async () => {
+    const answer = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    return (await answer.json()) as { data?: { mission: string } | null; error?: string };
+  };
+
+  beforeEach(async () => {
+    broadcast.mockClear();
+    put("VISION.md", `${FRONT}## Mission\nOriginal mission\n`);
+    await manager.initialize();
+    const app = express().use(createVisionRoutes({ visionSystem: manager, broadcast } as unknown as RouteContext));
+    server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  });
+  afterEach(() => new Promise((resolve) => server.close(resolve)));
+
+  it("shows the file as it is now, and tells the other windows once", async () => {
+    expect((await ask()).data?.mission).toBe("Original mission");
+    expect(broadcast).not.toHaveBeenCalled();
+
+    put("VISION.md", `${FRONT}## Mission\nPulled mission\n`);
+    expect((await ask()).data?.mission).toBe("Pulled mission");
+    // Each window asks again when it is told. That must not tell them once more.
+    await ask();
+    expect(broadcast.mock.calls).toEqual([["vision.change", expect.objectContaining({ mission: "Pulled mission" })]]);
+  });
+
+  it("shows none when the file is gone, and says so when it cannot be read any more", async () => {
+    fs.rmSync(file("VISION.md"));
+    expect((await ask()).data).toBeNull();
+    expect(broadcast.mock.calls).toEqual([["vision.change", null]]);
+
+    put("VISION.md", FRONT.replace(/updated: .*/, "updated: yesterday"));
+    expect((await ask()).error).toMatch(/^forge-ui cannot read \.claude\/VISION\.md\. Line 4/);
+  });
+
+  it("does not bring the old text back when it is asked during a save", async () => {
+    const [, seen] = await Promise.all([manager.updateVision({ mission: "Saved mission" }), manager.getVision()]);
+    expect(seen?.mission).toBe("Saved mission");
+    expect(manager.getCurrentVision()?.mission).toBe("Saved mission");
+  });
+
+  it("shows the vision of the project that was opened while the file was read", async () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "vision-other-"));
+    try {
+      fs.mkdirSync(path.join(other, ".claude"));
+      fs.writeFileSync(path.join(other, ".claude/VISION.md"), `${FRONT}## Mission\nOther mission\n`);
+      const asked = manager.getVision();
+      await Promise.resolve(); // the read of the first project has begun
+      manager.setProjectRoot(other);
+      expect((await asked)?.mission).toBe("Other mission");
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
   });
 });
 

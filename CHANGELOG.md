@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Vision page shows what is in `.claude/VISION.md` now, each time you open or reload it. Before, a change from a `git pull` or your editor showed only after you opened the project again or restarted forge-ui.
+
 ## [3.6.0] - 2026-12-29
 
 forge-ui is a **Public preview**. **The Architect page saves your decisions now**, each as one small file in your project. The Terminal keeps the keys that you type while it first connects, and forge-ui ends when it is told to, also with a Terminal open. After the upgrade start forge-ui again and load every open page again.
