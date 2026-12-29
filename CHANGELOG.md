@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Vision page shows what is in `.claude/VISION.md` now, each time you open or reload it. Before, a change from a `git pull` or your editor showed only after you opened the project again or restarted forge-ui.
+
+## [3.6.0] - 2026-12-29
+
+forge-ui is a **Public preview**. **The Architect page saves your decisions now**, each as one small file in your project. The Terminal keeps the keys that you type while it first connects, and forge-ui ends when it is told to, also with a Terminal open. After the upgrade start forge-ui again and load every open page again.
+
 ### Added
 
 - **The Architect page saves your decisions.** A proposal, an approval and a rejection are still there after a restart. Each decision is one small file in your project, in `.claude/decisions`, so two people who add decisions have no merge conflict. forge-ui does not hide these files from git: they are yours, commit them or not. Looking at the page writes nothing. Before, the page was a preview and saved nothing, and Reject changed only the screen.
+- A decision is made once, approve or reject. The page cannot change it afterwards. If you clicked wrong, change `status` in its file by hand, to `"approved"` or `"rejected"`.
 - The list of decisions stands on the page itself while the side panel is closed, and on a phone. A file that cannot be read, for example after a merge conflict, is named above the list.
 
 ### Fixed
@@ -19,8 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keys that you type in the Terminal while it first connects are no longer lost. They go into the shell of the open project, in their order. When that connection fails, or you open another project before it is there, they are dropped and never typed somewhere else. After a lost connection it stays as before: what you type without one is dropped.
 - When the folder you started forge-ui in is deleted and made again, and is not in your list of projects, the Terminal starts a new shell in the new folder. Before, it gave you the old shell in the deleted one.
 - A date in `.claude/VISION.md` that forge-ui cannot read is named with its line, in plain words. Before, the page said "Connection Issues" and "Disconnected" and showed the raw text of a check. After you have repaired the file, press Retry.
-- forge-ui ends when it is told to (`kill`, a service manager), also while a Terminal is open. Before, it went on running until the page was closed. Ctrl+C always ended it at once.
-- The Vision page shows what is in `.claude/VISION.md` now, each time you open or reload it. Before, a change from a `git pull` or your editor showed only after you opened the project again or restarted forge-ui.
+- forge-ui ends when it is told to (`kill`, a service manager), also while a Terminal is open. Before, it went on running until the page was closed. Ctrl+C always ended it at once. The shells of the Terminal end with forge-ui, and so does a program that runs in one, for example Claude Code. Know this if a service manager restarts forge-ui for you: before, such a stop left them running while a Terminal was open.
 - "Disconnected" in the header now means the connection to the server and nothing else.
 - The Architect, Vision and Command pages could miss a message of the server when several came at once, for example when you switch the project in another window. Then the page went on showing the old state.
 
