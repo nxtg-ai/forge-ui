@@ -183,6 +183,7 @@ export const AppContent: React.FC<AppContentProps> = (props) => {
           showEngagementSelector={true}
           isConnected={serverConnected}
           onFeedbackClick={() => setFeedbackModalOpen(true)}
+          onChangelogClick={() => setShowChangelog(true)}
         />
       )}
 
