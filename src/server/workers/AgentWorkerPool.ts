@@ -33,6 +33,8 @@ export class AgentWorkerPool extends EventEmitter {
   private workers: Map<string, AgentWorker> = new Map();
   /** Workers whose first start has not finished. Not counted as workers, but shutdown stops them. */
   private startingWorkers: Set<AgentWorker> = new Set();
+  /** Workers currently inside handleWorkerCrash so exit and health checks cannot double-restart. */
+  private restartingWorkers: Set<string> = new Set();
   /** The newest start or restart failed, so an empty pool is a fault, not a choice. */
   private lastStartFailed = false;
   private taskQueue: TaskQueue;
@@ -500,47 +502,54 @@ export class AgentWorkerPool extends EventEmitter {
   }
 
   private async handleWorkerCrash(workerId: string): Promise<void> {
-    logger.info(`[WorkerPool] Worker ${workerId} crashed, respawning...`);
-    this.crashTimes.push(Date.now());
+    if (this.isStopped() || this.restartingWorkers.has(workerId)) return;
 
-    const worker = this.workers.get(workerId);
-    if (worker) {
-      // Find any task assigned to this worker and re-queue
-      for (const [taskId, running] of this.runningTasks.entries()) {
-        if (running.workerId === workerId) {
-          this.runningTasks.delete(taskId);
-          running.task.retryCount = (running.task.retryCount || 0) + 1;
-          this.taskQueue.enqueue(running.task);
+    this.restartingWorkers.add(workerId);
+    try {
+      logger.info(`[WorkerPool] Worker ${workerId} crashed, respawning...`);
+      this.crashTimes.push(Date.now());
+
+      const worker = this.workers.get(workerId);
+      if (worker) {
+        // Find any task assigned to this worker and re-queue
+        for (const [taskId, running] of this.runningTasks.entries()) {
+          if (running.workerId === workerId) {
+            this.runningTasks.delete(taskId);
+            running.task.retryCount = (running.task.retryCount || 0) + 1;
+            this.taskQueue.enqueue(running.task);
+          }
+        }
+
+        // Respawn worker
+        try {
+          await worker.restart();
+          this.lastStartFailed = false;
+          this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
+        } catch (error) {
+          // shutdown() interrupted the restart: no crash, and no replacement.
+          if (this.isStopped()) return;
+          this.recordFailedStart();
+          logger.error(
+            `[WorkerPool] Failed to respawn worker ${workerId}:`,
+            error,
+          );
+          this.workers.delete(workerId);
+          // Do not leave an empty pool "running" until the next health tick.
+          if (this._status === "running") this._status = this.settledStatus();
+          this.emitEvent({
+            type: "worker.stopped",
+            workerId,
+            reason: "respawn_failed",
+          });
+
+          // Spawn replacement if below minimum
+          if (this.workers.size < this.config.minWorkers) {
+            await this.spawnWorker();
+          }
         }
       }
-
-      // Respawn worker
-      try {
-        await worker.restart();
-        this.lastStartFailed = false;
-        this.emitEvent({ type: "worker.started", workerId, pid: worker.pid });
-      } catch (error) {
-        // shutdown() interrupted the restart: no crash, and no replacement.
-        if (this.isStopped()) return;
-        this.recordFailedStart();
-        logger.error(
-          `[WorkerPool] Failed to respawn worker ${workerId}:`,
-          error,
-        );
-        this.workers.delete(workerId);
-        // Do not leave an empty pool "running" until the next health tick.
-        if (this._status === "running") this._status = this.settledStatus();
-        this.emitEvent({
-          type: "worker.stopped",
-          workerId,
-          reason: "respawn_failed",
-        });
-
-        // Spawn replacement if below minimum
-        if (this.workers.size < this.config.minWorkers) {
-          await this.spawnWorker();
-        }
-      }
+    } finally {
+      this.restartingWorkers.delete(workerId);
     }
   }
 
@@ -583,6 +592,7 @@ export class AgentWorkerPool extends EventEmitter {
 
   private async checkHealth(): Promise<void> {
     for (const worker of this.workers.values()) {
+      if (this.restartingWorkers.has(worker.id)) continue;
       const health = await worker.checkHealth();
       if (!health.healthy) {
         logger.warn(
