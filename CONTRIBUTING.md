@@ -1,6 +1,6 @@
 # Contributing to NXTG-Forge UI (`nxtg-ai/forge-ui`)
 
-Welcome to `nxtg-ai/forge-ui` — the local browser dashboard and Infinity Terminal (Level 3) for NXTG-Forge, built with React 19, Vite 7, Express 5, TypeScript 5, `xterm.js` 6, and `node-pty`.
+Welcome to `nxtg-ai/forge-ui` — the local browser dashboard and Infinity Terminal (Level 3) for NXTG-Forge, built with React 19, Vite 8, Express 5, TypeScript 5, `xterm.js` 6, and `node-pty`.
 
 > New here? Start with [Your first PR](#your-first-pr) and the open [`good first issue`](https://github.com/nxtg-ai/forge-ui/labels/good%20first%20issue) items. Questions are welcome in [Discussions](https://github.com/nxtg-ai/forge-ui/discussions).
 
@@ -8,7 +8,7 @@ Welcome to `nxtg-ai/forge-ui` — the local browser dashboard and Infinity Termi
 
 ### Prerequisites
 
-- **Node.js >= 22.12** (Vite 7 requires `^20.19 || >=22.12`; `package.json` enforces `>=22.0.0`)
+- **Node.js >= 22.12** (Vite 8 requires `^20.19 || >=22.12`; `package.json` enforces `>=22.0.0`)
 - **npm** (bundled with Node.js)
 - **Native build toolchain** for `node-pty` (`python3`, `make`, `g++` — e.g. `sudo apt-get install -y python3 make g++` on Debian/Ubuntu/WSL2, or `xcode-select --install` on macOS)
 - **Git**

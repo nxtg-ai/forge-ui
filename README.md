@@ -49,7 +49,7 @@ When you run long-lived AI coding sessions across a workstation, WSL2, or a seco
 
 ### Prerequisites
 
-- **Node.js 22.12 or later** (Vite 7 requires `^20.19 || >=22.12`; `package.json` specifies `>=22.0.0`)
+- **Node.js 22.12 or later** (Vite 8 requires `^20.19 || >=22.12`; `package.json` specifies `>=22.0.0`)
 - **Native C/C++ build tools** (`python3`, `make`, `g++`) — `node-pty@1.1.0` compiles from source via `node-gyp` when no prebuild matches your OS/architecture:
   - **Debian / Ubuntu / WSL2:** `sudo apt-get install -y python3 make g++`
   - **macOS:** `xcode-select --install`

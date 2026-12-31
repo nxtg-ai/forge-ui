@@ -24,7 +24,8 @@ vi.unmock("fs");
 vi.unmock("node:fs");
 
 import { execSync } from "node:child_process";
-import { readFileSync, existsSync, readdirSync, type Dirent } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, readdirSync, rmSync, type Dirent } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, basename, relative, resolve } from "node:path";
 
 // ROOT = project root (v3/), not src/
@@ -66,8 +67,11 @@ function findSourceFiles(dir: string, extensions = [".ts", ".tsx"]): string[] {
 describe("Frontend Health", () => {
   describe("Build Verification", () => {
     test("vite build succeeds without errors", () => {
+      // Into a folder of its own: a build under test mode is no build for people, and it must not
+      // replace the one in dist-ui.
+      const outDir = mkdtempSync(join(tmpdir(), "forge-ui-build-"));
       try {
-        const result = execSync("npx vite build 2>&1", {
+        const result = execSync(`npx vite build --emptyOutDir --outDir "${outDir}" 2>&1`, {
           cwd: ROOT,
           timeout: 60000,
           encoding: "utf-8",
@@ -77,6 +81,8 @@ describe("Frontend Health", () => {
         throw new Error(
           `Vite build failed:\n${error.stdout || error.message}`,
         );
+      } finally {
+        rmSync(outDir, { recursive: true, force: true });
       }
     }, 60000);
   });

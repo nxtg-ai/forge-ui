@@ -117,11 +117,13 @@ export default defineConfig({
   build: {
     outDir: 'dist-ui',
     sourcemap: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'vendor-motion': ['framer-motion'],
-          'vendor-ui': ['lucide-react', 'class-variance-authority', 'tailwind-merge', 'clsx'],
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-motion', test: /[\\/]node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/ },
+            { name: 'vendor-ui', test: /[\\/]node_modules[\\/](lucide-react|class-variance-authority|tailwind-merge|clsx)[\\/]/ },
+          ],
         },
       },
     },
