@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Please update.** Packages that forge-ui uses for its live connection (`ws`) and for YAML files (`js-yaml`) had known faults that can stop the server. Both are on fixed versions now: GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525 and GHSA-2xrw-5p2q-h55j. After the update run `npm install` again and restart forge-ui.
+
 ### Fixed
 
 - The Vision page shows what is in `.claude/VISION.md` now, each time you open or reload it. Before, a change from a `git pull` or your editor showed only after you opened the project again or restarted forge-ui.
