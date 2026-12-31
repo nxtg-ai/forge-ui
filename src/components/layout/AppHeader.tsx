@@ -20,7 +20,7 @@
 
 import React, { useState } from "react";
 
-import { Menu, MessageSquare } from "lucide-react";
+import { Menu, MessageSquare, Sparkles } from "lucide-react";
 import { ProjectSwitcher } from "../ProjectSwitcher";
 import type { Runspace } from "../../core/runspace";
 import logoSrc from "../../assets/logo-32.png";
@@ -57,6 +57,8 @@ export interface AppHeaderProps {
   showConnectionStatus?: boolean;
   /** Opens the feedback form. The header carries this trigger so it never covers page content. */
   onFeedbackClick?: () => void;
+  /** Opens the What's New changelog dialog. */
+  onChangelogClick?: () => void;
   showNavigation?: boolean;
   showProjectSwitcher?: boolean;
 
@@ -91,6 +93,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   showPanelToggles = false,
   showConnectionStatus = false,
   onFeedbackClick,
+  onChangelogClick,
   showNavigation = true,
   showProjectSwitcher = true,
   onToggleContextPanel,
@@ -231,6 +234,20 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   contextPanelVisible={contextPanelVisible}
                   governancePanelVisible={governancePanelVisible}
                 />
+              )}
+
+              {/* Changelog */}
+              {onChangelogClick && (
+                <button
+                  type="button"
+                  onClick={onChangelogClick}
+                  data-testid="app-changelog-btn"
+                  aria-label="What's new"
+                  title="What's new"
+                  className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+                >
+                  <Sparkles className="w-5 h-5" aria-hidden="true" />
+                </button>
               )}
 
               {/* Feedback (was a floating button that covered the right rail) */}
