@@ -117,8 +117,8 @@ describe("Vite dev server file exposure", () => {
 
 // The src/server deny rule is an absolute path. Built naively, a checkout under
 // a folder with glob characters ("John (Work)") made it match nothing, and the
-// dev server served server source again. Same matcher options as Vite 7's
-// fsDenyGlob (node_modules/vite/dist/node/chunks/config.js).
+// dev server served server source again. Same matcher options as Vite 8's
+// fsDenyGlob (node_modules/vite/dist/node/chunks/node.js).
 describe("server-source deny rule under any checkout path", () => {
   it.each([
     "/home/a/forge-ui",
