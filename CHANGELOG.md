@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.1] - 2026-12-31
+
+forge-ui is a **Public preview**. **This is a security update, please install it.** Get the new version, run `npm install` again and restart forge-ui.
+
 ### Security
 
-- **Please update.** Packages that forge-ui uses for its live connection (`ws`) and for YAML files (`js-yaml`) had known faults that can stop the server. Both are on fixed versions now: GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525 and GHSA-2xrw-5p2q-h55j. After the update run `npm install` again and restart forge-ui.
+- Packages that forge-ui uses for its live connection (`ws`) and for YAML files (`js-yaml`) had known faults that can stop the server. The server of forge-ui uses fixed versions of both now: GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525 and GHSA-2xrw-5p2q-h55j.
 
 ### Fixed
 
