@@ -258,22 +258,28 @@ export class AgentWorkerPool extends EventEmitter {
     this._status = "scaling";
     logger.info(`[WorkerPool] Scaling up: adding ${toAdd} workers`);
 
-    const promises: Promise<void>[] = [];
+    const promises: Promise<boolean>[] = [];
     for (let i = 0; i < toAdd; i++) {
       promises.push(this.spawnWorker());
     }
 
-    await Promise.all(promises);
+    const results = await Promise.all(promises);
     if (this.isStopped()) return;
+
+    const added = results.filter(Boolean).length;
+    // Scaling must not mask a crash loop (review): settle, do not force "running".
+    this._status = this.settledStatus();
+
+    if (added === 0) {
+      throw new Error(`Failed to start any of ${toAdd} requested worker(s)`);
+    }
 
     this.lastScaleOperation = {
       direction: "up",
-      count: toAdd,
+      count: added,
       timestamp: new Date(),
     };
-    // Scaling must not mask a crash loop (review): settle, do not force "running".
-    this._status = this.settledStatus();
-    this.emitEvent({ type: "pool.scaled", direction: "up", count: toAdd });
+    this.emitEvent({ type: "pool.scaled", direction: "up", count: added });
   }
 
   /**
@@ -320,8 +326,8 @@ export class AgentWorkerPool extends EventEmitter {
     return this._status === "stopped";
   }
 
-  private async spawnWorker(): Promise<void> {
-    if (this.isStopped()) return;
+  private async spawnWorker(): Promise<boolean> {
+    if (this.isStopped()) return false;
 
     const workerId = `worker-${uuidv4().slice(0, 8)}`;
     const worker = new AgentWorker(workerId, DEFAULT_RESOURCE_LIMITS, this.config.spawnConfig);
@@ -353,7 +359,7 @@ export class AgentWorkerPool extends EventEmitter {
       await worker.spawn();
       if (this.isStopped()) {
         await worker.terminate();
-        return;
+        return false;
       }
       this.workers.set(workerId, worker);
       this.lastStartFailed = false;
@@ -363,11 +369,13 @@ export class AgentWorkerPool extends EventEmitter {
       logger.info(
         `[WorkerPool] Worker ${workerId} spawned (pid: ${worker.pid})`,
       );
+      return true;
     } catch (error) {
       // shutdown() ended it on purpose.
-      if (this.isStopped()) return;
+      if (this.isStopped()) return false;
       this.recordFailedStart();
       logger.error(`[WorkerPool] Failed to spawn worker ${workerId}:`, error);
+      return false;
     } finally {
       this.startingWorkers.delete(worker);
     }
